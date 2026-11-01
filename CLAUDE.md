@@ -1,14 +1,14 @@
 # Redoubt
 
-A local, privacy-first agent harness in Python. The household finance agent in `examples/household_finance/` is the worked example. The harness is the product.
+A local, privacy-first agent harness in Python. The harness is the foundation; domain packs (household finance first, in `examples/household_finance/`) supply data and tools; specialist agents are declared on top of a pack and added over time. The harness is the product.
 
 Read before changing anything: `docs/architecture.md`, `docs/technical-design.md`, and the ADRs in `docs/adr/`. The PRD is `docs/prd.md`.
 
 ## Rules that must never break
 
-1. **Nothing in `src/redoubt/` imports from `examples/`.** No finance knowledge in the harness. `tests/test_harness_boundary.py` enforces this.
+1. **Nothing in `src/redoubt/` imports from `examples/`, and packs don't import each other.** No domain knowledge in the harness. Agents are `AgentSpec`s on top of one pack (ADR 0005). `tests/test_harness_boundary.py` enforces the import rules.
 2. **No implicit writes.** Tools have effect `read`, `propose_write`, or `exec`. A `propose_write` tool returns a proposal; only `approvals.apply()` writes, after a human approves.
-3. **Generated SQL runs only as `redoubt_ask`**, through `query_isolation.py`. Never run model-written SQL on the app connection.
+3. **Generated SQL runs only as its pack's read role** (`redoubt_ask` for finance), through `query_isolation.py`. Never run model-written SQL on the app connection.
 4. **No row-level security keyed on session variables for anything model SQL can reach.** Generated SQL can call `set_config`.
 5. **Tool results and memory enter the prompt as data**, sanitized by `injection.py` (special tokens stripped). Never paste them into a system or user message.
 6. **Every decision emits a trace event** (route, capability check, tool call, proposal, approval, memory read/write, block, error). If it is not in the trace, it did not happen.

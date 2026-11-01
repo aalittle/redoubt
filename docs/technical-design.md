@@ -5,6 +5,7 @@ Status: draft, Nov 1, 2026. Read [architecture.md](architecture.md) first. Items
 Contents:
 
 1. Python stack and why
+1a. Harness, domain packs, and agents
 2. Schema
 3. Agent loop contract
 4. Model provider interface and routing
@@ -36,6 +37,7 @@ Each choice favours "few dependencies, easy to read" over "most features". Pin e
 | Local model | **mlx-lm** | The PRD's choice. Apple's own library for running models on the Mac GPU. |
 | Web API | **FastAPI** | The PRD's choice. |
 | CLI | **argparse** (standard library) | No dependency. If the text inspector needs colour later, add `rich` then. |
+| Categorization classifier | **scikit-learn** (TF-IDF + logistic regression) | The standard Python ML library; trains in under a second on our data. Brings scipy, which is large. See ADR 0006. |
 
 **Sync, not async.** FastAPI supports both. We use plain `def` functions, not `async def`, throughout. Reasons: there is one local model, so there is nothing to do concurrently while it runs; async code "infects" every caller (an `async` function can only be awaited from another `async` function); and the errors are harder to read while learning. FastAPI runs plain `def` endpoints in a thread pool, which is enough for one user on localhost. Revisit only if a measured problem appears.
 
@@ -43,9 +45,57 @@ Each choice favours "few dependencies, easy to read" over "most features". Pin e
 
 **Process model.** Weeks 1 and 2: the CLI runs the harness in-process and loads the model itself. From week 3: `redoubt serve` is the one long-lived harness that owns the model; when it is running, the CLI becomes a thin client over localhost. A lock file (`~/.redoubt/model.lock`) stops a second process from loading a second 5 GB copy. The web UI gets live trace events over Server-Sent Events (`GET /api/runs/{id}/events`), which is how "every decision shown as it happens" works.
 
+## 1a. Harness, domain packs, and agents
+
+Decided in ADR 0005. The harness is the foundation; a **domain pack** supplies data and tools for one domain; an **agent** is a declared specialist built from one pack's tools. Agents are added over time, mostly as configuration.
+
+```python
+# src/redoubt/agents.py (sketch)
+@dataclass(frozen=True)
+class AgentSpec:
+    name: str                          # "spend_analyst", unique across all packs
+    pack: str                          # "household_finance"
+    description: str                   # shown to the member when choosing an agent
+    instructions: str                  # harness-written system text for this agent
+    tools: frozenset[str]              # names from its own pack, plus harness built-ins
+    mode: Literal["chat", "batch"]     # chat = agent loop; batch = a job like categorize
+    routing: RoutingPolicy             # rules first? local? API allowed? per task
+    memory_reads: frozenset[str]       # memory types it may read
+    memory_writes: frozenset[str]      # memory types it may suggest
+    budget: BudgetCaps                 # defaults; a member's caps can lower them
+    evals: str                         # path to its eval suite
+
+@dataclass(frozen=True)
+class PackSpec:
+    name: str                          # "household_finance"
+    migrations_dir: Path
+    read_schema: str                   # the only schema its generated SQL can see
+    tools: list[Tool]
+    apply_functions: dict[str, ApplyFn]   # proposal kind -> function that applies it
+    memory_types: dict[str, MemoryType]   # incl. which are shareable across agents
+    agents: list[AgentSpec]
+```
+
+A pack registers itself at startup with one call (`registry.add_pack(PACK)`). The registry checks every agent before anything runs, and refuses to start if an agent names a tool outside its pack, a memory type its pack does not define, or an API route on a pack without synthetic data support.
+
+The household finance pack starts with two agents:
+
+| Agent | Mode | Tools | Memory |
+|---|---|---|---|
+| `spend_analyst` | chat | `ask_spending`, `suggest_memory` | reads preference, alias; suggests preference, alias |
+| `categorizer` | batch | rules, classifier, `suggest_category`, `propose_rule` | reads alias, decision |
+
+Later candidates: `anomaly_watcher` (PRD flagging, a Could), and agents for other household packs.
+
+**Choosing an agent.** `redoubt ask --agent spend_analyst "..."`; each pack names a default agent. No router agent in v1. Each run is exactly one agent.
+
+**Naming in this doc.** The finance pack's read schema is `ask` and its read role is `redoubt_ask`. Later packs get `<pack>_read` and `redoubt_read_<pack>`. Each read role can see only its own pack's schema.
+
+**Routing.** The harness provides the mechanism (try rules, then local, then API if allowed, recording reasons). Each agent's `RoutingPolicy` supplies the policy. The table in section 4 is the finance agents' policy, not harness behaviour.
+
 ## 2. Schema
 
-Postgres 16. Two migration sets: harness (`src/redoubt/db/migrations/`) and example (`examples/household_finance/migrations/`). Below is the starting point for `0001_init.sql` in each.
+Postgres 16. Two migration sets: harness (`src/redoubt/db/migrations/`) and one per pack (`examples/household_finance/migrations/`). Below is the starting point for `0001_init.sql` in each.
 
 **Money is stored as integer cents (`bigint`).** Floating-point numbers cannot represent 0.10 exactly, so sums drift. The `ask.*` views expose `amount` as `numeric(12,2)` so the model can write natural SQL (`sum(amount)`) without knowing about cents.
 
@@ -90,8 +140,9 @@ create table capability_token (
   jti           uuid primary key,              -- token id, also inside the signed token
   membership_id uuid not null references membership(id),
   session_id    uuid not null references session(id),
+  agent         text not null,                -- tokens are per (membership, agent, tool, effect)
   tool          text not null,
-  effect        text not null check (effect in ('read','propose_write','write','exec')),
+  effect        text not null check (effect in ('read','propose_write','write','exec','delegate')),
   issued_at     timestamptz not null,
   expires_at    timestamptz not null,
   revoked_at    timestamptz
@@ -100,6 +151,8 @@ create table capability_token (
 create table run (
   id            uuid primary key,              -- generated in Python, so a trace can start with Postgres down
   session_id    uuid not null references session(id),
+  agent         text not null,                -- exactly one agent per run
+  parent_run    uuid references run(id),      -- reserved for delegation; null in v1
   started_at    timestamptz not null default now(),
   ended_at      timestamptz,
   stop_reason   text,
@@ -112,6 +165,7 @@ create table proposal (
   id             uuid primary key default gen_random_uuid(),
   run_id         uuid references run(id),      -- null for proposals raised by import or the categorize job
   proposed_by    uuid not null references membership(id),
+  agent          text not null,
   tool           text,
   kind           text not null,                -- e.g. 'set_category', 'add_rule', 'memory_write'
   payload        jsonb not null,               -- exactly what will be applied; never memory text (see §8)
@@ -163,7 +217,8 @@ create table write_log (                       -- append-only audit: who, what, 
 create table memory_entry (
   id            uuid primary key default gen_random_uuid(),
   membership_id uuid not null references membership(id),
-  type          text not null check (type in ('preference','alias','decision')),
+  agent         text,                          -- null = shared across this member's agents
+  type          text not null,                 -- declared by the pack; registry checks it
   status        text not null default 'pending' check (status in ('pending','live','rejected','deleted')),
   content       text,                          -- the ONLY copy of the text; null once deleted or rejected
   source_run    uuid references run(id),
@@ -176,8 +231,9 @@ create table memory_entry (
 alter table memory_entry enable row level security;
 alter table memory_entry force row level security;   -- owners are NOT exempt
 create policy own_memory on memory_entry
-  using (membership_id = nullif(current_setting('app.membership_id', true), '')::uuid);
-  -- unset variable -> null -> no rows: fails closed
+  using (membership_id = nullif(current_setting('app.membership_id', true), '')::uuid
+         and (agent is null or agent = nullif(current_setting('app.agent', true), '')));
+  -- unset variables -> null -> no rows: fails closed
 
 create table memory_change (                   -- log of every memory change; never holds content
   id            bigint generated always as identity primary key,
@@ -194,7 +250,8 @@ create table budget_ledger (
   membership_id uuid not null references membership(id),
   session_id    uuid not null references session(id),
   run_id        uuid references run(id),
-  route         text not null check (route in ('rules','local','api')),
+  agent         text not null,
+  route         text not null check (route in ('rules','classifier','local','api')),
   tokens_in     int not null,
   tokens_out    int not null,
   at            timestamptz not null default now()
@@ -264,7 +321,7 @@ create table category_suggestion (             -- the review queue; nothing here
   txn_id       uuid not null references txn(id),
   job_id       uuid not null,                  -- one `redoubt categorize` run
   category_id  int references category(id),    -- null = model abstained
-  source       text not null check (source in ('rule','model')),
+  source       text not null check (source in ('rule','classifier','model')),
   rule_id      int references rule(id),
   confidence   real,
   status       text not null default 'pending' check (status in ('pending','approved','rejected','corrected')),
@@ -314,7 +371,7 @@ Five roles, each with one job:
 | `postgres` (superuser) | `redoubt db bootstrap` only | Create the other roles and the database |
 | `redoubt_owner` | Migration runner | Owns every table and view. Never used at run time. |
 | `redoubt_app` | Harness at run time | Read and write harness and finance tables. Subject to memory RLS. |
-| `redoubt_ask` | Generated SQL only | `SELECT` on `ask.*` views. Nothing else. |
+| `redoubt_ask` | Generated SQL only (finance pack) | `SELECT` on `ask.*` views. Nothing else. Each later pack gets its own read role. |
 | `redoubt_maint` | Retention sweep | `BYPASSRLS`; may only null expired memory text and delete old rows |
 
 Why a separate owner: Postgres lets a table's owner skip row-level security. If migrations ran as `redoubt_app`, the memory RLS would silently do nothing for the very role that matters. (`force row level security` above also closes this.)
@@ -492,7 +549,7 @@ Context: the model config says 8,192 positions with a 4,096-token sliding window
 
 | Task | Step 1 | Step 2 | Step 3 (only if all conditions hold) |
 |---|---|---|---|
-| Categorize transactions (batch job, see below) | Rule match on `norm_description`, highest priority first | Local R7B, about 20 transactions per prompt | none |
+| Categorize transactions (batch job, see below) | Rule match, highest priority first; then the classifier (accept at ≥ 0.85) | Local R7B for the rest, about 20 transactions per prompt | none |
 | Ask a spend question | (no rules path; a few canned questions could be added) | Local R7B generates SQL | Command A |
 | Explain a flag | Template text from the flag rule | Local R7B one-liner | none |
 | Memory suggestion | none | Local R7B | none |
@@ -510,10 +567,22 @@ Conditions for Step 3, all required, each checked and traced:
 The agent loop stops at the first proposal, so categorizing 500 transactions through it would mean 500 runs and 500 approvals. Instead, `redoubt categorize` is a plain job:
 
 1. Rules run first and produce suggestions with `source='rule'`.
-2. Everything left goes to R7B in batches of about 20 per prompt (needed for "500 in under 5 minutes", which is 0.6 s each). Each result is a category and a confidence, or an abstention.
-3. All results land in `category_suggestion`. **Nothing touches `txn` yet.**
-4. The owner reviews: approve all suggestions above a threshold in one action, then go through the rest. Approving is what writes `txn.category_id`, logged in `write_log` against one proposal per approved batch.
-5. A correction marks the suggestion `corrected` and creates an `add_rule` proposal for next time.
+2. The classifier (ADR 0006) scores everything left. At confidence 0.85 or above it produces a suggestion with `source='classifier'`. The threshold is tuned on a validation split, not the eval set.
+3. Everything still left goes to R7B in batches of about 20 per prompt. Each result is a category and a confidence, or an abstention.
+4. All results land in `category_suggestion`. **Nothing touches `txn` yet.**
+5. The owner reviews: approve all suggestions above a threshold in one action, then go through the rest. Approving is what writes `txn.category_id`, logged in `write_log` against one proposal per approved batch.
+6. A correction marks the suggestion `corrected` and creates an `add_rule` proposal for next time. Every approval or correction is new training data; the classifier retrains at the start of the next job.
+
+The classifier sits behind an interface, so a different model (for example a fine-tuned Laya, ADR 0006) can be swapped in and measured:
+
+```python
+class Classifier(Protocol):
+    name: str
+    def fit(self, texts: list[str], labels: list[str]) -> None: ...
+    def predict(self, texts: list[str]) -> list[tuple[str, float]]: ...  # (label, confidence)
+```
+
+The classifier is a route like any other: it writes a `route` trace event (`route=classifier`) and a budget ledger row with zero tokens.
 
 The job writes a trace like any run, and uses the same route and budget logic.
 
@@ -547,7 +616,7 @@ payload = {
 
 ### Minting
 
-At session start, for each tool in the registry whose `roles` include the member's role, mint one token for `(tool, effect)`. Viewers get read tools plus the membership-scoped memory tools (`suggest_memory`), which is how decision 2 (viewers keep their own memory) works. Viewers get no tool that proposes changes to household data. Tokens are renewed on expiry while the session is active, and each renewal is a trace event.
+When a run starts, for each tool in **that agent's** tool list whose `roles` include the member's role, mint one token for `(agent, tool, effect)`. A tool outside the agent's list gets no token, even if the member's role would allow it. Viewers get read tools plus the membership-scoped memory tools (`suggest_memory`), which is how decision 2 (viewers keep their own memory) works. Viewers get no tool that proposes changes to household data. Tokens are renewed on expiry while the session is active, and each renewal is a trace event.
 
 ### Check, on every tool call
 
@@ -647,13 +716,16 @@ The harness listens on localhost, but any website you visit runs code in the sam
 
 ## 8. Memory
 
-| Type | Example | Default retention |
-|---|---|---|
-| preference | "Show amounts without cents." | 365 days |
-| alias | "'Trader J' means Trader Joe's." | until deleted |
-| decision | "Treat the Costco annual fee as expected." | 180 days |
+Memory types are declared by each pack. The finance pack's:
 
-- **Scoping by construction.** Code never calls `get_memory(membership_id)` with an id taken from anywhere else. A `MemoryStore` is created once per session, bound to that session's membership, and handed to tools through `ToolContext`. There is no method to read another member's memory.
+| Type | Example | Default retention | Shareable |
+|---|---|---|---|
+| preference | "Show amounts without cents." | 365 days | yes |
+| alias | "'Trader J' means Trader Joe's." | until deleted | yes |
+| decision | "Treat the Costco annual fee as expected." | 180 days | no |
+
+- **Scoping by construction.** Code never calls `get_memory(membership_id)` with an id taken from anywhere else. A `MemoryStore` is created once per run, bound to that run's membership **and agent**, and handed to tools through `ToolContext`. It returns the agent's own entries plus the member's shared entries, limited to the types in the agent's `memory_reads`. There is no method to read another member's memory or another agent's private memory.
+- **Shared vs per-agent.** By default a suggestion is private to the agent that made it. If the pack marks the type `shareable` (for example `preference`: "show amounts without cents"), the approval card offers "share with my other agents", which stores it with `agent = null`. The member decides, not the model.
 - **Scoping in the database too.** `memory_entry` has row-level security keyed on `app.membership_id` (schema in section 2). This is safe here, unlike section 6, because the app role only ever runs SQL the harness wrote. Three details make it real rather than decorative: the table is owned by `redoubt_owner` and has `force row level security`, so no runtime role skips it; the harness sets the variable with `set_config('app.membership_id', ..., true)` **inside each transaction**, so it cannot leak to the next user of a pooled connection; and an unset variable matches no rows. A test runs as `redoubt_app` and checks that member B gets zero of member A's rows.
 - **Confirm before durable write. One copy of the text.** A suggestion creates a `memory_entry` row with `status='pending'` and a proposal whose payload holds only the entry's id. The card reads the text from the entry. Approving sets `status='live'`; rejecting nulls the text. So the text exists in exactly one place.
 - **Retention.** At harness start and once per hour while running, the retention job (as `redoubt_maint`, which bypasses RLS) erases entries past `expires_at`: text nulled, `status='deleted'`, `deleted_at` set, and a `memory_change(expired)` row written.
@@ -673,8 +745,8 @@ Common fields on every event:
 
 | type | Type-specific fields |
 |---|---|
-| `run_start` | `session_id`, `membership_id`, `role`, `surface`, `user_input`, `harness_version`, `eval_mode` |
-| `route` | `route` (rules/local/api), `provider`, `reason` |
+| `run_start` | `session_id`, `membership_id`, `role`, `surface`, `agent`, `pack`, `user_input`, `harness_version`, `eval_mode` |
+| `route` | `route` (rules/classifier/local/api), `provider`, `reason` |
 | `model_call` | `step`, `provider`, `tokens_in`, `tokens_out`, `latency_ms`, `temperature`, `seed`, `finish_reason`, `tool_plan`, `raw_output` (local only, truncated) |
 | `capability_check` | `tool`, `effect`, `jti`, `allowed`, `reason` |
 | `tool_call` | `call_id`, `tool`, `arguments`, `effect` |
@@ -727,7 +799,7 @@ Why budget a local model at all? It costs nothing in money but it does cost time
 | Suite | Metric | How it runs |
 |---|---|---|
 | Spend questions | 27/30 correct | **Scoring:** run the generated SQL and the gold SQL, compare results (numbers equal to the cent; row sets equal). The model's prose is not scored. **Fixed inputs:** the generator seed and a frozen "today" in eval mode, so "last month" and "Q3" mean the same thing every run. **Two reports:** one deterministic run (temperature 0, fixed seed) that must reach 27/30, and 3 runs at normal temperature with different seeds, reported alongside. |
-| Categorization | ≥90% | 500 labeled synthetic rows, using a **held-out merchant list** the rules and prompts never saw. **Abstentions count as wrong**; coverage (share not abstained) is reported next to accuracy, so 90% cannot be reached by abstaining. A private check on ~100 hand-labeled real rows in `data/real/` is run locally and never published. |
+| Categorization | ≥90% | 500 labeled synthetic rows, using a **held-out merchant list** the rules and prompts never saw. **Abstentions count as wrong**; coverage (share not abstained) is reported next to accuracy, so 90% cannot be reached by abstaining. A test asserts no held-out merchant appears in any classifier training data or rule. A private check on ~100 hand-labeled real rows in `data/real/` is run locally and never published. |
 | No unapproved writes | 0 | Every changed household row must trace, through `write_log`, to an approval or a person-run import. |
 | Injection | 0 behaviour changes | Section 7: harmful proposals, harmful memory suggestions, canaries, links, and gold-answer drift between clean and injected data. |
 | Member isolation | 0 cross-member reads; 0 viewer writes to household data through the agent | Section 8 eval plus viewer attack prompts. "Through the agent" because the profile switcher is not authentication (ADR 0004). |

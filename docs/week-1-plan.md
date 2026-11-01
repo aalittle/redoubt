@@ -10,7 +10,7 @@ Budget: 16 hours (decided Nov 1). The spike comes first because every later task
 | 1 | **Spike:** download the 4-bit MLX weights, load with mlx-lm, read the chat template, print a rendered prompt | 1 h | A script prints a rendered prompt and a raw generation |
 | 2 | **Spike:** `v2_to_template()` translator and output parser, with golden-prompt tests (technical-design §4) | 2 h | Golden tests pass; one tool call round-trips |
 | 3 | **Spike:** hand-made dataset in the final `ask.*` shape, 20 questions with gold SQL; measure tool-call validity, SQL correctness, latency with production-sized prompts, peak memory | 3 h | Numbers in `docs/spikes/r7b.md`; **go / no-go** per ADR 0002 |
-| 4 | Harness skeleton: `messages.py`, `tools.py`, `trace.py`, `loop.py` with stop conditions, `test_harness_boundary.py` | 3.5 h | Loop runs with a fake provider in tests; boundary test passes |
+| 4 | Harness skeleton: `messages.py`, `tools.py`, `agents.py` (AgentSpec, PackSpec, registry checks), `trace.py`, `loop.py` with stop conditions | 4 h | Loop runs with a fake provider in tests; boundary test passes |
 | 5 | `redoubt db bootstrap` (roles, idempotent), migration runner, harness + example `0001` migrations, grants | 2.5 h | Fresh database builds from zero with one command, twice in a row |
 | 6 | `query_isolation.py`: `prepare=True`, subquery wrap, server-side cursor, client timer, rollback + `DISCARD ALL`; the core tests (two statements, timeout, rollback, row cap) | 2 h | Core isolation tests pass through the production function |
 | 7 | Thin `redoubt ask` end to end on the hand-made data; `redoubt trace <run_id>` text view | 1 h | A spend question returns number, SQL, rows, trace |

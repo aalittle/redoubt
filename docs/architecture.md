@@ -4,7 +4,7 @@ Status: draft, Nov 1, 2026. Companion to [technical-design.md](technical-design.
 
 ## One-paragraph version
 
-Redoubt is one Python process on your Mac (the **harness**) plus one Postgres container. The harness loads the local model with MLX on one dedicated thread, runs the agent loop, checks every tool call against capability tokens, and writes a trace for every run. In weeks 1 and 2 the CLI runs the harness in-process. From week 3, `redoubt serve` is the one long-lived harness, and both the CLI and the web UI talk to it over localhost. Generated SQL runs through a separate, read-only Postgres role. From week 4, generated code runs in a separate Go program (the **runner**) that wraps a kernel sandbox and only ever sees a read-only snapshot file.
+Redoubt is one Python process on your Mac (the **harness**) plus one Postgres container. The harness loads the local model with MLX on one dedicated thread, runs the agent loop, checks every tool call against capability tokens, and writes a trace for every run. In weeks 1 and 2 the CLI runs the harness in-process. From week 3, `redoubt serve` is the one long-lived harness, and both the CLI and the web UI talk to it over localhost. The harness is a foundation that knows no domain. **Domain packs** (household finance first) add data and tools, and **agents** are declared specialists built on one pack's tools, added over time (ADR 0005). Generated SQL runs through a separate, read-only Postgres role per pack. From week 4, generated code runs in a separate Go program (the **runner**) that wraps a kernel sandbox and only ever sees a read-only snapshot file.
 
 ## The constraint that shapes everything: MLX cannot run in Docker
 
@@ -27,7 +27,7 @@ flowchart LR
 
     subgraph harness["Harness process (Python 3.12, FastAPI)"]
       loop["Agent loop"]
-      router["Router\nrules → local R7B → Command A"]
+      router["Router\nrules → classifier → local R7B → Command A"]
       mlx["MLX provider\nCommand R7B 4-bit"]
       authz["Capability check\n+ approval queue"]
       tools["Tool registry\n(supplied by the example)"]
@@ -84,7 +84,8 @@ redoubt/
 ├── docs/
 │   ├── prd.md  architecture.md  technical-design.md  prd-questions.md  week-1-plan.md
 │   └── adr/
-├── src/redoubt/                   # THE HARNESS. No finance knowledge.
+├── src/redoubt/                   # THE HARNESS. No domain knowledge.
+│   ├── agents.py                  # AgentSpec, PackSpec, registry checks
 │   ├── loop.py                    # agent loop, stop conditions
 │   ├── messages.py                # Cohere Chat v2 shapes (pydantic models)
 │   ├── tools.py                   # Tool definition, registry, effect/scope
@@ -106,8 +107,10 @@ redoubt/
 │   │   └── migrations/0001_init.sql ...
 │   ├── cli/                       # `redoubt` command
 │   └── api/                       # FastAPI app for the web UI
-├── examples/household_finance/    # THE EXAMPLE. All finance lives here.
-│   ├── tools.py                   # ask_spending, categorize, propose_rule, ...
+├── examples/household_finance/    # A DOMAIN PACK. All finance lives here.
+│   ├── pack.py                    # PackSpec: registers tools, memory types, agents
+│   ├── agents/                    # spend_analyst.py, categorizer.py (AgentSpecs)
+│   ├── tools.py                   # ask_spending, suggest_category, propose_rule, ...
 │   ├── taxonomy.py                # ~20 categories
 │   ├── importers/csv.py           # dedupe, transfer pairing
 │   ├── generator/                 # synthetic household + injected rows
@@ -126,7 +129,7 @@ Note: the PRD writes `examples/household-finance` with a hyphen. Python cannot i
 
 ### The import rule and the test that enforces it
 
-Rule: **nothing under `src/redoubt/` may import from `examples/`**. The example imports the harness, never the reverse. The harness learns about tools only through registration at startup.
+Rule: **nothing under `src/redoubt/` may import from `examples/`, and no pack imports another pack**. Packs import the harness, never the reverse. The harness learns about packs, tools, and agents only through registration at startup.
 
 The test (`tests/test_harness_boundary.py`) walks every `.py` file under `src/redoubt/`, parses it with Python's built-in `ast` module, and fails if any `import` or `from ... import` names `examples` or `household_finance`. No third-party linter needed.
 
