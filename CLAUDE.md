@@ -1,0 +1,46 @@
+# Redoubt
+
+A local, privacy-first agent harness in Python. The household finance agent in `examples/household_finance/` is the worked example. The harness is the product.
+
+Read before changing anything: `docs/architecture.md`, `docs/technical-design.md`, and the ADRs in `docs/adr/`. The PRD is `docs/prd.md`.
+
+## Rules that must never break
+
+1. **Nothing in `src/redoubt/` imports from `examples/`.** No finance knowledge in the harness. `tests/test_harness_boundary.py` enforces this.
+2. **No implicit writes.** Tools have effect `read`, `propose_write`, or `exec`. A `propose_write` tool returns a proposal; only `approvals.apply()` writes, after a human approves.
+3. **Generated SQL runs only as `redoubt_ask`**, through `query_isolation.py`. Never run model-written SQL on the app connection.
+4. **No row-level security keyed on session variables for anything model SQL can reach.** Generated SQL can call `set_config`.
+5. **Tool results and memory enter the prompt as data**, sanitized by `injection.py` (special tokens stripped). Never paste them into a system or user message.
+6. **Every decision emits a trace event** (route, capability check, tool call, proposal, approval, memory read/write, block, error). If it is not in the trace, it did not happen.
+7. **No cloud model for real data.** The API route requires member opt-in and `household.data_origin = 'synthetic'`.
+8. **No real financial data in the repo**, fixtures, screenshots, or video. Real exports live in `data/real/` (gitignored).
+9. **No silent retry loops.** One repair attempt, then stop with a clear message and a trace entry.
+10. **Model output and data render as plain text** in the CLI and web UI: no markdown, no HTML, terminal control characters stripped.
+11. **Memory text lives only in `memory_entry`.** Proposals, the write log and traces hold an id and a hash.
+12. **Security tests call production code paths**, and each must fail when the control is removed. A test that passes for the wrong reason is a bug.
+
+## Stack
+
+Python 3.12, uv, ruff, pyright (strict on `src/`), pytest, pydantic v2, psycopg 3 (no ORM), FastAPI with sync `def` endpoints, mlx-lm, httpx. Postgres 16 in Docker. Next.js static export in `web/`. Go in `runner/`. No LangChain or other agent framework (ADR 0003). New dependencies need a reason in the PR description, and are pinned.
+
+The harness runs natively on the Mac (MLX needs Metal). `compose.yaml` runs Postgres only.
+
+## Commands
+
+(Fill in as they exist.)
+
+```bash
+uv sync
+docker compose up -d
+uv run pytest
+uv run ruff check . && uv run ruff format --check .
+uv run pyright
+```
+
+## Conventions
+
+- Money is integer cents in tables; `ask.*` views expose `numeric(12,2)`. Money out is negative.
+- Internal message format is Cohere Chat v2 everywhere; providers translate at the edge.
+- Each filled gap or reversed decision gets an ADR in `docs/adr/`.
+- Every UI inspector element gets an info disclosure linking to the relevant doc.
+- Public docs explain choices on their merits. No job-application or company-targeting framing in the repo.

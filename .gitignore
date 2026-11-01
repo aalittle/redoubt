@@ -1,0 +1,11 @@
+CLAUDE.local.md
+data/real/
+traces/
+.venv/
+__pycache__/
+*.pyc
+.env
+node_modules/
+web/out/
+.pytest_cache/
+.ruff_cache/
