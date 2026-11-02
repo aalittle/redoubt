@@ -1,6 +1,6 @@
 # Spike: Command R7B on MLX
 
-Issue #3 (load and render). Issues #4 and #5 add the translator and the go/no-go measurements.
+Issue #3 (load and render). Issues #4, #5, and #18 add the translator and the go/no-go measurements.
 
 ## Model
 
@@ -146,6 +146,52 @@ The biggest single cause is our own design choice. "Money out is negative" is ri
 ### Plan
 
 The ADR's fallback, constrained decoding, **does not apply**: it fixes malformed output, and the format is already 20/20. The problem is meaning. Before replacing the model, test whether a better interface fixes it, because most failures look fixable: give the view a positive `spend` column so "most spent" and "over $500" read naturally, add month and date helpers or short worked examples, list real merchant strings, and tell the model to use `ILIKE`. Re-measure with **new held-out questions as well as these 20**, since prompt rules tuned on the same 20 would flatter the score. If that still misses 15/20 on the held-out set, the next options are parameterized query tools in place of free-form SQL, then a different Cohere model. Tracked in a follow-up issue.
+
+## Second measurement: better query interface (issue #18)
+
+**Result: still NO-GO. 6/10 on held-out questions against a bar of 8/10.**
+
+The held-out questions and their gold answers were committed before any tuning, and the prompt was frozen in a commit before the one final run (see git history). The bar stayed at 75%.
+
+| Config | Original 20 (tuned on) | Held-out 10 (never tuned on) | Median to SQL result |
+|---|---|---|---|
+| No thinking | **16/20** | **6/10** | 6.9 s (original), 6.2 s (held-out) |
+| With thinking | 15/20 | 4/10 | 9.1 s |
+
+All 60 replies parsed as valid tool calls. Peak memory 5.48 GB. Results: [r7b-results-2.json](r7b-results-2.json). Scoring ignores sign here, because `spend` is positive by design; that rule dates from #5, where it made no difference.
+
+What changed from #5: the view gained `spend` (positive for purchases, negative for refunds, 0 for transfers and income), `year`, `month`, and `quarter`, and the prompt gained rules and worked examples. Tuning took three passes on the original 20: 9, 13, then 16.
+
+### What the gap means
+
+**80% on questions the prompt was fitted to, 60% on new ones.** The interface did help, since first-try SQL now always runs in the no-thinking config, and sign mistakes and date errors mostly disappeared. But part of the 16/20 is overfitting. 10 questions is a small sample, so 6/10 is a rough estimate, not a precise one. It is well below the PRD's metric 2 as well, which asks for 90% (27/30).
+
+### The held-out misses (no thinking)
+
+| Question | What it did | Fair miss? |
+|---|---|---|
+| Q103 Top merchant, not counting rent | Copied the rule's placeholder: `ILIKE '%name%'`, returning no rows | Yes |
+| Q108 NS Power bill | `category ILIKE 'NS Power'`, though the rules say merchants are not categories | Yes |
+| Q110 Paid toward Visa from chequing | `category = 'Visa'` | Yes, though it is a hard question |
+| Q106 Spending per category | Correct totals, plus Income and Transfer rows showing 0, so the row count differs from gold | **Arguably not.** Counting it gives 7/10, still below the bar |
+
+### Other findings
+
+- **Wrong answers look right.** Every miss ran and returned a clean number. Nothing flags it, except a person reading the SQL. For a finance tool this is the most serious problem.
+- **Memory text leaks into queries.** "'Trader J' means Trader Joe's" produced `description ILIKE '%Trader J%'` on an unrelated question (Q4), even with a note saying to ignore unrelated notes. An earlier note, "Asks about Q3 often", produced a made-up date filter. Injecting memory into the prompt has a real accuracy cost, so it should be selective.
+- **Thinking is worse here,** as well as slower. Drop it.
+- **Null sort order is a trap.** A null `spend` broke "most spent", because Postgres sorts nulls first under `DESC`. The view uses 0.
+- **Tool calling stays reliable.** Valid tool calls are now 60/60 across this run, on top of 40/40 in #5. The model is good at filling in structured calls and weak at writing correct SQL.
+
+### Options
+
+1. **Structured query tool (recommended).** The model fills in fields such as category, merchant, account, period, measure, and grouping, and the harness writes the SQL. This plays to what the measurements show the model does well, and it removes whole classes of wrong SQL. The SQL is still shown, and still runs under query isolation. It changes a PRD decision ("the agent generates SQL only") and needs its own measurement on new held-out questions.
+2. **A larger local Cohere model** (Command R 08-2024, 32B). It may write better SQL. It would run several times slower, at a rough estimate 5 tok/s, so a query would take 20 s or more and break the latency target. Untested.
+3. **Accept lower accuracy** and change PRD metric 2. Not recommended: confident wrong numbers are the product's core risk.
+
+Any retry needs **new** held-out questions. These 10 have now been seen.
+
+The technical design is unchanged until an option is chosen.
 
 ## Limits of this measurement
 

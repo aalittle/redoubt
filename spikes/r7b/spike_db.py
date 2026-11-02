@@ -50,8 +50,9 @@ def rebuild(rows: list[Row] | None = None) -> str:
     with _admin(DB_NAME) as admin:
         admin.execute("revoke all on schema public from public")
         admin.execute("create schema ask")
+        admin.execute("create schema base")  # not granted: only the view is readable
         admin.execute(
-            """create table ask.transactions (
+            """create table base.txn (
                  id serial primary key,
                  posted_on date not null,
                  amount numeric(12,2) not null,
@@ -65,7 +66,7 @@ def rebuild(rows: list[Row] | None = None) -> str:
         )
         with admin.cursor() as cur:
             cur.executemany(
-                """insert into ask.transactions
+                """insert into base.txn
                    (posted_on, amount, status, description, category, account, account_kind,
                     is_transfer)
                    values (%s, %s, %s, %s, %s, %s, %s, %s)""",
@@ -83,6 +84,20 @@ def rebuild(rows: list[Row] | None = None) -> str:
                     for r in rows
                 ],
             )
+        # The read surface does the awkward work, so natural SQL gives the right answer:
+        # spend is positive for purchases, negative for refunds, and 0 for transfers and income.
+        # Not null: Postgres sorts nulls first under DESC, so "most spent" would return nothing.
+        admin.execute(
+            """create view ask.transactions as
+               select id, posted_on,
+                      extract(year from posted_on)::int as year,
+                      to_char(posted_on, 'YYYY-MM') as month,
+                      to_char(posted_on, 'YYYY') || '-Q' || to_char(posted_on, 'Q') as quarter,
+                      case when is_transfer or category is not distinct from 'Income' then 0
+                           else -amount end as spend,
+                      amount, status, description, category, account, account_kind, is_transfer
+               from base.txn"""
+        )
         admin.execute(f"grant usage on schema ask to {READER}")
         admin.execute(f"grant select on ask.transactions to {READER}")
         admin.execute(f"alter role {READER} set default_transaction_read_only = on")
