@@ -1,0 +1,96 @@
+# Spike: Command R7B on MLX
+
+Issue #3 (load and render). Issues #4 and #5 add the translator and the go/no-go measurements.
+
+## Model
+
+| | |
+|---|---|
+| Repo | `mlx-community/c4ai-command-r7b-12-2024-4bit` |
+| Revision | `2ae601b3d780410caacd2148c6c96e620144f22d` |
+| Size | 4.54 GB download, 4.2 GB on disk |
+| Licence | CC-BY-NC-4.0 (non-commercial). Cohere's original repo is gated ("auto") and adds Cohere's acceptable use policy; this MLX copy is not gated. The terms apply either way. |
+| Stored at | `~/.redoubt/models/` (outside the repo) |
+
+To download (the prepare script, #14, will do this):
+
+```bash
+uv run python -c "from huggingface_hub import snapshot_download; snapshot_download('mlx-community/c4ai-command-r7b-12-2024-4bit', revision='2ae601b3d780410caacd2148c6c96e620144f22d', local_dir='$HOME/.redoubt/models/c4ai-command-r7b-12-2024-4bit')"
+```
+
+## How it was run
+
+```bash
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 uv run python spikes/r7b/render.py
+```
+
+mlx 0.32.4, mlx-lm 0.32.2, transformers 5.22.1. One user question, one tool (`ask_spending`), temperature 0, max 400 tokens. Loaded from the local path with Hugging Face offline mode on: no network needed.
+
+## Results
+
+Machine: Apple M5, 32 GB.
+
+### Run conditions A: battery, Low Power Mode on, load average about 8.7
+
+| Metric | Run 1 (cold) | Run 2 | Run 3 |
+|---|---|---|---|
+| Load time | 3.5 s | 2.1 s | 1.7 s |
+| Prompt tokens | 1,298 | 1,298 | 1,298 |
+| Prompt processing | 238 tok/s | 413 tok/s | 443 tok/s |
+| Generated tokens | 124 | 124 | 124 |
+| Generation speed | 16.7 tok/s | 15.7 tok/s | 16.5 tok/s |
+| Generation wall time | 13.5 s | 11.1 s | 10.6 s |
+| MLX peak memory | 5.29 GB | 5.29 GB | 5.29 GB |
+
+### Run conditions B: on power, Low Power Mode off, load average about 3.7
+
+| Metric | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|
+| Load time | 1.7 s | 1.1 s | 0.9 s |
+| Prompt processing | 744 tok/s | 762 tok/s | 780 tok/s |
+| Generation speed | 20.3 tok/s | 20.3 tok/s | 20.3 tok/s |
+| Generation wall time | 8.1 s | 7.8 s | 7.8 s |
+| MLX peak memory | 5.29 GB | 5.29 GB | 5.29 GB |
+
+Output was byte-identical to condition A, as expected at temperature 0.
+
+### What the speed means
+
+**About 20 tokens/s is close to this chip's ceiling, not a setup problem.** Generating each token means reading all the weights from memory once. The base M5's memory bandwidth is roughly 150 GB/s (Apple's published figure as I understand it; not measured here), and the weights are about 4.2 GB, so the theoretical upper bound is about 35 tokens/s. Real decoders reach 50 to 70% of that, and R7B's 256k-token vocabulary makes the output layer unusually large. Power and Low Power Mode cost about 25%; they are not the main limit.
+
+Estimated latency for a two-step spend question at this speed: step 1 is about 8 s (as measured); step 2 adds about 2 to 3 s of prompt processing for the rows plus 3 s for a short answer. **About 14 s, above the PRD's p50 target of 10 s.** Levers to test in #5, biggest first:
+
+1. **Skip the second model call.** "The number" already comes from the SQL result (technical-design §3), so the harness can present the number, SQL, and rows itself, with no second call. One call per question: about 6 to 8 s.
+2. **Drop the thinking block** (about 40 of 124 tokens, about 2 s per step), if accuracy holds.
+3. **Reuse the prompt cache across steps,** so step 2 only processes the new tokens.
+4. **Shorter tool descriptions and a trimmed preamble** to cut the 1,298-token prompt.
+
+The 500-in-5-minutes categorization target is unaffected: the classifier tier (ADR 0006) handles most transactions without the model.
+
+## What the output looked like
+
+The model produced a correct-looking tool call on the first try:
+
+```
+<|START_THINKING|>I will use the ask_spending tool to find out how much the user spent on
+groceries in Q3 2026. I will then relay this information to the user.<|END_THINKING|>
+<|START_ACTION|>[
+    {"tool_call_id": "0", "tool_name": "ask_spending", "parameters": {"sql": "SELECT SUM(amount)
+    FROM ask.transactions WHERE category = 'Groceries' AND posted_on BETWEEN '2026-07-01' AND
+    '2026-09-30';"}}
+]<|END_ACTION|>
+```
+
+## Observations
+
+1. **The tool-call format matches the template.** A thinking block, then a JSON list inside `<|START_ACTION|>…<|END_ACTION|>`. The control tokens come through as text when decoding, which confirms they are not flagged special (design review finding #11). The parser in #4 can rely on them; the sanitizer must escape them in data.
+2. **The SQL has two quiet problems a gold-answer eval would catch.** `SUM(amount)` returns a negative number, because money out is negative; and `category = 'Groceries'` guesses the category's capitalisation. Both argue for listing category names and the sign rule in the tool description, and for scoring by result, not by "SQL ran".
+3. **The prompt is already 1,298 tokens with one tool and no data.** Most of it is R7B's built-in tool-use preamble, including a "Default Preamble" telling it to use Markdown. The answer renders as plain text in our UI (technical-design §7a), so our harness instructions should say "plain text, no Markdown".
+4. **The thinking block costs about 40 of the 124 generated tokens.** At 16 tok/s that is 2 to 3 seconds per step. Worth measuring with and without it in #5.
+5. **Load time is not a problem.** Under 2 s warm on power, under 4 s cold on battery, so NFR 1 (first answer within 60 s of launch) depends on generation speed, not loading.
+6. **Process resident memory varied** (2.3 GB on the cold run, 5.2 GB later), because macOS maps the weight file lazily. MLX's own peak (5.29 GB) is the steadier number; use it.
+
+## Not yet known
+
+- Accuracy across many questions (#5).
+- Speed with production-sized prompts (schema, memory, rows) (#5).
