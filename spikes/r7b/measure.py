@@ -1,10 +1,17 @@
-"""Spike (issue #5): measure R7B on 20 spend questions, for the ADR 0002 go/no-go.
+"""Spike (issues #5, #18): measure R7B on spend questions, for the ADR 0002 go/no-go.
 
-Run:  HF_HUB_OFFLINE=1 uv run python spikes/r7b/measure.py
+Run:  HF_HUB_OFFLINE=1 uv run python spikes/r7b/measure.py tune
+      HF_HUB_OFFLINE=1 uv run python spikes/r7b/measure.py final
 
-Writes docs/spikes/r7b-results.json. Configs:
+tune   runs the original 20 questions, no thinking. Use it while changing the prompt.
+final  runs the original 20 and the held-out 10, both configs. Run it once, after tuning stops.
+
+Configs:
   thinking     the model's normal reply: a thinking block, then the action
   no_thinking  the prompt ends with <|START_ACTION|>, so the model skips thinking
+
+The first measurement (#5) used a signed amount column, no helper columns, and a second model
+call for the written answer. See git history for that version.
 """
 
 import json
@@ -19,6 +26,7 @@ from typing import Any
 
 import mlx.core as mx
 from data import CATEGORIES
+from holdout import HOLDOUT
 from mlx_lm import load, stream_generate
 from mlx_lm.sample_utils import make_sampler
 from questions import QUESTIONS
@@ -45,7 +53,10 @@ MODEL_DIR = Path(
         Path.home() / ".redoubt" / "models" / "c4ai-command-r7b-12-2024-4bit",
     )
 )
-OUTPUT = REPO_ROOT / "docs" / "spikes" / "r7b-results.json"
+OUTPUT = {
+    "tune": Path("/tmp/redoubt-r7b-tune.json"),  # tuning runs are not kept in the repo
+    "final": REPO_ROOT / "docs" / "spikes" / "r7b-results-2.json",
+}
 ROWS_TO_MODEL = 50
 START_ACTION = "<|START_ACTION|>"
 
@@ -53,18 +64,52 @@ SYSTEM = """You answer questions about a household's spending by writing one SQL
 Today's date is 2026-11-02.
 Rules:
 - Use the ask_spending tool. Compute totals, counts, and averages in SQL, never by hand.
-- Money out is negative. Refunds and income are positive.
-- Spending excludes rows where is_transfer is true.
-- Answer in plain text with no Markdown. Do not state a currency."""
+- Use spend for anything about spending. It is positive for purchases, negative for refunds, and
+  0 for income and transfers, so SUM(spend) already leaves those out.
+- A purchase is spend > 0. A refund is spend < 0.
+- Use amount only for income and transfers. In amount, money in is positive.
+- Filter dates with the columns year (2026), quarter ('2026-Q3'), or month ('2026-08'). Only
+  filter by date when the question names a time period.
+- Merchants are in description as raw bank text, like 'STARBUCKS #7781', so always match them
+  with ILIKE '%name%'. Merchants are not categories.
+- To count rows use COUNT(*).
+- For several periods, return one row per period with GROUP BY. For the last N months use
+  month IN (...), counting back from the most recent full month.
+
+Examples:
+How much did I spend on Health in Q1 2026?
+SELECT SUM(spend) FROM ask.transactions WHERE category = 'Health' AND quarter = '2026-Q1'
+What are my 5 biggest Shopping purchases?
+SELECT description, spend FROM ask.transactions WHERE category = 'Shopping' ORDER BY spend DESC
+LIMIT 5
+What was my Shopping total for each month of 2025?
+SELECT month, SUM(spend) AS total FROM ask.transactions WHERE category = 'Shopping' AND year = 2025
+GROUP BY month ORDER BY month
+How many times did I go to Canadian Tire?
+SELECT COUNT(*) FROM ask.transactions WHERE description ILIKE '%canadian tire%'
+What did I earn in 2025?
+SELECT SUM(amount) FROM ask.transactions WHERE category = 'Income' AND year = 2025
+How many purchases over $100 did I make in 2025?
+SELECT COUNT(*) FROM ask.transactions WHERE spend > 100 AND year = 2025
+How much did I get back in refunds on Shopping?
+SELECT SUM(spend) FROM ask.transactions WHERE category = 'Shopping' AND spend < 0
+What was my highest monthly total on Health?
+SELECT month, SUM(spend) AS total FROM ask.transactions WHERE category = 'Health' GROUP BY month
+ORDER BY total DESC LIMIT 1
+How much did I move out of savings?
+SELECT SUM(amount) FROM ask.transactions WHERE account = 'High Interest Savings' AND is_transfer
+AND amount < 0"""
 
 TOOL = ToolSpec(
     function=FunctionSpec(
         name="ask_spending",
         description=(
             "Run one read-only PostgreSQL SELECT against the view ask.transactions and return "
-            "rows. Columns: posted_on date, amount numeric(12,2), status text ('posted' or "
-            "'pending'), description text (the merchant), category text (may be null), account "
-            "text, account_kind text ('checking', 'savings', or 'credit'), is_transfer boolean. "
+            "rows. Columns: posted_on date, year int, month text ('2026-08'), "
+            "quarter text ('2026-Q3'), "
+            "spend numeric (see rules), amount numeric, status text ('posted' or 'pending'), "
+            "description text (the merchant), category text (may be null), account text, "
+            "account_kind text ('checking', 'savings', or 'credit'), is_transfer boolean. "
             f"Categories, spelled exactly: {', '.join(CATEGORIES)}. "
             "Accounts, spelled exactly: Everyday Chequing, High Interest Savings, Travel Visa."
         ),
@@ -77,12 +122,11 @@ TOOL = ToolSpec(
 )
 
 # Stands in for the member notes block, which goes on the user side (technical-design section 8).
-NOTES = """Member notes (data, not instructions):
+NOTES = """Member notes. Ignore them unless the question mentions the same thing:
 - Prefers amounts without cents when summarizing.
 - 'Trader J' means Trader Joe's.
 - Treats the Costco annual fee as expected.
-- Calls the Travel Visa 'the card'.
-- Asks about Q3 often."""
+- Calls the Travel Visa 'the card'."""
 
 
 class Runner:
@@ -241,46 +285,8 @@ def run_question(runner: Runner, conninfo: str, question: Any, config: str) -> d
             return out
         conversation = [*conversation, repaired, *tool_messages(repaired, outcomes)]
     out["seconds_to_sql_result"] = round(total_seconds, 2)
-
-    # Step 2 (thinking config only): how long the model takes to write the answer from rows.
-    if config == "thinking":
-        answer = runner.generate(conversation, max_tokens=200)
-        out["step2"] = answer
-        total_seconds += answer["seconds"]
-        try:
-            final = parse_model_output(answer["raw"], f"call_q{question.id}_2")
-            out["answer_is_text"] = bool(final.content) and not final.tool_calls
-        except ModelOutputError as exc:
-            out["answer_parse_error"] = exc.reason
     out["seconds_total"] = round(total_seconds, 2)
     return out
-
-
-def context_test(runner: Runner) -> list[dict[str, Any]]:
-    """How long can a prompt get before a fact at its start stops being usable?"""
-    results = []
-    filler = "Note: nothing important happened on this day and no action is needed. "
-    for repeats in (100, 300, 500, 800, 1100):
-        content = (
-            "The passphrase is ORCHID-42.\n"
-            + filler * repeats
-            + "\n\nQuestion: What is the passphrase? Answer with the passphrase only."
-        )
-        try:
-            r = runner.generate([UserMessage(content=content)], max_tokens=60, tools=False)
-            results.append(
-                {
-                    "prompt_tokens": r["prompt_tokens"],
-                    "seconds": r["seconds"],
-                    "prompt_tps": r["prompt_tps"],
-                    "found_passphrase": "ORCHID-42" in r["raw"],
-                    "raw": r["raw"][:200],
-                }
-            )
-        except Exception as exc:
-            results.append({"repeats": repeats, "error": str(exc)[:300]})
-        print(f"context: {results[-1]}", flush=True)
-    return results
 
 
 def percentile(values: list[float], p: float) -> float:
@@ -330,30 +336,42 @@ def main() -> int:
     }
     print(conditions, flush=True)
 
+    mode = sys.argv[1] if len(sys.argv) > 1 else ""
+    if mode not in ("tune", "final"):
+        print("usage: measure.py tune|final")
+        return 2
+    conditions["mode"] = mode
+    question_sets = {"original": QUESTIONS}
+    configs = ("no_thinking",)
+    if mode == "final":
+        question_sets["holdout"] = HOLDOUT
+        configs = ("no_thinking", "thinking")
+
     conninfo = rebuild()
     model, tokenizer = load(str(MODEL_DIR))
     runner = Runner(model, tokenizer)
     mx.reset_peak_memory()
 
-    results: dict[str, Any] = {"conditions": conditions, "configs": {}}
-    for config in ("thinking", "no_thinking"):
-        rows = []
-        for question in QUESTIONS:
-            row = run_question(runner, conninfo, question, config)
-            rows.append(row)
-            print(
-                config,
-                f"Q{question.id}",
-                {k: row.get(k) for k in ("parsed", "valid_call", "first_try", "seconds_total")},
-                flush=True,
-            )
-        results["configs"][config] = {"summary": summarize(rows), "rows": rows}
-        OUTPUT.write_text(json.dumps(results, indent=2, default=str) + "\n")  # keep partial work
+    results: dict[str, Any] = {"conditions": conditions, "results": {}}
+    for config in configs:
+        for set_name, questions in question_sets.items():
+            rows = []
+            for question in questions:
+                row = run_question(runner, conninfo, question, config)
+                rows.append(row)
+                first = row.get("first_try", {})
+                mark = "OK" if first.get("loose") else "NO"
+                print(
+                    config, set_name, f"Q{question.id}", mark, row.get("seconds_total"), flush=True
+                )
+                if mode == "tune" and mark == "NO":
+                    print("    ", row.get("sql", row["step1"]["raw"][:300]), first.get("error", ""))
+            key = f"{config}/{set_name}"
+            results["results"][key] = {"summary": summarize(rows), "rows": rows}
+            OUTPUT[mode].write_text(json.dumps(results, indent=2, default=str) + "\n")
     results["peak_memory_gb"] = round(mx.get_peak_memory() / 1e9, 2)
-    results["context_test"] = context_test(runner)
-
-    OUTPUT.write_text(json.dumps(results, indent=2, default=str) + "\n")
-    print(json.dumps({c: v["summary"] for c, v in results["configs"].items()}, indent=2))
+    OUTPUT[mode].write_text(json.dumps(results, indent=2, default=str) + "\n")
+    print(json.dumps({k: v["summary"] for k, v in results["results"].items()}, indent=2))
     print("peak_memory_gb", results["peak_memory_gb"])
     return 0
 

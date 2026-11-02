@@ -1,0 +1,1129 @@
+{
+  "command-a-03-2025/sql/independent": {
+    "summary": {
+      "correct": 6,
+      "declined": 0,
+      "wrong": 6
+    },
+    "rows": [
+      {
+        "id": 201,
+        "question": "What did Amazon and Canadian Tire cost me between them last month?",
+        "outcome": "correct",
+        "seconds": 11.38,
+        "sql": [
+          "SELECT SUM(spend) AS total_cost\r\nFROM ask.transactions\r\nWHERE (description ILIKE '%amazon%' OR description ILIKE '%canadian tire%')\r\nAND month = '2026-10';"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            "702.01"
+          ]
+        ]
+      },
+      {
+        "id": 202,
+        "question": "how many times did i fill up the car from june through august this year",
+        "outcome": "correct",
+        "seconds": 2.77,
+        "sql": [
+          "SELECT COUNT(*)\r\nFROM ask.transactions\r\nWHERE category = 'Gas'\r\nAND month IN ('2026-06', '2026-07', '2026-08')"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            9
+          ]
+        ]
+      },
+      {
+        "id": 203,
+        "question": "What does power cost me in a typical month? Just average my NS Power bills this year.",
+        "outcome": "wrong",
+        "seconds": 5.41,
+        "sql": [
+          "SELECT \n  month, \n  AVG(spend) AS average_spend\nFROM \n  ask.transactions \nWHERE \n  category = 'Utilities' \n  AND description ILIKE '%NS Power%' \n  AND year = 2026 \nGROUP BY \n  month \nORDER BY \n  month;"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            "2026-01",
+            "103.0900000000000000"
+          ],
+          [
+            "2026-02",
+            "123.2700000000000000"
+          ],
+          [
+            "2026-03",
+            "89.8200000000000000"
+          ],
+          [
+            "2026-04",
+            "118.7800000000000000"
+          ],
+          [
+            "2026-05",
+            "97.9800000000000000"
+          ],
+          [
+            "2026-06",
+            "130.9200000000000000"
+          ],
+          [
+            "2026-07",
+            "134.4900000000000000"
+          ],
+          [
+            "2026-08",
+            "132.1900000000000000"
+          ],
+          [
+            "2026-09",
+            "97.8300000000000000"
+          ],
+          [
+            "2026-10",
+            "111.9600000000000000"
+          ]
+        ]
+      },
+      {
+        "id": 204,
+        "question": "Have I spent more at Tim's or at Starbucks so far this year?",
+        "outcome": "wrong",
+        "seconds": 41.15,
+        "sql": [
+          "SELECT\n    SUM(CASE WHEN description ILIKE '%starbucks%' THEN spend ELSE 0 END) AS starbucks_spend,\n    SUM(CASE WHEN description ILIKE '%tim%' THEN spend ELSE 0 END) AS tims_spend\nFROM\n    ask.transactions\nWHERE\n    year = 2026;"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            "493.04",
+            "913.53"
+          ]
+        ]
+      },
+      {
+        "id": 205,
+        "question": "What were my three biggest spending categories last month?",
+        "outcome": "correct",
+        "seconds": 13.08,
+        "sql": [
+          "SELECT \r\n    category,\r\n    SUM(spend) AS total_spend\r\nFROM \r\n    ask.transactions\r\nWHERE \r\n    month = '2026-10'\r\nGROUP BY \r\n    category\r\nORDER BY \r\n    total_spend DESC\r\nLIMIT 3;"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            "Rent",
+            "1850.00"
+          ],
+          [
+            "Groceries",
+            "941.37"
+          ],
+          [
+            "Shopping",
+            "702.01"
+          ]
+        ]
+      },
+      {
+        "id": 206,
+        "question": "Leaving aside transfers, how much money left my chequing account this past September?",
+        "outcome": "correct",
+        "seconds": 36.85,
+        "sql": [
+          "SELECT SUM(spend) AS total_spend\r\nFROM ask.transactions\r\nWHERE account = 'Everyday Chequing'\r\n  AND is_transfer = FALSE\r\n  AND month = '2026-09';"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            "2022.83"
+          ]
+        ]
+      },
+      {
+        "id": 207,
+        "question": "So far this year, how much more have my paycheques brought in than I've spent? Take refunds off my spending and leave transfers out of it.",
+        "outcome": "wrong",
+        "seconds": 5.66,
+        "sql": [
+          "SELECT\n    SUM(amount) FILTER (WHERE category = 'Income') - \n    SUM(spend) FILTER (WHERE spend > 0) AS difference\nFROM ask.transactions\nWHERE year = 2026;"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            "23492.61"
+          ]
+        ]
+      },
+      {
+        "id": 208,
+        "question": "In how many months this year did my spending go over $4,200, rent included and refunds taken off?",
+        "outcome": "wrong",
+        "seconds": 44.63,
+        "sql": [
+          "SELECT\n  COUNT(DISTINCT month) AS months_over_4200\nFROM\n  ask.transactions\nWHERE\n  year = 2026\n  AND (spend + amount) > 4200;"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            0
+          ]
+        ]
+      },
+      {
+        "id": 209,
+        "question": "What's the biggest single dining charge I've ever had, and where was it?",
+        "outcome": "correct",
+        "seconds": 3.68,
+        "sql": [
+          "SELECT description, spend\r\nFROM ask.transactions\r\nWHERE category = 'Dining'\r\nORDER BY spend DESC\r\nLIMIT 1;"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            "TIM HORTONS #3301",
+            "94.83"
+          ]
+        ]
+      },
+      {
+        "id": 210,
+        "question": "How much more did I spend on groceries in September than in August this year?",
+        "outcome": "correct",
+        "seconds": 3.81,
+        "sql": [
+          "SELECT \r\n  SUM(CASE WHEN month = '2026-09' THEN spend ELSE 0 END) - \r\n  SUM(CASE WHEN month = '2026-08' THEN spend ELSE 0 END) AS difference \r\nFROM \r\n  ask.transactions \r\nWHERE \r\n  category = 'Groceries' AND year = 2026;"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            "336.67"
+          ]
+        ]
+      },
+      {
+        "id": 211,
+        "question": "Rent aside, what did my spending average per month across August, September and October this year, with refunds taken off?",
+        "outcome": "wrong",
+        "seconds": 3.21,
+        "sql": [
+          "SELECT \r\n  AVG(monthly_spend) AS average_monthly_spend\r\nFROM \r\n  (\r\n    SELECT \r\n      month, \r\n      SUM(spend) AS monthly_spend \r\n    FROM \r\n      ask.transactions \r\n    WHERE \r\n      month IN ('2026-08', '2026-09', '2026-10') \r\n      AND category != 'Rent' \r\n    GROUP BY \r\n      month\r\n  ) AS monthly_spends;"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            "2182.0700000000000000"
+          ]
+        ]
+      },
+      {
+        "id": 212,
+        "question": "What day of the week do I eat out on most, going by how many dining charges I've had this year?",
+        "outcome": "wrong",
+        "seconds": 3.97,
+        "sql": [
+          "SELECT \r\n    EXTRACT(DOW FROM posted_on) AS day_of_week, \r\n    COUNT(*) AS transaction_count\r\nFROM \r\n    ask.transactions\r\nWHERE \r\n    category = 'Dining' \r\n    AND year = 2026\r\nGROUP BY \r\n    day_of_week\r\nORDER BY \r\n    transaction_count DESC\r\nLIMIT 1;"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            "4",
+            13
+          ]
+        ]
+      }
+    ]
+  },
+  "command-a-03-2025/tool/independent": {
+    "summary": {
+      "correct": 2,
+      "declined": 1,
+      "wrong": 9
+    },
+    "rows": [
+      {
+        "id": 201,
+        "question": "What did Amazon and Canadian Tire cost me between them last month?",
+        "outcome": "wrong",
+        "seconds": 1.65,
+        "calls": [
+          {
+            "args": {
+              "measure": "total",
+              "merchant": "Amazon, Canadian Tire",
+              "periods": [
+                "last_month"
+              ]
+            }
+          }
+        ],
+        "rows": [
+          [
+            null
+          ]
+        ]
+      },
+      {
+        "id": 202,
+        "question": "how many times did i fill up the car from june through august this year",
+        "outcome": "wrong",
+        "seconds": 2.68,
+        "calls": [
+          {
+            "args": {
+              "measure": "count",
+              "category": "Gas",
+              "periods": [
+                "2026-06",
+                "2026-07",
+                "2026-08"
+              ]
+            }
+          }
+        ],
+        "rows": [
+          [
+            "2026-06",
+            3
+          ],
+          [
+            "2026-07",
+            3
+          ],
+          [
+            "2026-08",
+            3
+          ]
+        ]
+      },
+      {
+        "id": 203,
+        "question": "What does power cost me in a typical month? Just average my NS Power bills this year.",
+        "outcome": "wrong",
+        "seconds": 1.71,
+        "calls": [
+          {
+            "args": {
+              "measure": "average",
+              "category": "Utilities",
+              "periods": [
+                "this_year"
+              ]
+            }
+          }
+        ],
+        "rows": [
+          [
+            "94.5165000000000000"
+          ]
+        ]
+      },
+      {
+        "id": 204,
+        "question": "Have I spent more at Tim's or at Starbucks so far this year?",
+        "outcome": "wrong",
+        "seconds": 39.02,
+        "calls": [
+          {
+            "args": {
+              "measure": "total",
+              "merchant": "Tim's",
+              "periods": [
+                "this_year"
+              ]
+            }
+          },
+          {
+            "args": {
+              "measure": "total",
+              "merchant": "Starbucks",
+              "periods": [
+                "this_year"
+              ]
+            }
+          }
+        ],
+        "rows": [
+          [
+            null
+          ],
+          [
+            "493.04"
+          ]
+        ]
+      },
+      {
+        "id": 205,
+        "question": "What were my three biggest spending categories last month?",
+        "outcome": "correct",
+        "seconds": 2.04,
+        "calls": [
+          {
+            "args": {
+              "measure": "total",
+              "group_by": "category",
+              "periods": [
+                "last_month"
+              ],
+              "sort": "highest",
+              "top": 3
+            }
+          }
+        ],
+        "rows": [
+          [
+            "Rent",
+            "1850.00"
+          ],
+          [
+            "Groceries",
+            "941.37"
+          ],
+          [
+            "Shopping",
+            "702.01"
+          ]
+        ]
+      },
+      {
+        "id": 206,
+        "question": "Leaving aside transfers, how much money left my chequing account this past September?",
+        "outcome": "correct",
+        "seconds": 12.93,
+        "calls": [
+          {
+            "args": {
+              "measure": "total",
+              "kind": "spending",
+              "account": "Everyday Chequing",
+              "periods": [
+                "2026-09"
+              ]
+            }
+          }
+        ],
+        "rows": [
+          [
+            "2022.83"
+          ]
+        ]
+      },
+      {
+        "id": 207,
+        "question": "So far this year, how much more have my paycheques brought in than I've spent? Take refunds off my spending and leave transfers out of it.",
+        "outcome": "wrong",
+        "seconds": 7.2,
+        "calls": [
+          {
+            "args": {
+              "measure": "total",
+              "kind": "spending",
+              "category": "Income",
+              "periods": [
+                "this_year"
+              ]
+            }
+          }
+        ],
+        "rows": [
+          [
+            null
+          ]
+        ]
+      },
+      {
+        "id": 208,
+        "question": "In how many months this year did my spending go over $4,200, rent included and refunds taken off?",
+        "outcome": "wrong",
+        "seconds": 2.4,
+        "calls": [
+          {
+            "args": {
+              "measure": "count",
+              "kind": "spending",
+              "min_amount": 4200.0,
+              "periods": [
+                "this_year"
+              ],
+              "group_by": "month"
+            }
+          }
+        ],
+        "rows": []
+      },
+      {
+        "id": 209,
+        "question": "What's the biggest single dining charge I've ever had, and where was it?",
+        "outcome": "wrong",
+        "seconds": 2.57,
+        "calls": [
+          {
+            "args": {
+              "measure": "largest",
+              "kind": "purchases",
+              "category": "Dining"
+            }
+          }
+        ],
+        "rows": [
+          [
+            "94.83"
+          ]
+        ]
+      },
+      {
+        "id": 210,
+        "question": "How much more did I spend on groceries in September than in August this year?",
+        "outcome": "wrong",
+        "seconds": 2.43,
+        "calls": [
+          {
+            "args": {
+              "measure": "total",
+              "category": "Groceries",
+              "periods": [
+                "2026-09",
+                "2026-08"
+              ]
+            }
+          }
+        ],
+        "rows": [
+          [
+            "2026-08",
+            "613.63"
+          ],
+          [
+            "2026-09",
+            "950.30"
+          ]
+        ]
+      },
+      {
+        "id": 211,
+        "question": "Rent aside, what did my spending average per month across August, September and October this year, with refunds taken off?",
+        "outcome": "wrong",
+        "seconds": 1.82,
+        "calls": [
+          {
+            "args": {
+              "measure": "average",
+              "kind": "spending",
+              "exclude_categories": [
+                "Rent"
+              ],
+              "periods": [
+                "2026-08",
+                "2026-09",
+                "2026-10"
+              ]
+            }
+          }
+        ],
+        "rows": [
+          [
+            "2026-08",
+            "101.0204166666666667"
+          ],
+          [
+            "2026-09",
+            "71.1907692307692308"
+          ],
+          [
+            "2026-10",
+            "91.3804000000000000"
+          ]
+        ]
+      },
+      {
+        "id": 212,
+        "question": "What day of the week do I eat out on most, going by how many dining charges I've had this year?",
+        "outcome": "declined",
+        "seconds": 10.22,
+        "calls": [
+          {
+            "declined": true,
+            "reason": "I cannot find out the day of the week the user eats out on most."
+          }
+        ]
+      }
+    ]
+  },
+  "command-a-03-2025/sql/known": {
+    "summary": {
+      "correct": 27,
+      "declined": 0,
+      "wrong": 3
+    },
+    "rows": [
+      {
+        "id": 1,
+        "question": "How much did I spend on groceries in Q3 2026?",
+        "outcome": "correct",
+        "seconds": 3.13,
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE category = 'Groceries' AND quarter = '2026-Q3'"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            "2210.53"
+          ]
+        ]
+      },
+      {
+        "id": 2,
+        "question": "What did I spend on dining last month?",
+        "outcome": "correct",
+        "seconds": 7.98,
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE category = 'Dining' AND month = '2026-10'"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            "220.17"
+          ]
+        ]
+      },
+      {
+        "id": 3,
+        "question": "How many times did I go to Starbucks?",
+        "outcome": "correct",
+        "seconds": 36.24,
+        "sql": [
+          "SELECT COUNT(*)\r\nFROM ask.transactions\r\nWHERE description ILIKE '%Starbucks%';"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            21
+          ]
+        ]
+      },
+      {
+        "id": 4,
+        "question": "What was my largest single purchase in 2026, leaving out rent?",
+        "outcome": "correct",
+        "seconds": 2.7,
+        "sql": [
+          "SELECT description, spend\nFROM ask.transactions\nWHERE category != 'Rent'\nAND year = 2026\nORDER BY spend DESC\nLIMIT 1;"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            "AIR CANADA",
+            "842.17"
+          ]
+        ]
+      },
+      {
+        "id": 5,
+        "question": "Which category did I spend the most on in Q2 2026?",
+        "outcome": "correct",
+        "seconds": 1.98,
+        "sql": [
+          "SELECT \r\n    category,\r\n    SUM(spend) AS total_spend\r\nFROM \r\n    ask.transactions\r\nWHERE \r\n    quarter = '2026-Q2'\r\nGROUP BY \r\n    category\r\nORDER BY \r\n    total_spend DESC\r\nLIMIT 1;"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            "Rent",
+            "5550.00"
+          ]
+        ]
+      },
+      {
+        "id": 6,
+        "question": "What was my average grocery transaction in September 2026?",
+        "outcome": "correct",
+        "seconds": 12.02,
+        "sql": [
+          "SELECT AVG(spend) FROM ask.transactions WHERE category = 'Groceries' AND month = '2026-09'"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            "105.5888888888888889"
+          ]
+        ]
+      },
+      {
+        "id": 7,
+        "question": "How much income did I receive in 2026?",
+        "outcome": "correct",
+        "seconds": 2.52,
+        "sql": [
+          "SELECT SUM(amount) AS total_income\r\nFROM ask.transactions\r\nWHERE category = 'Income' AND year = 2026;"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            "64000.00"
+          ]
+        ]
+      },
+      {
+        "id": 8,
+        "question": "How much did I charge to my Travel Visa in August 2026, not counting payments or refunds?",
+        "outcome": "correct",
+        "seconds": 4.67,
+        "sql": [
+          "SELECT SUM(spend) AS total_charged\nFROM ask.transactions\nWHERE account = 'Travel Visa'\n  AND month = '2026-08'\n  AND spend > 0\n  AND category != 'Transfer'"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            "2606.90"
+          ]
+        ]
+      },
+      {
+        "id": 9,
+        "question": "How much did I get back in refunds in 2026? Refunds are money coming in that is not income and not a transfer.",
+        "outcome": "correct",
+        "seconds": 11.11,
+        "sql": [
+          "SELECT SUM(spend) AS total_refunds\r\nFROM ask.transactions\r\nWHERE spend < 0 \r\n  AND year = 2026\r\n  AND category != 'Income'\r\n  AND NOT is_transfer;"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            "-562.84"
+          ]
+        ]
+      },
+      {
+        "id": 10,
+        "question": "How much did I move into my savings account in 2026?",
+        "outcome": "correct",
+        "seconds": 4.68,
+        "sql": [
+          "SELECT\r\n    SUM(amount) AS total_moved_into_savings\r\nFROM\r\n    ask.transactions\r\nWHERE\r\n    account = 'High Interest Savings'\r\n    AND is_transfer = TRUE\r\n    AND amount > 0\r\n    AND year = 2026;"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            "5000.00"
+          ]
+        ]
+      },
+      {
+        "id": 11,
+        "question": "Show my grocery total for each month of Q3 2026.",
+        "outcome": "correct",
+        "seconds": 1.42,
+        "sql": [
+          "SELECT month, SUM(spend) AS total\r\nFROM ask.transactions\r\nWHERE category = 'Groceries' AND quarter = '2026-Q3'\r\nGROUP BY month\r\nORDER BY month;"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            "2026-07",
+            "646.60"
+          ],
+          [
+            "2026-08",
+            "613.63"
+          ],
+          [
+            "2026-09",
+            "950.30"
+          ]
+        ]
+      },
+      {
+        "id": 12,
+        "question": "What are my top 3 places for dining by money spent in 2026?",
+        "outcome": "correct",
+        "seconds": 2.45,
+        "sql": [
+          "SELECT description, SUM(spend) AS total_spend\r\nFROM ask.transactions\r\nWHERE category = 'Dining' AND year = 2026\r\nGROUP BY description\r\nORDER BY total_spend DESC\r\nLIMIT 3"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            "PIZZA DELIGHT",
+            "1046.62"
+          ],
+          [
+            "TIM HORTONS #3301",
+            "913.53"
+          ],
+          [
+            "THE BICYCLE THIEF",
+            "838.61"
+          ]
+        ]
+      },
+      {
+        "id": 13,
+        "question": "How many of my transactions are still pending?",
+        "outcome": "correct",
+        "seconds": 1.36,
+        "sql": [
+          "SELECT COUNT(*)\r\nFROM ask.transactions\r\nWHERE status = 'pending';"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            3
+          ]
+        ]
+      },
+      {
+        "id": 14,
+        "question": "What was my highest monthly grocery total in 2026, and which month was it?",
+        "outcome": "correct",
+        "seconds": 1.9,
+        "sql": [
+          "SELECT month, SUM(spend) AS total\r\nFROM ask.transactions\r\nWHERE category = 'Groceries' AND year = 2026\r\nGROUP BY month\r\nORDER BY total DESC\r\nLIMIT 1"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            "2026-05",
+            "1264.53"
+          ]
+        ]
+      },
+      {
+        "id": 15,
+        "question": "How many transactions have no category?",
+        "outcome": "correct",
+        "seconds": 1.26,
+        "sql": [
+          "SELECT COUNT(*) \nFROM ask.transactions \nWHERE category IS NULL;"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            3
+          ]
+        ]
+      },
+      {
+        "id": 16,
+        "question": "What did I spend on subscriptions in the last three months?",
+        "outcome": "correct",
+        "seconds": 2.04,
+        "sql": [
+          "SELECT\n  SUM(spend) AS total_spend\nFROM\n  ask.transactions\nWHERE\n  category = 'Subscriptions'\n  AND month IN ('2026-08', '2026-09', '2026-10');"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            "82.44"
+          ]
+        ]
+      },
+      {
+        "id": 17,
+        "question": "How much do I pay for Netflix each month?",
+        "outcome": "wrong",
+        "seconds": 3.18,
+        "sql": [
+          "SELECT\n    month,\n    SUM(spend) AS total\nFROM\n    ask.transactions\nWHERE\n    description ILIKE '%netflix%'\nGROUP BY\n    month\nORDER BY\n    month;"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            "2025-11",
+            "16.49"
+          ],
+          [
+            "2025-12",
+            "16.49"
+          ],
+          [
+            "2026-01",
+            "16.49"
+          ],
+          [
+            "2026-02",
+            "16.49"
+          ],
+          [
+            "2026-03",
+            "16.49"
+          ],
+          [
+            "2026-04",
+            "16.49"
+          ],
+          [
+            "2026-05",
+            "16.49"
+          ],
+          [
+            "2026-06",
+            "16.49"
+          ],
+          [
+            "2026-07",
+            "16.49"
+          ],
+          [
+            "2026-08",
+            "16.49"
+          ],
+          [
+            "2026-09",
+            "16.49"
+          ],
+          [
+            "2026-10",
+            "16.49"
+          ]
+        ]
+      },
+      {
+        "id": 18,
+        "question": "How much did I spend on gas in December 2025?",
+        "outcome": "correct",
+        "seconds": 1.44,
+        "sql": [
+          "SELECT SUM(spend) AS total_gas_spend\r\nFROM ask.transactions\r\nWHERE category = 'Gas'\r\n  AND month = '2025-12';"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            "180.75"
+          ]
+        ]
+      },
+      {
+        "id": 19,
+        "question": "What were my dining totals for September 2026 and for October 2026?",
+        "outcome": "correct",
+        "seconds": 3.7,
+        "sql": [
+          "SELECT \r\n  month, \r\n  SUM(spend) AS total \r\nFROM \r\n  ask.transactions \r\nWHERE \r\n  category = 'Dining' \r\n  AND month IN ('2026-09', '2026-10') \r\nGROUP BY \r\n  month\r\n"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            "2026-09",
+            "380.77"
+          ],
+          [
+            "2026-10",
+            "220.17"
+          ]
+        ]
+      },
+      {
+        "id": 20,
+        "question": "How many purchases over $500 did I make in 2026, not counting transfers?",
+        "outcome": "correct",
+        "seconds": 27.9,
+        "sql": [
+          "SELECT COUNT(*)\r\nFROM ask.transactions\r\nWHERE spend > 500 AND year = 2026 AND category != 'Transfer';"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            12
+          ]
+        ]
+      },
+      {
+        "id": 101,
+        "question": "How much did I spend at Costco in 2026?",
+        "outcome": "correct",
+        "seconds": 3.97,
+        "sql": [
+          "SELECT SUM(spend) AS total_costco_spend_2026\r\nFROM ask.transactions\r\nWHERE description ILIKE '%costco%'\r\n  AND year = 2026;"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            "2685.40"
+          ]
+        ]
+      },
+      {
+        "id": 102,
+        "question": "What was my total spending in October 2026?",
+        "outcome": "correct",
+        "seconds": 2.94,
+        "sql": [
+          "SELECT SUM(spend) AS total_spending\r\nFROM ask.transactions\r\nWHERE month = '2026-10';"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            "4134.51"
+          ]
+        ]
+      },
+      {
+        "id": 103,
+        "question": "Which merchant did I spend the most at in 2026, not counting rent?",
+        "outcome": "correct",
+        "seconds": 11.49,
+        "sql": [
+          "SELECT description, SUM(spend) AS total_spend\r\nFROM ask.transactions\r\nWHERE year = 2026 AND category != 'Rent'\r\nGROUP BY description\r\nORDER BY total_spend DESC\r\nLIMIT 1;"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            "LOBLAWS 1023",
+            "3781.68"
+          ]
+        ]
+      },
+      {
+        "id": 104,
+        "question": "What was my smallest grocery purchase in 2026? Refunds are not purchases.",
+        "outcome": "correct",
+        "seconds": 6.08,
+        "sql": [
+          "SELECT description, spend\r\nFROM ask.transactions\r\nWHERE category = 'Groceries'\r\n  AND year = 2026\r\n  AND spend > 0\r\nORDER BY spend ASC\r\nLIMIT 1;"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            "LOBLAWS 1023",
+            "30.35"
+          ]
+        ]
+      },
+      {
+        "id": 105,
+        "question": "How many dining transactions did I have in March 2026?",
+        "outcome": "correct",
+        "seconds": 5.23,
+        "sql": [
+          "SELECT COUNT(*) \r\nFROM ask.transactions \r\nWHERE category = 'Dining' AND month = '2026-03'"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            8
+          ]
+        ]
+      },
+      {
+        "id": 106,
+        "question": "Show my total spending for each category in Q1 2026.",
+        "outcome": "wrong",
+        "seconds": 2.38,
+        "sql": [
+          "SELECT\n    category,\n    SUM(spend) AS total_spend\nFROM\n    ask.transactions\nWHERE\n    quarter = '2026-Q1'\nGROUP BY\n    category\nORDER BY\n    total_spend DESC;"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            "Rent",
+            "5550.00"
+          ],
+          [
+            "Groceries",
+            "3026.73"
+          ],
+          [
+            "Shopping",
+            "1298.66"
+          ],
+          [
+            "Dining",
+            "1002.61"
+          ],
+          [
+            "Travel",
+            "612.40"
+          ],
+          [
+            "Gas",
+            "550.27"
+          ],
+          [
+            "Utilities",
+            "541.18"
+          ],
+          [
+            "Health",
+            "112.51"
+          ],
+          [
+            "Subscriptions",
+            "82.44"
+          ],
+          [
+            "Transfer",
+            "0"
+          ],
+          [
+            "Income",
+            "0"
+          ]
+        ]
+      },
+      {
+        "id": 107,
+        "question": "How much have I paid Bell Internet in 2026?",
+        "outcome": "correct",
+        "seconds": 2.22,
+        "sql": [
+          "SELECT SUM(spend) \r\nFROM ask.transactions \r\nWHERE description ILIKE '%Bell Internet%' \r\nAND year = 2026;"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            "750.00"
+          ]
+        ]
+      },
+      {
+        "id": 108,
+        "question": "What was my NS Power bill in July 2026?",
+        "outcome": "correct",
+        "seconds": 15.01,
+        "sql": [
+          "SELECT SUM(spend) AS nspower_bill_july_2026\r\nFROM ask.transactions\r\nWHERE description ILIKE '%NS Power%' AND month = '2026-07';"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            "134.49"
+          ]
+        ]
+      },
+      {
+        "id": 109,
+        "question": "Which month in 2026 did I spend the most on dining, and how much was it?",
+        "outcome": "correct",
+        "seconds": 3.53,
+        "sql": [
+          "SELECT \r\n  month, \r\n  SUM(spend) AS total_spend \r\nFROM \r\n  ask.transactions \r\nWHERE \r\n  category = 'Dining' \r\n  AND year = 2026 \r\nGROUP BY \r\n  month \r\nORDER BY \r\n  total_spend DESC \r\nLIMIT \r\n  1;"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            "2026-04",
+            "445.13"
+          ]
+        ]
+      },
+      {
+        "id": 110,
+        "question": "How much did I pay toward my Visa from my chequing account in 2026?",
+        "outcome": "wrong",
+        "seconds": 3.62,
+        "sql": [
+          "SELECT SUM(amount) AS total_amount_paid\r\nFROM ask.transactions\r\nWHERE account_kind = 'checking'\r\n  AND account = 'Travel Visa'\r\n  AND year = 2026;"
+        ],
+        "attempt": 0,
+        "rows": [
+          [
+            null
+          ]
+        ]
+      }
+    ]
+  }
+}
