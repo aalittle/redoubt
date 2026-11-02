@@ -105,7 +105,7 @@ def rebuild(rows: list[Row] | None = None) -> str:
 
 
 def run_query(
-    conninfo: str, query: str, row_limit: int = 501
+    conninfo: str, query: str, row_limit: int = 501, params: list[object] | None = None
 ) -> tuple[list[str], list[tuple[object, ...]]]:
     """Run one statement read-only, with a limit and a timeout. Raises on any SQL error."""
     # Models end statements with `;` and may end with a comment. Either would break the wrap.
@@ -114,7 +114,7 @@ def run_query(
     wrapped = f"select * from (\n{cleaned}\n) as q limit {row_limit}"
     with psycopg.connect(conninfo, options="-c statement_timeout=5000") as conn:
         with conn.cursor() as cur:
-            cur.execute(wrapped.encode(), prepare=True)
+            cur.execute(wrapped.encode(), params, prepare=True)
             names = [d.name for d in cur.description or []]
             rows = cur.fetchall()
         conn.rollback()
