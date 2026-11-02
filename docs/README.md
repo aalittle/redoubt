@@ -24,3 +24,4 @@ Start with the PRD, then the architecture, then the technical design.
 | [0006](adr/0006-local-classifier-tier.md) | A local classifier tier for categorization |
 | [0007](adr/0007-packs-found-through-entry-points.md) | The harness finds packs through entry points |
 | [0008](adr/0008-role-passwords-as-scram-verifiers.md) | Role passwords reach Postgres only as SCRAM verifiers |
+| [0009](adr/0009-query-isolation-text-values-two-steps.md) | Generated SQL runs in two steps and returns every value as text |

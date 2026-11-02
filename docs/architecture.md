@@ -103,7 +103,7 @@ redoubt/
 │   ├── approvals.py               # proposals, approve / reject
 │   ├── memory.py
 │   ├── injection.py               # mark-as-data wrapper + pre-check
-│   ├── query_isolation.py         # runs SQL as redoubt_ask
+│   ├── query_isolation.py         # runs SQL as the pack's read role
 │   ├── trace.py                   # trace schema + writer
 │   ├── db/                        # roles, migration runner, pack discovery; pool to come
 │   │   └── migrations/0001_init.sql ...
@@ -147,7 +147,7 @@ The harness migrations hold only harness tables (identity, control, observabilit
 2. The router picks a route. For a spend question: no rule matches, so local R7B. It records `route=local, reason=no_rule_match`.
 3. The loop sends the message, tool definitions, and the member's memory (scoped to this membership) to the model.
 4. The model emits a tool call `ask_spending(sql=...)`. The registry validates arguments against the tool's JSON schema, then checks the capability token for `(ask_spending, read)`.
-5. `query_isolation` runs the SQL as `redoubt_ask` inside a read-only transaction with a 5-second timeout and a 500-row cap.
+5. `query_isolation` runs the SQL as `redoubt_ask` inside a read-only transaction with a 5-second timeout and a 501-row, 1 MB cap.
 6. The rows go through `injection.wrap()`: pre-checked, then inserted into the context as a tool result marked as data.
 7. The model writes the answer. The loop stops (model returned text, no tool calls).
 8. Output: the number, the SQL, the rows. The trace file has every step.
