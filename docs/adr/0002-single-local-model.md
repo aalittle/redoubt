@@ -1,6 +1,6 @@
 # ADR 0002: One local model, Command R7B 4-bit via MLX
 
-Status: proposed, Nov 1, 2026. Becomes accepted or replaced by the week 1 spike.
+Status: proposed, Nov 1, 2026. **Failed its first measurement on Nov 1 (SQL correctness 7/20 against a bar of 15/20); not yet accepted or replaced.** See [the spike results](../spikes/r7b.md).
 
 ## Decision
 
@@ -29,6 +29,8 @@ Go if, on 20 hand-written spend questions against a small hand-made dataset with
 - peak memory under 8 GB for the model process.
 
 Otherwise: try constrained decoding (JSON-schema grammar). If that still fails, revisit the model choice before week 2.
+
+**Measured Nov 1:** tool calls 20/20 (pass), SQL 7/20 (fail), memory 5.54 GB (pass), latency passes only without a second model call (median 13.6 s end to end with one, which fails; 9.5 s to the SQL result with thinking and 6.7 s without). Constrained decoding does not address this failure, because the output is well formed but semantically wrong. The criteria above stay as written. Next: improve the query interface and re-measure on held-out questions before revisiting the model.
 
 ## Licence
 
