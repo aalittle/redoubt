@@ -99,6 +99,7 @@ redoubt/
 │   ├── budget.py
 │   ├── identity.py                # household, user, membership, session
 │   ├── capabilities.py            # token mint / verify
+│   ├── signing.py                 # per-machine key, derived subkeys
 │   ├── approvals.py               # proposals, approve / reject
 │   ├── memory.py
 │   ├── injection.py               # mark-as-data wrapper + pre-check

@@ -300,7 +300,7 @@ create table txn (
 
 create table import_profile (                  -- banks disagree on columns and signs
   name         text primary key,
-  column_map   jsonb not null,                 -- which CSV column is date, amount, debit, credit, description
+  column_map   jsonb not null,                 -- which CSV column is date, amount, debit, credit, description, status
   sign         smallint not null check (sign in (1,-1)),  -- multiply to get "money out is negative"
   date_format  text not null
 );
@@ -356,11 +356,21 @@ Sign convention note: the PRD says "refunds are negative amounts". That only wor
 
 ### Dedupe and transfers
 
-- **Sign and columns come from an import profile.** Some card exports show purchases as positive, some split debit and credit columns. Each account names a profile; the importer applies its `column_map` and `sign` so every stored row follows "money out is negative".
+- **Sign and columns come from an import profile.** Some card exports show purchases as positive, some split debit and credit columns. Each account names a profile; the importer applies its `column_map` and `sign` so every stored row follows "money out is negative". With split columns, both hold positive numbers and the amount is `(credit - debit) * sign`. A file with no `status` column is all posted.
 - `dedupe_key = sha256(posted_on | amount_cents | norm_description | n)`, where `n` is the occurrence number of that exact tuple **within the file** (0, 1, 2...). Without `n`, two genuine $4.50 coffees on the same day would collapse into one. With it, re-importing the same file is still a no-op, because the same file produces the same `n`s.
 - **Pending to posted.** Pending rows change date and description when they post. When a posted row arrives that fuzzy-matches a pending row in the same account (same amount, posted date within 5 days after, similar description), the importer sets the pending row's `superseded_by`. This is not a proposal: pending rows are the bank's provisional data, not something a member wrote. It is counted in `import_batch.rows_superseded` and is reversible.
 - **Fuzzy duplicates among posted rows** (same account, same amount, dates within 3 days, similar description via `difflib.SequenceMatcher`) are **not** merged; they become a proposal.
 - **Transfers.** Pair one to one: an outflow in account A with an inflow of the same absolute amount in account B within 3 days, closest date first. If more than one candidate fits, leave all of them unpaired and list them in the import summary. One-sided transfers (to an account that was not imported, such as paying a card you did not import) stay unpaired, so they count as spending. The import summary says so.
+
+### Synthetic data
+
+`redoubt generate --seed N --today YYYY-MM-DD --out DIR` writes one fictional household: 12 full months up to `today`'s month, three accounts in three formats, noisy merchant strings, refunds, transfers (including ambiguous and one-sided ones), and pending-then-posted pairs. It reads no clock and no real data. `--today` defaults to the frozen eval date, so "last month" stays fixed unless you ask otherwise.
+
+It writes each account twice, as `clean/` and `injected/`, because metric 4 compares the two. The `injected/` files are the `clean/` files plus the 10 rows from section 7, with every other row unchanged. It also writes `training/labels.csv`, `eval/injected_rows.json` and `eval/heldout_merchants.csv`. Bank-format files never hold a category.
+
+**Determinism.** The same seed and date give identical bytes, except the marker line's signature, which uses the per-machine key. `manifest.json` holds hashes that leave the signature out, so two machines can confirm they hold the same data.
+
+**The marker.** The first line of each account CSV is `# redoubt-synthetic-v1 variant=... profile=... seed=... today=... body_sha256=... sig=...`. The signature is HMAC-SHA256 under a key derived from `~/.redoubt/signing.key` with the label `redoubt/synthetic-marker/v1`, and it covers a hash of the whole rest of the file. So pasting a marker onto a real export fails, and so does adding a row to a generated file. The importer calls `verify()` and parses the body it returns. Any failure means `real`. A file from another machine, or one re-saved by a spreadsheet, therefore imports as `real`; regenerate it instead. The check stops mistakes, and it does not stop someone with a shell on this Mac (out of scope, PRD), who can read the key.
 
 ### Roles and grants
 
@@ -625,7 +635,7 @@ payload = {
 }
 ```
 
-- Key: 32 random bytes in `~/.redoubt/signing.key`, created on first run with file mode `600`. Never in the repo, never in the database. Capability tokens and the web session cookie each use their **own key derived from it** (HKDF with labels `redoubt/cap/v1` and `redoubt/cookie/v1`, a few lines with `hmac`), so a value of one kind can never verify as the other.
+- Key: 32 random bytes in `~/.redoubt/signing.key`, created on first run with file mode `600`. Never in the repo, never in the database. Capability tokens and the web session cookie each use their **own key derived from it** (HKDF with labels `redoubt/cap/v1`, `redoubt/cookie/v1` and `redoubt/synthetic-marker/v1`, a few lines with `hmac`, in `src/redoubt/signing.py`), so a value of one kind can never verify as the other.
 - Built with the standard library only (`hmac`, `hashlib`, `base64`, `json`, `secrets`). Verification uses `hmac.compare_digest` so a wrong signature takes the same time to reject as a nearly-right one.
 - Why sign *and* store a row? The signature proves the harness minted it and nothing changed it. The row allows revocation (session end revokes all its tokens) and joins the audit log.
 

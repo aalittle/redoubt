@@ -17,6 +17,10 @@ dependencies = [
 [project.scripts]
 redoubt = "redoubt.cli:main"
 
+# How the harness finds pack commands without importing the pack.
+[project.entry-points."redoubt.commands"]
+generate = "household_finance.generator.command:configure"
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
@@ -37,6 +41,7 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
 [tool.pyright]
 pythonVersion = "3.12"
 include = ["src", "examples", "tests"]
+extraPaths = ["src", "examples"]   # import roots: `redoubt` and `household_finance`
 strict = ["src", "examples"]
 
 [tool.pytest.ini_options]
