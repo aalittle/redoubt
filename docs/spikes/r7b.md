@@ -103,7 +103,53 @@ Total 11.4 s for a two-step question, better than the 14 s estimated above, but 
 
 **The model's answer was: "You spent a total of -£812.45 on groceries in Q3 2026."** The number is right, but it is negative and it invented a currency. The tool result gave `-812.45` with no currency. This is direct evidence for the design rule that "the number" comes from the SQL result and never from the model's prose, and it adds weight to skipping step 2 entirely (lever 1 above).
 
-## Not yet known
+## Go / no-go measurement (issue #5)
 
-- Accuracy across many questions (#5).
-- Speed with production-sized prompts (schema, memory, rows) (#5).
+**Result: NO-GO against ADR 0002's criteria.** Tool-calling is excellent. SQL correctness is far below the bar.
+
+Setup: Apple M5, 32 GB, on power, Low Power Mode off. 396 made-up rows, 20 questions, temperature 0, production-sized prompts (system rules, full schema with category and account names, memory block; median 1,575 tokens). Each gold answer was checked against an independent Python calculation before any model run. Raw results: [r7b-results.json](r7b-results.json). Reproduce with `spikes/r7b/check_gold.py` and `spikes/r7b/measure.py`.
+
+| ADR 0002 criterion | Bar | With thinking | No thinking | Verdict |
+|---|---|---|---|---|
+| Parseable, valid tool calls | ≥ 18/20 | **20/20** | **20/20** | Pass |
+| SQL matches gold (first try) | ≥ 15/20 | **7/20** | **6/20** | **Fail** |
+| Median latency | < 10 s | 13.6 s full answer; 9.5 s to the SQL result | **6.7 s** to the SQL result | Pass only without a second model call |
+| Peak memory | < 8 GB | 5.54 GB | 5.54 GB | Pass |
+
+p95: 22.8 s for the full answer with thinking; 9.6 s to the SQL result without thinking.
+
+Strict and sign-insensitive scoring gave the same counts, so the sign of the final number was never what decided a result.
+
+### What went wrong (the 13 wrong answers with thinking)
+
+| Cause | Questions | Example |
+|---|---|---|
+| Sign direction: treats big spending as a high number, despite the rule in the prompt | Q4, Q5, Q9, Q12, Q20 | `ORDER BY total DESC` for "most spent"; `amount > 500` for purchases over $500 |
+| Wrong date handling | Q8, Q18 | `posted_on LIKE '2025-12%'` on a date column |
+| Grouping by day instead of month | Q11, Q14 | `GROUP BY posted_on` for "each month" |
+| Exact merchant match | Q3, Q17 | `description = 'Starbucks'`, when the data says `STARBUCKS #7781` |
+| Wrong column | Q7 | `account_kind = 'Income'` |
+| NULL handling | Q15 | `COUNT(category) ... WHERE category IS NULL`, always 0 |
+
+The biggest single cause is our own design choice. "Money out is negative" is right for storage, but it makes the natural SQL wrong.
+
+### Other findings
+
+- **Repair does not help.** 3 repairs tried across both configs, 0 fixed. Two repeated a similar mistake. The one-repair rule stays (it is a failure policy), but it should not be counted on for accuracy.
+- **Thinking adds cost and no accuracy.** 7/20 with, 6/20 without; about 3 s slower per question. Prefilling `<|START_ACTION|>` skips it cleanly: 20/20 still parsed.
+- **Step 2 adds about 3.5 s** and repeats the problem seen in #4: answers like "You spent -2210.53". One of 18 hit the token limit. This supports skipping it.
+- **Parallel calls are real.** R7B split Q19 into two calls, and it scored correct. The loop must answer every call in a step.
+- **Models emit `\r\n` and a trailing `;`.** Query isolation's subquery wrap (#8) must handle the semicolon and a trailing comment.
+- **Usable context is larger than the config suggests.** A fact at the start of a 15,920-token prompt was still found, past the 8,192 in the config. One fact on one test, so treat it as a hint. The practical limit is time: prompt processing drops from about 780 to 505 tok/s, so that prompt took 32 s. Keep prompts to about 2,000 to 3,000 tokens.
+- **Speed held at about 20.8 tok/s** generating and about 775 tok/s on prompts, matching #3.
+
+### Plan
+
+The ADR's fallback, constrained decoding, **does not apply**: it fixes malformed output, and the format is already 20/20. The problem is meaning. Before replacing the model, test whether a better interface fixes it, because most failures look fixable: give the view a positive `spend` column so "most spent" and "over $500" read naturally, add month and date helpers or short worked examples, list real merchant strings, and tell the model to use `ILIKE`. Re-measure with **new held-out questions as well as these 20**, since prompt rules tuned on the same 20 would flatter the score. If that still misses 15/20 on the held-out set, the next options are parameterized query tools in place of free-form SQL, then a different Cohere model. Tracked in a follow-up issue.
+
+## Limits of this measurement
+
+- 20 questions is small, and one person wrote the questions, the data, and the prompt.
+- Temperature 0 gives one sample per question. Latency is one run per question.
+- The dataset is simple. Real bank data is noisier, so expect accuracy to be lower, not higher.
+
