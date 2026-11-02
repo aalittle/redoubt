@@ -1,6 +1,6 @@
 # Spike: Command R7B on MLX
 
-Issue #3 (load and render). Issues #4, #5, #18, and #21 add the translator and the go/no-go measurements.
+Issue #3 (load and render). Issues #4, #5, #18, #21, and #23 add the translator and the go/no-go measurements.
 
 ## Model
 
@@ -221,6 +221,37 @@ Reliable at: tool-call format (154/154 valid across all runs), speed, memory. No
 What we still don't know is whether **the model** is the limit or the approach is. A stronger Cohere model on the same frozen prompt and the same 12 questions would answer that. Command A over the API is allowed for synthetic data, and this data is made up, so that is the cheapest test. It needs an API key.
 
 Whichever way that goes, the harness work is unaffected: messages, tools, the loop, trace, capabilities, and approvals don't depend on this choice, and the model sits behind the provider interface.
+
+## Fourth measurement: Command A on the same prompts (issue #23)
+
+**Is the model or the approach the limit? Both, in different ways.**
+
+Same frozen prompts, questions, and scoring, on `command-a-03-2025` over the Cohere API. Only fictional questions, schema, and notes left the machine, and SQL ran locally. Results: [command-a-baseline.json](command-a-baseline.json).
+
+| | 30 known questions, SQL | 12 independent, SQL | 12 independent, tool |
+|---|---|---|---|
+| Command R7B, local | 22/30 | 4/12 | 2/12 |
+| Command A, API | **27/30** | **6/12** | 2/12 |
+
+Median API call 3.4 s, against about 6.5 s locally.
+
+### What it means
+
+1. **The stronger model is clearly better at SQL on ordinary questions:** 90% against 73%. R7B is a real limit.
+2. **The structured tool is the limit on its own.** Both models got 2/12, so a stronger model doesn't rescue it. **Drop it.**
+3. **Hard questions are hard even for Command A.** 6/12 is below the bar of 9. Two misses look unfair on reading: Q212 found the right day but returned 4, not Thursday, and Q204 returned both totals, not the winner's name. Counting them gives 8/12, still below 9. The scoring was not changed.
+4. **Its misses are subtler, and so more dangerous to spot.** Q211 was off by 0.2%, because `category != 'Rent'` silently dropped rows with a null category. That's a read-surface lesson: a view could return a non-null category such as `Uncategorized`.
+
+Command A can't serve real data under the PRD. So real local accuracy is R7B's unless a local model does better. Command R 32B is untested. It would be in the same family with slower speed, and the PRD already lists it as a Could.
+
+### Recommendation
+
+1. **Keep R7B and free-form SQL through the reshaped view** (#18), and drop the structured tool.
+2. **Publish the honest numbers,** side by side with Command A, on an independent question set. This serves the project's stated point: the harness is the product. "The router lets you opt in to a stronger model on synthetic data, and here is exactly what that buys" is a stronger demonstration than a flattering score.
+3. **Change PRD metric 2.** 27/30 isn't reachable by R7B on independent questions. It could become a published number with a floor, tested on questions the prompt's author did not write.
+4. **Make wrong answers easier to catch:** always show the SQL and the rows, as the PRD already says, and say plainly in the UI and README that answers can be wrong.
+
+These change a PRD decision, so they are the owner's call.
 
 ## Limits of this measurement
 
