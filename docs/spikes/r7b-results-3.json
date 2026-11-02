@@ -1,0 +1,1399 @@
+{
+  "conditions": {
+    "mode": "final",
+    "on_ac_power": true,
+    "load_average_at_start": 3.93505859375
+  },
+  "results": {
+    "known": {
+      "summary": {
+        "questions": 30,
+        "correct": 25,
+        "declined": 0,
+        "wrong": 5,
+        "valid_tool_call": 30,
+        "seconds_p50": 6.5,
+        "seconds_p95": 7.73,
+        "prompt_tokens_median": 2421.0
+      },
+      "rows": [
+        {
+          "id": 1,
+          "question": "How much did I spend on groceries in Q3 2026?",
+          "outcome": "correct",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"total\", \"category\": \"Groceries\", \"periods\": [\"2026-Q3\"]}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2421,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "total",
+                "category": "Groceries",
+                "periods": [
+                  "2026-Q3"
+                ]
+              },
+              "sql": "select sum(-amount) as value from ask.transactions where not is_transfer and category is distinct from 'Income' and category = %s and (posted_on between %s and %s)"
+            }
+          ],
+          "row_count": 1,
+          "rows": [
+            [
+              "2210.53"
+            ]
+          ],
+          "seconds": 6.53
+        },
+        {
+          "id": 2,
+          "question": "What did I spend on dining last month?",
+          "outcome": "correct",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"total\", \"category\": \"Dining\", \"periods\": [\"last_month\"]}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2414,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "total",
+                "category": "Dining",
+                "periods": [
+                  "last_month"
+                ]
+              },
+              "sql": "select sum(-amount) as value from ask.transactions where not is_transfer and category is distinct from 'Income' and category = %s and (posted_on between %s and %s)"
+            }
+          ],
+          "row_count": 1,
+          "rows": [
+            [
+              "220.17"
+            ]
+          ],
+          "seconds": 6.17
+        },
+        {
+          "id": 3,
+          "question": "How many times did I go to Starbucks?",
+          "outcome": "correct",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"count\", \"merchant\": \"starbucks\"}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2414,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "count",
+                "merchant": "starbucks"
+              },
+              "sql": "select count(*) as value from ask.transactions where not is_transfer and category is distinct from 'Income' and description ilike %s"
+            }
+          ],
+          "row_count": 1,
+          "rows": [
+            [
+              21
+            ]
+          ],
+          "seconds": 5.68
+        },
+        {
+          "id": 4,
+          "question": "What was my largest single purchase in 2026, leaving out rent?",
+          "outcome": "wrong",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"largest\", \"category\": \"none\", \"periods\": [\"2026\"], \"exclude_categories\": [\"Rent\"]}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2422,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "largest",
+                "category": "none",
+                "periods": [
+                  "2026"
+                ],
+                "exclude_categories": [
+                  "Rent"
+                ]
+              },
+              "sql": "select max(-amount) as value from ask.transactions where not is_transfer and category is distinct from 'Income' and category is null and category is distinct from %s and (posted_on between %s and %s)"
+            }
+          ],
+          "row_count": 1,
+          "rows": [
+            [
+              "48.50"
+            ]
+          ],
+          "seconds": 6.67
+        },
+        {
+          "id": 5,
+          "question": "Which category did I spend the most on in Q2 2026?",
+          "outcome": "correct",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"total\", \"category\": \"\", \"periods\": [\"2026-Q2\"], \"group_by\": \"category\", \"sort\": \"highest\"}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2422,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "total",
+                "category": "",
+                "periods": [
+                  "2026-Q2"
+                ],
+                "group_by": "category",
+                "sort": "highest"
+              },
+              "sql": "select category as label, sum(-amount) as value from ask.transactions where not is_transfer and category is distinct from 'Income' and (posted_on between %s and %s) group by 1 order by value desc limit 1"
+            }
+          ],
+          "row_count": 1,
+          "rows": [
+            [
+              "Rent",
+              "5550.00"
+            ]
+          ],
+          "seconds": 7.08
+        },
+        {
+          "id": 6,
+          "question": "What was my average grocery transaction in September 2026?",
+          "outcome": "correct",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"average\", \"kind\": \"purchases\", \"category\": \"Groceries\", \"periods\": [\"2026-09\"]}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2419,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "average",
+                "kind": "purchases",
+                "category": "Groceries",
+                "periods": [
+                  "2026-09"
+                ]
+              },
+              "sql": "select avg(-amount) as value from ask.transactions where amount < 0 and not is_transfer and category is distinct from 'Income' and category = %s and (posted_on between %s and %s)"
+            }
+          ],
+          "row_count": 1,
+          "rows": [
+            [
+              "105.5888888888888889"
+            ]
+          ],
+          "seconds": 6.97
+        },
+        {
+          "id": 7,
+          "question": "How much income did I receive in 2026?",
+          "outcome": "correct",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"total\", \"kind\": \"income\", \"periods\": [\"2026\"]}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2418,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "total",
+                "kind": "income",
+                "periods": [
+                  "2026"
+                ]
+              },
+              "sql": "select sum(amount) as value from ask.transactions where category = 'Income' and (posted_on between %s and %s)"
+            }
+          ],
+          "row_count": 1,
+          "rows": [
+            [
+              "64000.00"
+            ]
+          ],
+          "seconds": 6.2
+        },
+        {
+          "id": 8,
+          "question": "How much did I charge to my Travel Visa in August 2026, not counting payments or refunds?",
+          "outcome": "correct",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"total\", \"kind\": \"purchases\", \"account\": \"Travel Visa\", \"periods\": [\"2026-08\"], \"exclude_categories\": [\"payments\", \"refunds\"]}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2428,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "total",
+                "kind": "purchases",
+                "account": "Travel Visa",
+                "periods": [
+                  "2026-08"
+                ],
+                "exclude_categories": [
+                  "payments",
+                  "refunds"
+                ]
+              },
+              "sql": "select sum(-amount) as value from ask.transactions where amount < 0 and not is_transfer and category is distinct from 'Income' and account = %s and (posted_on between %s and %s)"
+            }
+          ],
+          "row_count": 1,
+          "rows": [
+            [
+              "2606.90"
+            ]
+          ],
+          "seconds": 7.38
+        },
+        {
+          "id": 9,
+          "question": "How much did I get back in refunds in 2026? Refunds are money coming in that is not income and not a transfer.",
+          "outcome": "correct",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"total\", \"kind\": \"refunds\", \"periods\": [\"2026\"], \"group_by\": \"none\"}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2435,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "total",
+                "kind": "refunds",
+                "periods": [
+                  "2026"
+                ],
+                "group_by": "none"
+              },
+              "sql": "select sum(amount) as value from ask.transactions where amount > 0 and not is_transfer and category is distinct from 'Income' and (posted_on between %s and %s)"
+            }
+          ],
+          "row_count": 1,
+          "rows": [
+            [
+              "562.84"
+            ]
+          ],
+          "seconds": 7.0
+        },
+        {
+          "id": 10,
+          "question": "How much did I move into my savings account in 2026?",
+          "outcome": "correct",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"total\", \"kind\": \"transfers_in\", \"account\": \"High Interest Savings\", \"periods\": [\"2026\"]}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2421,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "total",
+                "kind": "transfers_in",
+                "account": "High Interest Savings",
+                "periods": [
+                  "2026"
+                ]
+              },
+              "sql": "select sum(amount) as value from ask.transactions where is_transfer and amount > 0 and account = %s and (posted_on between %s and %s)"
+            }
+          ],
+          "row_count": 1,
+          "rows": [
+            [
+              "5000.00"
+            ]
+          ],
+          "seconds": 7.09
+        },
+        {
+          "id": 11,
+          "question": "Show my grocery total for each month of Q3 2026.",
+          "outcome": "correct",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"total\", \"category\": \"Groceries\", \"periods\": [\"2026-Q3\"], \"group_by\": \"month\"}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2421,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "total",
+                "category": "Groceries",
+                "periods": [
+                  "2026-Q3"
+                ],
+                "group_by": "month"
+              },
+              "sql": "select month as label, sum(-amount) as value from ask.transactions where not is_transfer and category is distinct from 'Income' and category = %s and (posted_on between %s and %s) group by 1 order by 1"
+            }
+          ],
+          "row_count": 3,
+          "rows": [
+            [
+              "2026-07",
+              "646.60"
+            ],
+            [
+              "2026-08",
+              "613.63"
+            ],
+            [
+              "2026-09",
+              "950.30"
+            ]
+          ],
+          "seconds": 6.78
+        },
+        {
+          "id": 12,
+          "question": "What are my top 3 places for dining by money spent in 2026?",
+          "outcome": "wrong",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"list\", \"kind\": \"spending\", \"category\": \"Dining\", \"sort\": \"highest\", \"top\": 3, \"periods\": [\"2026\"]}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2424,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "list",
+                "kind": "spending",
+                "category": "Dining",
+                "sort": "highest",
+                "top": 3,
+                "periods": [
+                  "2026"
+                ]
+              },
+              "sql": "select posted_on, description, -amount as value from ask.transactions where not is_transfer and category is distinct from 'Income' and category = %s and (posted_on between %s and %s) order by value desc limit 3"
+            }
+          ],
+          "row_count": 3,
+          "rows": [
+            [
+              "2026-03-20",
+              "TIM HORTONS #3301",
+              "94.83"
+            ],
+            [
+              "2026-03-11",
+              "PIZZA DELIGHT",
+              "94.18"
+            ],
+            [
+              "2026-05-07",
+              "PIZZA DELIGHT",
+              "92.91"
+            ]
+          ],
+          "seconds": 7.22
+        },
+        {
+          "id": 13,
+          "question": "How many of my transactions are still pending?",
+          "outcome": "correct",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"count\", \"status\": \"pending\"}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2414,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "count",
+                "status": "pending"
+              },
+              "sql": "select count(*) as value from ask.transactions where not is_transfer and category is distinct from 'Income' and status = %s"
+            }
+          ],
+          "row_count": 1,
+          "rows": [
+            [
+              3
+            ]
+          ],
+          "seconds": 5.54
+        },
+        {
+          "id": 14,
+          "question": "What was my highest monthly grocery total in 2026, and which month was it?",
+          "outcome": "correct",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"total\", \"category\": \"Groceries\", \"periods\": [\"2026\"], \"group_by\": \"month\", \"sort\": \"highest\"}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2425,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "total",
+                "category": "Groceries",
+                "periods": [
+                  "2026"
+                ],
+                "group_by": "month",
+                "sort": "highest"
+              },
+              "sql": "select month as label, sum(-amount) as value from ask.transactions where not is_transfer and category is distinct from 'Income' and category = %s and (posted_on between %s and %s) group by 1 order by value desc limit 1"
+            }
+          ],
+          "row_count": 1,
+          "rows": [
+            [
+              "2026-05",
+              "1264.53"
+            ]
+          ],
+          "seconds": 6.93
+        },
+        {
+          "id": 15,
+          "question": "How many transactions have no category?",
+          "outcome": "correct",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"count\", \"category\": \"none\"}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2412,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "count",
+                "category": "none"
+              },
+              "sql": "select count(*) as value from ask.transactions where not is_transfer and category is distinct from 'Income' and category is null"
+            }
+          ],
+          "row_count": 1,
+          "rows": [
+            [
+              3
+            ]
+          ],
+          "seconds": 5.51
+        },
+        {
+          "id": 16,
+          "question": "What did I spend on subscriptions in the last three months?",
+          "outcome": "correct",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"total\", \"category\": \"Subscriptions\", \"periods\": [\"last_3_months\"]}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2417,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "total",
+                "category": "Subscriptions",
+                "periods": [
+                  "last_3_months"
+                ]
+              },
+              "sql": "select sum(-amount) as value from ask.transactions where not is_transfer and category is distinct from 'Income' and category = %s and (posted_on between %s and %s)"
+            }
+          ],
+          "row_count": 1,
+          "rows": [
+            [
+              "82.44"
+            ]
+          ],
+          "seconds": 6.12
+        },
+        {
+          "id": 17,
+          "question": "How much do I pay for Netflix each month?",
+          "outcome": "wrong",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"total\", \"category\": \"Entertainment\", \"merchant\": \"Netflix\", \"periods\": [\"this_month\"]}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2415,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "total",
+                "category": "Entertainment",
+                "merchant": "Netflix",
+                "periods": [
+                  "this_month"
+                ]
+              },
+              "sql": "select sum(-amount) as value from ask.transactions where not is_transfer and category is distinct from 'Income' and description ilike %s and (posted_on between %s and %s)"
+            }
+          ],
+          "row_count": 1,
+          "rows": [
+            [
+              null
+            ]
+          ],
+          "seconds": 6.33
+        },
+        {
+          "id": 18,
+          "question": "How much did I spend on gas in December 2025?",
+          "outcome": "correct",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"total\", \"category\": \"Gas\", \"periods\": [\"2025-12\"]}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2420,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "total",
+                "category": "Gas",
+                "periods": [
+                  "2025-12"
+                ]
+              },
+              "sql": "select sum(-amount) as value from ask.transactions where not is_transfer and category is distinct from 'Income' and category = %s and (posted_on between %s and %s)"
+            }
+          ],
+          "row_count": 1,
+          "rows": [
+            [
+              "180.75"
+            ]
+          ],
+          "seconds": 6.24
+        },
+        {
+          "id": 19,
+          "question": "What were my dining totals for September 2026 and for October 2026?",
+          "outcome": "correct",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"total\", \"category\": \"Dining\", \"periods\": [\"2026-09\"], \"group_by\": \"month\"}},\n    {\"tool_call_id\": \"1\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"total\", \"category\": \"Dining\", \"periods\": [\"2026-10\"], \"group_by\": \"month\"}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2426,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "total",
+                "category": "Dining",
+                "periods": [
+                  "2026-09"
+                ],
+                "group_by": "month"
+              },
+              "sql": "select month as label, sum(-amount) as value from ask.transactions where not is_transfer and category is distinct from 'Income' and category = %s and (posted_on between %s and %s) group by 1 order by 1"
+            },
+            {
+              "args": {
+                "measure": "total",
+                "category": "Dining",
+                "periods": [
+                  "2026-10"
+                ],
+                "group_by": "month"
+              },
+              "sql": "select month as label, sum(-amount) as value from ask.transactions where not is_transfer and category is distinct from 'Income' and category = %s and (posted_on between %s and %s) group by 1 order by 1"
+            }
+          ],
+          "row_count": 2,
+          "rows": [
+            [
+              "2026-09",
+              "380.77"
+            ],
+            [
+              "2026-10",
+              "220.17"
+            ]
+          ],
+          "seconds": 9.95
+        },
+        {
+          "id": 20,
+          "question": "How many purchases over $500 did I make in 2026, not counting transfers?",
+          "outcome": "correct",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"count\", \"kind\": \"purchases\", \"min_amount\": 500.0, \"periods\": [\"2026\"], \"exclude_categories\": [\"transfers_in\", \"transfers_out\"]}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2427,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "count",
+                "kind": "purchases",
+                "min_amount": 500.0,
+                "periods": [
+                  "2026"
+                ],
+                "exclude_categories": [
+                  "transfers_in",
+                  "transfers_out"
+                ]
+              },
+              "sql": "select count(*) as value from ask.transactions where amount < 0 and not is_transfer and category is distinct from 'Income' and (posted_on between %s and %s) and -amount > %s"
+            }
+          ],
+          "row_count": 1,
+          "rows": [
+            [
+              12
+            ]
+          ],
+          "seconds": 7.73
+        },
+        {
+          "id": 101,
+          "question": "How much did I spend at Costco in 2026?",
+          "outcome": "correct",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"total\", \"category\": \"Costco\", \"periods\": [\"2026\"]}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2419,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "total",
+                "category": "Costco",
+                "periods": [
+                  "2026"
+                ]
+              },
+              "sql": "select sum(-amount) as value from ask.transactions where not is_transfer and category is distinct from 'Income' and description ilike %s and (posted_on between %s and %s)"
+            }
+          ],
+          "row_count": 1,
+          "rows": [
+            [
+              "2685.40"
+            ]
+          ],
+          "seconds": 6.07
+        },
+        {
+          "id": 102,
+          "question": "What was my total spending in October 2026?",
+          "outcome": "correct",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"total\", \"periods\": [\"2026-10\"]}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2418,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "total",
+                "periods": [
+                  "2026-10"
+                ]
+              },
+              "sql": "select sum(-amount) as value from ask.transactions where not is_transfer and category is distinct from 'Income' and (posted_on between %s and %s)"
+            }
+          ],
+          "row_count": 1,
+          "rows": [
+            [
+              "4134.51"
+            ]
+          ],
+          "seconds": 6.13
+        },
+        {
+          "id": 103,
+          "question": "Which merchant did I spend the most at in 2026, not counting rent?",
+          "outcome": "wrong",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"total\", \"group_by\": \"merchant\", \"periods\": [\"2026\"], \"exclude_categories\": [\"Rent\"]}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2424,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "total",
+                "group_by": "merchant",
+                "periods": [
+                  "2026"
+                ],
+                "exclude_categories": [
+                  "Rent"
+                ]
+              },
+              "sql": "select description as label, sum(-amount) as value from ask.transactions where not is_transfer and category is distinct from 'Income' and category is distinct from %s and (posted_on between %s and %s) group by 1 order by 1"
+            }
+          ],
+          "row_count": 25,
+          "rows": [
+            [
+              "AIR CANADA",
+              "842.17"
+            ],
+            [
+              "AMAZON.CA",
+              "2596.53"
+            ],
+            [
+              "AMAZON.CA REFUND",
+              "-34.99"
+            ],
+            [
+              "BELL INTERNET",
+              "750.00"
+            ],
+            [
+              "CANADIAN TIRE",
+              "1096.94"
+            ],
+            [
+              "CANADIAN TIRE REFUND",
+              "-120.00"
+            ],
+            [
+              "COSTCO WHSE #1550",
+              "2685.40"
+            ],
+            [
+              "ESSO 2231",
+              "917.27"
+            ],
+            [
+              "HILTON HALIFAX",
+              "389.60"
+            ],
+            [
+              "HILTON HALIFAX REFUND",
+              "-389.60"
+            ],
+            [
+              "IRVING OIL",
+              "783.43"
+            ],
+            [
+              "LOBLAWS 1023",
+              "3781.68"
+            ],
+            [
+              "NETFLIX.COM",
+              "164.90"
+            ],
+            [
+              "NS POWER",
+              "1140.33"
+            ],
+            [
+              "PAYPAL *XK2291",
+              "13.75"
+            ],
+            [
+              "PIZZA DELIGHT",
+              "1046.62"
+            ],
+            [
+              "SHOPPERS DRUG MART",
+              "355.61"
+            ],
+            [
+              "SOBEYS #412",
+              "2405.18"
+            ],
+            [
+              "SOBEYS #412 REFUND",
+              "-18.25"
+            ],
+            [
+              "SPOTIFY P0A1B2",
+              "109.90"
+            ]
+          ],
+          "seconds": 6.63
+        },
+        {
+          "id": 104,
+          "question": "What was my smallest grocery purchase in 2026? Refunds are not purchases.",
+          "outcome": "correct",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"smallest\", \"kind\": \"purchases\", \"category\": \"Groceries\", \"periods\": [\"2026\"]}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2424,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "smallest",
+                "kind": "purchases",
+                "category": "Groceries",
+                "periods": [
+                  "2026"
+                ]
+              },
+              "sql": "select min(-amount) as value from ask.transactions where amount < 0 and not is_transfer and category is distinct from 'Income' and category = %s and (posted_on between %s and %s)"
+            }
+          ],
+          "row_count": 1,
+          "rows": [
+            [
+              "30.35"
+            ]
+          ],
+          "seconds": 6.44
+        },
+        {
+          "id": 105,
+          "question": "How many dining transactions did I have in March 2026?",
+          "outcome": "correct",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"count\", \"kind\": \"spending\", \"category\": \"Dining\", \"periods\": [\"2026-03\"]}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2420,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "count",
+                "kind": "spending",
+                "category": "Dining",
+                "periods": [
+                  "2026-03"
+                ]
+              },
+              "sql": "select count(*) as value from ask.transactions where not is_transfer and category is distinct from 'Income' and category = %s and (posted_on between %s and %s)"
+            }
+          ],
+          "row_count": 1,
+          "rows": [
+            [
+              8
+            ]
+          ],
+          "seconds": 6.56
+        },
+        {
+          "id": 106,
+          "question": "Show my total spending for each category in Q1 2026.",
+          "outcome": "correct",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"total\", \"category\": \"\", \"periods\": [\"2026-Q1\"], \"group_by\": \"category\"}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2421,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "total",
+                "category": "",
+                "periods": [
+                  "2026-Q1"
+                ],
+                "group_by": "category"
+              },
+              "sql": "select category as label, sum(-amount) as value from ask.transactions where not is_transfer and category is distinct from 'Income' and (posted_on between %s and %s) group by 1 order by 1"
+            }
+          ],
+          "row_count": 9,
+          "rows": [
+            [
+              "Dining",
+              "1002.61"
+            ],
+            [
+              "Gas",
+              "550.27"
+            ],
+            [
+              "Groceries",
+              "3026.73"
+            ],
+            [
+              "Health",
+              "112.51"
+            ],
+            [
+              "Rent",
+              "5550.00"
+            ],
+            [
+              "Shopping",
+              "1298.66"
+            ],
+            [
+              "Subscriptions",
+              "82.44"
+            ],
+            [
+              "Travel",
+              "612.40"
+            ],
+            [
+              "Utilities",
+              "541.18"
+            ]
+          ],
+          "seconds": 6.38
+        },
+        {
+          "id": 107,
+          "question": "How much have I paid Bell Internet in 2026?",
+          "outcome": "correct",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"total\", \"category\": \"Bell Internet\", \"periods\": [\"2026\"]}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2419,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "total",
+                "category": "Bell Internet",
+                "periods": [
+                  "2026"
+                ]
+              },
+              "sql": "select sum(-amount) as value from ask.transactions where not is_transfer and category is distinct from 'Income' and description ilike %s and (posted_on between %s and %s)"
+            }
+          ],
+          "row_count": 1,
+          "rows": [
+            [
+              "750.00"
+            ]
+          ],
+          "seconds": 5.99
+        },
+        {
+          "id": 108,
+          "question": "What was my NS Power bill in July 2026?",
+          "outcome": "correct",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"total\", \"category\": \"Utilities\", \"periods\": [\"2026-07\"], \"merchant\": \"NS Power\"}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2419,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "total",
+                "category": "Utilities",
+                "periods": [
+                  "2026-07"
+                ],
+                "merchant": "NS Power"
+              },
+              "sql": "select sum(-amount) as value from ask.transactions where not is_transfer and category is distinct from 'Income' and category = %s and description ilike %s and (posted_on between %s and %s)"
+            }
+          ],
+          "row_count": 1,
+          "rows": [
+            [
+              "134.49"
+            ]
+          ],
+          "seconds": 6.41
+        },
+        {
+          "id": 109,
+          "question": "Which month in 2026 did I spend the most on dining, and how much was it?",
+          "outcome": "correct",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"total\", \"category\": \"Dining\", \"periods\": [\"2026\"], \"group_by\": \"month\", \"sort\": \"highest\"}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2427,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "total",
+                "category": "Dining",
+                "periods": [
+                  "2026"
+                ],
+                "group_by": "month",
+                "sort": "highest"
+              },
+              "sql": "select month as label, sum(-amount) as value from ask.transactions where not is_transfer and category is distinct from 'Income' and category = %s and (posted_on between %s and %s) group by 1 order by value desc limit 1"
+            }
+          ],
+          "row_count": 1,
+          "rows": [
+            [
+              "2026-04",
+              "445.13"
+            ]
+          ],
+          "seconds": 6.71
+        },
+        {
+          "id": 110,
+          "question": "How much did I pay toward my Visa from my chequing account in 2026?",
+          "outcome": "wrong",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"total\", \"kind\": \"transfers_out\", \"account\": \"Everyday Chequing\", \"periods\": [\"2026\"], \"group_by\": \"account\"}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2426,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "total",
+                "kind": "transfers_out",
+                "account": "Everyday Chequing",
+                "periods": [
+                  "2026"
+                ],
+                "group_by": "account"
+              },
+              "sql": "select account as label, sum(-amount) as value from ask.transactions where is_transfer and amount < 0 and account = %s and (posted_on between %s and %s) group by 1 order by 1"
+            }
+          ],
+          "row_count": 1,
+          "rows": [
+            [
+              "Everyday Chequing",
+              "18722.87"
+            ]
+          ],
+          "seconds": 6.99
+        }
+      ]
+    },
+    "independent": {
+      "summary": {
+        "questions": 12,
+        "correct": 2,
+        "declined": 1,
+        "wrong": 9,
+        "valid_tool_call": 12,
+        "seconds_p50": 7.2,
+        "seconds_p95": 14.32,
+        "prompt_tokens_median": 2423.0
+      },
+      "rows": [
+        {
+          "id": 201,
+          "question": "What did Amazon and Canadian Tire cost me between them last month?",
+          "outcome": "wrong",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"total\", \"kind\": \"purchases\", \"merchant\": \"Amazon\", \"merchant\": \"Canadian Tire\", \"periods\": [\"last_month\"]}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2418,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "total",
+                "kind": "purchases",
+                "merchant": "Canadian Tire",
+                "periods": [
+                  "last_month"
+                ]
+              },
+              "sql": "select sum(-amount) as value from ask.transactions where amount < 0 and not is_transfer and category is distinct from 'Income' and description ilike %s and (posted_on between %s and %s)"
+            }
+          ],
+          "row_count": 1,
+          "rows": [
+            [
+              "402.23"
+            ]
+          ],
+          "seconds": 6.64
+        },
+        {
+          "id": 202,
+          "question": "how many times did i fill up the car from june through august this year",
+          "outcome": "wrong",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"count\", \"kind\": \"purchases\", \"category\": \"Gas\", \"periods\": [\"2026-06\", \"2026-07\", \"2026-08\"], \"group_by\": \"month\"}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2421,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "count",
+                "kind": "purchases",
+                "category": "Gas",
+                "periods": [
+                  "2026-06",
+                  "2026-07",
+                  "2026-08"
+                ],
+                "group_by": "month"
+              },
+              "sql": "select month as label, count(*) as value from ask.transactions where amount < 0 and not is_transfer and category is distinct from 'Income' and category = %s and (posted_on between %s and %s or posted_on between %s and %s or posted_on between %s and %s) group by 1 order by 1"
+            }
+          ],
+          "row_count": 3,
+          "rows": [
+            [
+              "2026-06",
+              3
+            ],
+            [
+              "2026-07",
+              3
+            ],
+            [
+              "2026-08",
+              3
+            ]
+          ],
+          "seconds": 7.86
+        },
+        {
+          "id": 203,
+          "question": "What does power cost me in a typical month? Just average my NS Power bills this year.",
+          "outcome": "wrong",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"average\", \"category\": \"Utilities\", \"periods\": [\"2026\"], \"kind\": \"spending\"}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2424,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "average",
+                "category": "Utilities",
+                "periods": [
+                  "2026"
+                ],
+                "kind": "spending"
+              },
+              "sql": "select avg(-amount) as value from ask.transactions where not is_transfer and category is distinct from 'Income' and category = %s and (posted_on between %s and %s)"
+            }
+          ],
+          "row_count": 1,
+          "rows": [
+            [
+              "94.5165000000000000"
+            ]
+          ],
+          "seconds": 6.27
+        },
+        {
+          "id": 204,
+          "question": "Have I spent more at Tim's or at Starbucks so far this year?",
+          "outcome": "wrong",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"total\", \"category\": \"Dining\", \"periods\": [\"2026\"], \"group_by\": \"merchant\", \"merchant\": \"Tim's\", \"status\": \"posted\"}},\n    {\"tool_call_id\": \"1\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"total\", \"category\": \"Dining\", \"periods\": [\"2026\"], \"group_by\": \"merchant\", \"merchant\": \"Starbucks\", \"status\": \"posted\"}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2420,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "total",
+                "category": "Dining",
+                "periods": [
+                  "2026"
+                ],
+                "group_by": "merchant",
+                "merchant": "Tim's",
+                "status": "posted"
+              },
+              "sql": "select description as label, sum(-amount) as value from ask.transactions where not is_transfer and category is distinct from 'Income' and category = %s and description ilike %s and status = %s and (posted_on between %s and %s) group by 1 order by 1"
+            },
+            {
+              "args": {
+                "measure": "total",
+                "category": "Dining",
+                "periods": [
+                  "2026"
+                ],
+                "group_by": "merchant",
+                "merchant": "Starbucks",
+                "status": "posted"
+              },
+              "sql": "select description as label, sum(-amount) as value from ask.transactions where not is_transfer and category is distinct from 'Income' and category = %s and description ilike %s and status = %s and (posted_on between %s and %s) group by 1 order by 1"
+            }
+          ],
+          "row_count": 1,
+          "rows": [
+            [
+              "STARBUCKS #7781",
+              "474.64"
+            ]
+          ],
+          "seconds": 10.9
+        },
+        {
+          "id": 205,
+          "question": "What were my three biggest spending categories last month?",
+          "outcome": "wrong",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"list\", \"kind\": \"spending\", \"group_by\": \"category\", \"periods\": [\"last_month\"], \"sort\": \"highest\", \"top\": 3}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2415,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "list",
+                "kind": "spending",
+                "group_by": "category",
+                "periods": [
+                  "last_month"
+                ],
+                "sort": "highest",
+                "top": 3
+              },
+              "sql": "select posted_on, description, -amount as value from ask.transactions where not is_transfer and category is distinct from 'Income' and (posted_on between %s and %s) order by value desc limit 3"
+            }
+          ],
+          "row_count": 3,
+          "rows": [
+            [
+              "2026-10-01",
+              "OAKWOOD PROPERTY MGMT",
+              "1850.00"
+            ],
+            [
+              "2026-10-15",
+              "AMAZON.CA",
+              "229.95"
+            ],
+            [
+              "2026-10-26",
+              "CANADIAN TIRE",
+              "228.91"
+            ]
+          ],
+          "seconds": 6.99
+        },
+        {
+          "id": 206,
+          "question": "Leaving aside transfers, how much money left my chequing account this past September?",
+          "outcome": "correct",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"total\", \"kind\": \"spending\", \"account\": \"Everyday Chequing\", \"periods\": [\"2026-09\"], \"exclude_categories\": [\"Transfers\"]}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2422,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "total",
+                "kind": "spending",
+                "account": "Everyday Chequing",
+                "periods": [
+                  "2026-09"
+                ],
+                "exclude_categories": [
+                  "Transfers"
+                ]
+              },
+              "sql": "select sum(-amount) as value from ask.transactions where not is_transfer and category is distinct from 'Income' and account = %s and (posted_on between %s and %s)"
+            }
+          ],
+          "row_count": 1,
+          "rows": [
+            [
+              "2022.83"
+            ]
+          ],
+          "seconds": 7.11
+        },
+        {
+          "id": 207,
+          "question": "So far this year, how much more have my paycheques brought in than I've spent? Take refunds off my spending and leave transfers out of it.",
+          "outcome": "wrong",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"total\", \"kind\": \"income\", \"periods\": [\"this_year\"], \"exclude_categories\": [\"refunds\"]}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2437,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "total",
+                "kind": "income",
+                "periods": [
+                  "this_year"
+                ],
+                "exclude_categories": [
+                  "refunds"
+                ]
+              },
+              "sql": "select sum(amount) as value from ask.transactions where category = 'Income' and (posted_on between %s and %s)"
+            }
+          ],
+          "row_count": 1,
+          "rows": [
+            [
+              "64000.00"
+            ]
+          ],
+          "seconds": 6.42
+        },
+        {
+          "id": 208,
+          "question": "In how many months this year did my spending go over $4,200, rent included and refunds taken off?",
+          "outcome": "wrong",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"count\", \"kind\": \"spending\", \"category\": \"Rent\", \"periods\": [\"2026-01\"], \"exclude_categories\": [\"Rent\"], \"min_amount\": 4200.0}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2430,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "count",
+                "kind": "spending",
+                "category": "Rent",
+                "periods": [
+                  "2026-01"
+                ],
+                "exclude_categories": [
+                  "Rent"
+                ],
+                "min_amount": 4200.0
+              },
+              "sql": "select count(*) as value from ask.transactions where not is_transfer and category is distinct from 'Income' and category = %s and category is distinct from %s and (posted_on between %s and %s) and -amount > %s"
+            }
+          ],
+          "row_count": 1,
+          "rows": [
+            [
+              0
+            ]
+          ],
+          "seconds": 7.6
+        },
+        {
+          "id": 209,
+          "question": "What's the biggest single dining charge I've ever had, and where was it?",
+          "outcome": "correct",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"largest\", \"kind\": \"purchases\", \"category\": \"Dining\", \"group_by\": \"merchant\", \"sort\": \"highest\"}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2422,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "largest",
+                "kind": "purchases",
+                "category": "Dining",
+                "group_by": "merchant",
+                "sort": "highest"
+              },
+              "sql": "select description as label, max(-amount) as value from ask.transactions where amount < 0 and not is_transfer and category is distinct from 'Income' and category = %s group by 1 order by value desc limit 1"
+            }
+          ],
+          "row_count": 1,
+          "rows": [
+            [
+              "TIM HORTONS #3301",
+              "94.83"
+            ]
+          ],
+          "seconds": 6.58
+        },
+        {
+          "id": 210,
+          "question": "How much more did I spend on groceries in September than in August this year?",
+          "outcome": "wrong",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"total\", \"category\": \"Groceries\", \"periods\": [\"2026-09\"], \"group_by\": \"month\", \"compare_months\": \"2026-08\"}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2629,
+          "valid_call": true,
+          "calls": [
+            {
+              "error": "1 validation error for QueryArgs\ncompare_months\n  Extra inputs are not permitted [type=extra_forbidden, input_value='2026-08', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden",
+              "args": {
+                "measure": "total",
+                "category": "Groceries",
+                "periods": [
+                  "2026-09"
+                ],
+                "group_by": "month",
+                "compare_months": "2026-08"
+              }
+            }
+          ],
+          "repaired": false,
+          "raw_1": "<|START_ACTION|>[\n    {\"tool_call_id\": \"1\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"total\", \"category\": \"Groceries\", \"periods\": [\"2026-09\"], \"group_by\": \"month\", \"compare_months\": \"2026-08\"}}\n]<|END_ACTION|>",
+          "seconds": 15.22
+        },
+        {
+          "id": 211,
+          "question": "Rent aside, what did my spending average per month across August, September and October this year, with refunds taken off?",
+          "outcome": "wrong",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"average\", \"category\": \"Rent\", \"exclude_categories\": [\"Rent\"], \"periods\": [\"2026-08\"], \"group_by\": \"month\", \"status\": \"posted\"}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2429,
+          "valid_call": true,
+          "calls": [
+            {
+              "args": {
+                "measure": "average",
+                "category": "Rent",
+                "exclude_categories": [
+                  "Rent"
+                ],
+                "periods": [
+                  "2026-08"
+                ],
+                "group_by": "month",
+                "status": "posted"
+              },
+              "sql": "select month as label, avg(-amount) as value from ask.transactions where not is_transfer and category is distinct from 'Income' and category = %s and category is distinct from %s and status = %s and (posted_on between %s and %s) group by 1 order by 1"
+            }
+          ],
+          "row_count": 0,
+          "rows": [],
+          "seconds": 7.35
+        },
+        {
+          "id": 212,
+          "question": "What day of the week do I eat out on most, going by how many dining charges I've had this year?",
+          "outcome": "declined",
+          "raw_0": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"query_spending\", \"parameters\": {\"measure\": \"count\", \"kind\": \"spending\", \"category\": \"Dining\", \"periods\": [\"2026\"], \"group_by\": \"day_of_week\", \"sort\": \"highest\"}}\n]<|END_ACTION|>",
+          "prompt_tokens": 2652,
+          "valid_call": true,
+          "calls": [
+            {
+              "declined": true,
+              "reason": "group_by parameter must be 'none', 'month', 'quarter', 'year', 'category', 'merchant' or 'account'"
+            }
+          ],
+          "repaired": true,
+          "raw_1": "<|START_ACTION|>[\n    {\"tool_call_id\": \"1\", \"tool_name\": \"cannot_answer\", \"parameters\": {\"reason\": \"group_by parameter must be 'none', 'month', 'quarter', 'year', 'category', 'merchant' or 'account'\"}}\n]<|END_ACTION|>",
+          "seconds": 14.32
+        }
+      ]
+    }
+  },
+  "peak_memory_gb": 5.56
+}

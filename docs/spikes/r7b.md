@@ -1,6 +1,6 @@
 # Spike: Command R7B on MLX
 
-Issue #3 (load and render). Issues #4, #5, and #18 add the translator and the go/no-go measurements.
+Issue #3 (load and render). Issues #4, #5, #18, and #21 add the translator and the go/no-go measurements.
 
 ## Model
 
@@ -185,13 +185,42 @@ What changed from #5: the view gained `spend` (positive for purchases, negative 
 
 ### Options
 
-1. **Structured query tool (recommended).** The model fills in fields such as category, merchant, account, period, measure, and grouping, and the harness writes the SQL. This plays to what the measurements show the model does well, and it removes whole classes of wrong SQL. The SQL is still shown, and still runs under query isolation. It changes a PRD decision ("the agent generates SQL only") and needs its own measurement on new held-out questions.
+1. **Structured query tool (tested in #21; did not help).** The model fills in fields such as category, merchant, account, period, measure, and grouping, and the harness writes the SQL. This plays to what the measurements show the model does well, and it removes whole classes of wrong SQL. The SQL is still shown, and still runs under query isolation. It changes a PRD decision ("the agent generates SQL only") and needs its own measurement on new held-out questions.
 2. **A larger local Cohere model** (Command R 08-2024, 32B). It may write better SQL. It would run several times slower, at a rough estimate 5 tok/s, so a query would take 20 s or more and break the latency target. Untested.
 3. **Accept lower accuracy** and change PRD metric 2. Not recommended: confident wrong numbers are the product's core risk.
 
 Any retry needs **new** held-out questions. These 10 have now been seen.
 
 The technical design is unchanged until an option is chosen.
+
+## Third measurement: structured query tool (issue #21)
+
+**Result: NO-GO, and the tool did not beat free-form SQL.** The hypothesis behind the option recommended above was not supported.
+
+The 12 new questions came from a **separate agent that had not seen the tool design**, and were committed unread before the tool existed. The tool was then tuned on the 30 known questions only, frozen, and run once on the new set. The bar was 75% correct, with a decline not counting as correct.
+
+| Approach | 30 known questions (tuned on) | 12 independent questions | Declined | Wrong |
+|---|---|---|---|---|
+| Structured tool | 25/30 | **2/12** | 1 | 9 |
+| Free-form SQL (frozen #18 prompt, never tuned on these) | 22/30 | **4/12** | 0 | 8 |
+
+Bar for the 12: at least 9. Results: [r7b-results-3.json](r7b-results-3.json), [r7b-results-3-sql-baseline.json](r7b-results-3-sql-baseline.json). The 22/30 for free-form SQL combines 16/20 and 6/10 from #18. All replies were valid tool calls. Median about 7 s, 5.56 GB peak.
+
+### What it means
+
+1. **My own question sets flattered every approach.** The same prompts scored 73 to 83% on questions by the prompt's author and 17 to 33% on an independent set. This is the most important finding of all three measurements, and it means #5 and #18 overstate real accuracy too. The independent set is harder than my sets: about half combine several conditions. Real use may fall between them, but nothing here shows it reaches the bar.
+2. **The tool's coverage is too narrow.** 6 of the 12 can't be expressed in its fields at all: two merchants together, income minus spending, months over a threshold, a difference between months, an average across months, and day of week. So a perfect model would stop at 6/12, below the bar.
+3. **The model rarely declines.** On those 6, it declined once and returned a confident wrong number 5 times, including 64,000 for a net savings question. A decline option does not produce declines by itself.
+4. **On the 6 questions the tool can express, it got 2.** Examples: using the Utilities category for "NS Power bills", and passing `measure: list` with `group_by` on a ranking question. A charitable reading adds Q202, which gave the right monthly counts of 3, 3, and 3 when asked for the total of 9.
+5. **Free-form SQL fails differently.** Its queries are expressive but often contradictory: `month = '2026-09' AND month = '2026-08'`, or a `month` compared with a full date. All 12 ran, and 8 returned wrong numbers.
+
+### Where this leaves ADR 0002
+
+Reliable at: tool-call format (154/154 valid across all runs), speed, memory. Not reliable at: turning a varied question into a correct query, in either form, on evidence from one independent set of 12.
+
+What we still don't know is whether **the model** is the limit or the approach is. A stronger Cohere model on the same frozen prompt and the same 12 questions would answer that. Command A over the API is allowed for synthetic data, and this data is made up, so that is the cheapest test. It needs an API key.
+
+Whichever way that goes, the harness work is unaffected: messages, tools, the loop, trace, capabilities, and approvals don't depend on this choice, and the model sits behind the provider interface.
 
 ## Limits of this measurement
 
