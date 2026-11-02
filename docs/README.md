@@ -1,0 +1,23 @@
+# Redoubt docs
+
+Start with the PRD, then the architecture, then the technical design.
+
+| Doc | What it is |
+|---|---|
+| [prd.md](prd.md) | Product requirements |
+| [prd-questions.md](prd-questions.md) | Questions on the PRD and the decisions taken |
+| [architecture.md](architecture.md) | Processes, trust boundaries, package layout |
+| [technical-design.md](technical-design.md) | Schema, agent loop, providers, tokens, isolation, memory, trace, evals |
+| [week-1-plan.md](week-1-plan.md) | Week 1 tasks and estimates |
+| [reviews/](reviews/) | Design and security review logs |
+
+## Architecture decision records
+
+| ADR | Decision |
+|---|---|
+| [0001](adr/0001-query-isolation-not-sandbox.md) | Query isolation in v1, not a sandbox |
+| [0002](adr/0002-single-local-model.md) | One local model, Command R7B 4-bit via MLX |
+| [0003](adr/0003-no-agent-framework.md) | No agent framework |
+| [0004](adr/0004-household-auth-stand-in.md) | Household auth stand-in |
+| [0005](adr/0005-agents-over-domain-packs.md) | Agents are declared specs on top of domain packs |
+| [0006](adr/0006-local-classifier-tier.md) | A local classifier tier for categorization |
