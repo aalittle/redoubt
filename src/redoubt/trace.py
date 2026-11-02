@@ -1,0 +1,250 @@
+"""The trace: one JSONL file per run, which the CLI and the web inspector both read.
+
+If a decision is not in the trace, it did not happen. Each event is flushed as it is written,
+so a crash still leaves a useful file. See docs/technical-design.md section 9.
+"""
+
+from datetime import UTC, date, datetime
+from pathlib import Path
+from types import TracebackType
+from typing import Annotated, Any, Literal, Self
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+
+from redoubt.providers.base import Route
+
+RAW_OUTPUT_LIMIT = 2000
+FIELD_LIMIT = 20_000  # no single string field may make a trace huge
+
+
+def clean_text(text: str) -> str:
+    """Make any string safe to write: replace lone surrogates, which can't be encoded as UTF-8."""
+    return text.encode("utf-8", "replace").decode("utf-8")
+
+
+def _clean(value: Any) -> Any:
+    """Apply the text rules to every string in a field, however deeply nested."""
+    if isinstance(value, str):
+        text = clean_text(value)
+        if len(text) > FIELD_LIMIT:
+            return f"{text[:FIELD_LIMIT]}... [truncated, {len(text)} characters]"
+        return text
+    if isinstance(value, dict):
+        return {_clean(k): _clean(v) for k, v in value.items()}  # pyright: ignore[reportUnknownVariableType]
+    if isinstance(value, list | tuple):
+        return [_clean(item) for item in value]  # pyright: ignore[reportUnknownVariableType]
+    return value
+
+
+class _Event(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    v: Literal[1] = 1
+    run_id: UUID
+    seq: int
+    ts: datetime
+
+
+class RunStart(_Event):
+    type: Literal["run_start"] = "run_start"
+    session_id: UUID
+    membership_id: UUID
+    role: str
+    surface: str
+    agent: str
+    pack: str
+    user_input: str
+    harness_version: str
+    eval_mode: bool
+
+
+class RouteEvent(_Event):
+    type: Literal["route"] = "route"
+    route: Route
+    provider: str
+    reason: str
+
+
+class ModelCall(_Event):
+    type: Literal["model_call"] = "model_call"
+    step: int
+    provider: str
+    tokens_in: int
+    tokens_out: int
+    latency_ms: int
+    temperature: float
+    seed: int | None
+    tool_plan: str | None = None
+    raw_output: str | None = None
+
+
+class CapabilityCheck(_Event):
+    type: Literal["capability_check"] = "capability_check"
+    tool: str
+    effect: str
+    jti: str | None = None
+    allowed: bool
+    reason: str
+
+
+class ToolCallEvent(_Event):
+    type: Literal["tool_call"] = "tool_call"
+    call_id: str
+    tool: str
+    arguments: str
+    effect: str | None = None
+
+
+class ToolResultEvent(_Event):
+    type: Literal["tool_result"] = "tool_result"
+    call_id: str
+    ok: bool
+    summary: str = ""
+    row_count: int | None = None
+    truncated: bool = False
+    duration_ms: int = 0
+    error: str | None = None
+
+
+class InjectionCheck(_Event):
+    type: Literal["injection_check"] = "injection_check"
+    call_id: str
+    fields_checked: int
+    flagged: list[dict[str, str]]
+
+
+class Blocked(_Event):
+    type: Literal["blocked"] = "blocked"
+    what: Literal["capability", "injection", "sandbox", "limit", "budget", "proposal"]
+    detail: str
+
+
+class MemoryRead(_Event):
+    type: Literal["memory_read"] = "memory_read"
+    entry_ids: list[UUID]
+
+
+class MemoryWrite(_Event):
+    type: Literal["memory_write"] = "memory_write"
+    proposal_id: UUID
+    memory_type: str
+    content_sha256: str  # never the text itself: deleted memory must leave no copy
+
+
+class ProposalEvent(_Event):
+    type: Literal["proposal"] = "proposal"
+    proposal_id: UUID
+    kind: str
+    payload: dict[str, Any]
+    reason: str
+
+
+class ApprovalEvent(_Event):
+    type: Literal["approval"] = "approval"
+    proposal_id: UUID
+    decision: Literal["approved", "rejected"]
+    decided_by: UUID
+    applied: bool
+
+
+class BudgetEvent(_Event):
+    type: Literal["budget"] = "budget"
+    scope: Literal["session", "month"]
+    route: Route
+    used: int
+    cap: int
+    pct: float
+    action: Literal["none", "warn", "degrade"]
+
+
+class Notice(_Event):
+    type: Literal["notice"] = "notice"
+    text: str
+
+
+class ErrorEvent(_Event):
+    type: Literal["error"] = "error"
+    where: str
+    message: str
+    recoverable: bool
+    raw: str | None = None  # what the model actually said, when its reply could not be parsed
+
+
+class RunEnd(_Event):
+    type: Literal["run_end"] = "run_end"
+    stop_reason: str
+    error: str | None = None
+    answer: str | None
+    steps: int
+    tool_calls: int
+    tokens_in: int
+    tokens_out: int
+    latency_ms: int
+
+
+TraceEvent = Annotated[
+    RunStart
+    | RouteEvent
+    | ModelCall
+    | CapabilityCheck
+    | ToolCallEvent
+    | ToolResultEvent
+    | InjectionCheck
+    | Blocked
+    | MemoryRead
+    | MemoryWrite
+    | ProposalEvent
+    | ApprovalEvent
+    | BudgetEvent
+    | Notice
+    | ErrorEvent
+    | RunEnd,
+    Field(discriminator="type"),
+]
+_EVENT = TypeAdapter[TraceEvent](TraceEvent)
+
+
+def trace_path(root: Path, run_id: UUID, day: date) -> Path:
+    return root / day.isoformat() / f"{run_id}.jsonl"
+
+
+class TraceWriter:
+    """Writes one run's events. Used as a context manager, so the file always closes."""
+
+    def __init__(self, path: Path, run_id: UUID) -> None:
+        self.path = path
+        self.run_id = run_id
+        self._seq = 0
+        self._ended = False
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self._file = path.open("x", encoding="utf-8")  # "x": never overwrite an existing trace
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self._file.close()
+
+    def emit[E: _Event](self, event_type: type[E], **fields: Any) -> E:
+        """Build one event, stamp it, write it, and flush it."""
+        if self._ended:
+            raise RuntimeError("run_end must be the last event in a run's trace")
+        cleaned = {name: _clean(value) for name, value in fields.items()}
+        event = event_type(run_id=self.run_id, seq=self._seq, ts=datetime.now(UTC), **cleaned)
+        self._file.write(event.model_dump_json() + "\n")
+        self._file.flush()
+        self._seq += 1
+        self._ended = isinstance(event, RunEnd)
+        return event
+
+
+def read_trace(path: Path) -> list[TraceEvent]:
+    """Read and validate a trace file. Raises if any line is not a valid event."""
+    with path.open(encoding="utf-8") as lines:
+        return [_EVENT.validate_json(line) for line in lines]

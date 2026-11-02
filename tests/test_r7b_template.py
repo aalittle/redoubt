@@ -19,8 +19,8 @@ from redoubt.messages import (
     ToolSpec,
     UserMessage,
 )
+from redoubt.providers.base import ModelOutputError
 from redoubt.providers.r7b_template import (
-    ModelOutputError,
     TranslationError,
     parse_model_output,
     v2_to_template,
