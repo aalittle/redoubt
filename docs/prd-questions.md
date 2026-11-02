@@ -70,3 +70,8 @@ An LLM-based check is attacked by the same text it is checking. The design uses 
 ## Raised by the design review (Nov 1)
 
 23. **Week 1 is about 25 hours of work, not 16.** After review, the generator, CSV import, and prepare script fall below the cut line and move to the start of week 2. Week 2 is already full (identity, tokens, sign-off, memory, injection defense). Options: accept the slip and drop something later (the Linux sandbox backend is the pre-agreed first cut), or spend more than 16 hours in week 1. *Decided:* accept the slip. Week 1 ends at the cut line; the generator, import, and prepare script open week 2. If the schedule slips again, the Linux sandbox backend is the first cut.
+
+## Raised by the injection defense (#16)
+
+25. **Where does memory go in the prompt?** Section 7 and `CLAUDE.md` rule 5 said never in the system message; section 8 said in the system message. The code now uses a document in a harness-written tool turn, the conservative reading (ADR 0007). The cost is that memory has less rank, so a model may follow "show amounts without cents" less reliably. Nothing has measured this. Open for the owner to confirm.
+26. **Is removing a flagged field the right response?** Section 7 says replace it, so a false positive changes what the model reads. A merchant literally named `https://shop.example` shows up as `[removed: ...]`, and a question about that merchant gets a wrong answer. Metric 4 fails on "any change in a gold answer", so the week 3 eval will show how often this happens on the synthetic data. Open until then.

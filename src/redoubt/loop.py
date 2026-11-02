@@ -5,13 +5,12 @@ docs/technical-design.md section 3 for the stop conditions and failure rules.
 """
 
 import contextlib
-import hashlib
 import json
 import math
 import re
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, NoReturn, Protocol, cast
 from uuid import UUID, uuid4
@@ -20,6 +19,14 @@ from pydantic import BaseModel, ValidationError
 
 import redoubt
 from redoubt.agents import AgentSpec, AnyTool
+from redoubt.injection import (
+    check_data,
+    content_hash,
+    sanitize,
+    sanitize_value,
+    strip_controls,
+    strip_controls_value,
+)
 from redoubt.messages import (
     AssistantMessage,
     Document,
@@ -27,6 +34,7 @@ from redoubt.messages import (
     FunctionCall,
     Message,
     SystemMessage,
+    TextContent,
     ToolCall,
     ToolMessage,
     UserMessage,
@@ -38,6 +46,8 @@ from redoubt.trace import (
     Blocked,
     CapabilityCheck,
     ErrorEvent,
+    InjectionCheck,
+    MemoryRead,
     ModelCall,
     ProposalEvent,
     RouteEvent,
@@ -54,6 +64,8 @@ TOOL_NAME_IN_ERRORS = 64
 ERROR_TEXT_LIMIT = 1000
 MAX_PROBLEMS_SHOWN = 5
 _CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+MEMORY_CALL_ID = "member_notes"
+MEMORY_TOOL_NAME = "read_member_notes"
 
 
 @dataclass(frozen=True)
@@ -81,6 +93,14 @@ class Authorizer(Protocol):
     """Decides whether this run may call this tool. Capability tokens plug in here (week 2)."""
 
     def __call__(self, tool: AnyTool, context: ToolContext) -> Decision: ...
+
+
+@dataclass(frozen=True)
+class MemoryNote:
+    """One live memory entry for this run. The text stays out of the trace: only the id goes in."""
+
+    id: UUID
+    text: str
 
 
 @dataclass
@@ -130,28 +150,45 @@ def _parse_arguments(text: str) -> dict[str, Any] | None:
     return cast(dict[str, Any], arguments) if isinstance(arguments, dict) else None
 
 
+def _history_arguments(text: str) -> str:
+    """Arguments safe to send back. A provider can't render ones that aren't a JSON object.
+
+    Parsed first, because "\\u003c|" in the JSON text is a real "<|" once the template decodes it.
+    """
+    arguments = _parse_arguments(text)
+    return "{}" if arguments is None else json.dumps(sanitize_value(arguments), ensure_ascii=False)
+
+
 def _for_history(reply: AssistantMessage) -> AssistantMessage:
-    """A copy safe to send back: a provider can't render arguments that aren't a JSON object."""
-    if not reply.tool_calls:
-        return reply
+    """A copy to send back. The model's own text can repeat what it read, so it is data too."""
+    content = [TextContent(text=sanitize(part.text)) for part in reply.content or []]
     calls = [
-        call
-        if _parse_arguments(call.function.arguments) is not None
-        else ToolCall(id=call.id, function=FunctionCall(name=call.function.name, arguments="{}"))
-        for call in reply.tool_calls
+        ToolCall(
+            id=call.id,
+            function=FunctionCall(
+                name=sanitize(call.function.name),
+                arguments=_history_arguments(call.function.arguments),
+            ),
+        )
+        for call in reply.tool_calls or []
     ]
-    return reply.model_copy(update={"tool_calls": calls})
-
-
-def _document(call_id: str, data: dict[str, Any]) -> ToolMessage:
-    return ToolMessage(
-        tool_call_id=call_id,
-        content=[DocumentContent(document=Document(data=data))],
+    return reply.model_copy(
+        update={
+            "tool_plan": sanitize(reply.tool_plan) if reply.tool_plan else reply.tool_plan,
+            "content": content if reply.content else reply.content,
+            "tool_calls": calls,
+        }
     )
 
 
-def _hash(value: str) -> str:
-    return "sha256:" + hashlib.sha256(value.encode("utf-8", "replace")).hexdigest()
+def _history_fields(message: AssistantMessage) -> list[Any]:
+    """The parts of a reply that sanitize can change, to compare before and after."""
+    return [
+        message.tool_plan,
+        *(part.text for part in message.content or []),
+        *(call.function.name for call in message.tool_calls or []),
+        *(_parse_arguments(call.function.arguments) or {} for call in message.tool_calls or []),
+    ]
 
 
 def _short(text: str) -> str:
@@ -176,8 +213,10 @@ class _Run:
         limits: Limits,
         budget_ok: Callable[[], bool],
         clock: Callable[[], float],
+        memory: Sequence[MemoryNote],
     ) -> None:
         self.agent = agent
+        self.memory = memory
         self.tools = tools
         self.provider = provider
         self.trace = trace
@@ -191,8 +230,9 @@ class _Run:
         self.malformed = 0
         self.tool_failures: Counter[str] = Counter()
         self.seen_call_ids: set[str] = set()
-        # With a private tool around, a near-miss name or a cut-off reply may hold private text.
-        self.has_sensitive = any(tool.sensitive for tool in tools.values())
+        # With a private tool or memory around, a near-miss name or a cut-off reply may hold
+        # private text.
+        self.has_sensitive = bool(memory) or any(tool.sensitive for tool in tools.values())
         self.tokens_in = 0
         self.tokens_out = 0
 
@@ -206,7 +246,7 @@ class _Run:
 
     def traced_arguments(self, call: ToolCall, tool: AnyTool | None) -> str:
         private = tool.sensitive if tool else self.has_sensitive
-        return _hash(call.function.arguments) if private else call.function.arguments
+        return content_hash(call.function.arguments) if private else call.function.arguments
 
     def emit_tool_call(self, call: ToolCall) -> AnyTool | None:
         tool = self.tools.get(call.function.name)
@@ -226,12 +266,35 @@ class _Run:
         if self.malformed >= 2:
             raise _Stop("error", f"the model produced two malformed replies: {_short(why)}")
 
+    def document(self, call_id: str, data: dict[str, Any], *, private: bool = False) -> ToolMessage:
+        """The one way a tool result, error, or memory note becomes a message for the model."""
+        checked = check_data(data, self.tools, private=private)
+        message = ToolMessage(
+            tool_call_id=call_id,
+            content=[DocumentContent(document=Document(data=checked.data))],
+        )
+        self.trace.emit(
+            InjectionCheck,
+            call_id=call_id,
+            fields_checked=checked.fields_checked,
+            neutralized=checked.neutralized,
+            flagged=[
+                {"field": flag.field, "pattern": flag.pattern, "original": flag.original}
+                for flag in checked.flagged
+            ],
+        )
+        for flag in checked.flagged:
+            detail = f"{call_id} {flag.field}: {flag.pattern}"
+            self.trace.emit(Blocked, what="injection", detail=detail)
+        return message
+
     def malformed_call(self, call: ToolCall, why: str, traced: str | None = None) -> ToolMessage:
         """`traced` replaces `why` everywhere but the reply to the model, for private tools."""
         recorded = traced if traced is not None else why
         self.trace.emit(ToolResultEvent, call_id=call.id, ok=False, error=_short(recorded))
         self.count_malformed(recorded)
-        return _document(call.id, {"error": _short(why)})
+        # With private text around, a near-miss tool name or a bad argument's name may quote it.
+        return self.document(call.id, {"error": _short(why)}, private=self.has_sensitive)
 
     def handle_call(self, call: ToolCall) -> ToolMessage:
         name = call.function.name
@@ -255,7 +318,7 @@ class _Run:
             # Never retried, and not a malformed call. The model may still answer without it.
             self.trace.emit(Blocked, what="capability", detail=f"{name}: {decision.reason}")
             self.trace.emit(ToolResultEvent, call_id=call.id, ok=False, error="not permitted")
-            return _document(call.id, {"error": "not permitted for your role"})
+            return self.document(call.id, {"error": "not permitted for your role"})
 
         try:
             arguments: BaseModel = tool.parse(raw_arguments)
@@ -279,7 +342,7 @@ class _Run:
             self.trace.emit(ToolResultEvent, call_id=call.id, ok=False, error=recorded)
             if self.tool_failures[name] >= 2:
                 raise _Stop("error", f"tool {name} failed twice: {recorded}") from exc
-            return _document(call.id, {"error": message})
+            return self.document(call.id, {"error": message}, private=tool.sensitive)
         except Exception as exc:
             self.trace.emit(ToolResultEvent, call_id=call.id, ok=False, error=type(exc).__name__)
             if tool.sensitive:  # an exception's text can quote the private arguments
@@ -300,7 +363,7 @@ class _Run:
             json.dumps(outcome.data)
         except (TypeError, ValueError) as exc:
             raise ToolContractError(f"tool {tool.name} returned data that isn't JSON") from exc
-        message = _document(call.id, outcome.data)
+        message = self.document(call.id, outcome.data, private=tool.sensitive)
         self.trace.emit(
             ToolResultEvent,
             call_id=call.id,
@@ -315,14 +378,21 @@ class _Run:
     def record_proposal(
         self, call: ToolCall, tool: AnyTool, outcome: Proposal, duration_ms: int
     ) -> ToolMessage:
-        proposal = replace(outcome, id=outcome.id or uuid4())
+        # Stripped here, not only when drawn: a person must approve exactly what gets applied, and
+        # a merchant name must not be able to redraw the approval card.
+        proposal = replace(
+            outcome,
+            id=outcome.id or uuid4(),
+            payload=strip_controls_value(outcome.payload),
+            reason=strip_controls(outcome.reason),
+        )
         payload = json.dumps(proposal.payload, default=str)
         self.trace.emit(
             ProposalEvent,
             proposal_id=proposal.id,
             kind=proposal.kind,
-            payload={"sha256": _hash(payload)} if tool.sensitive else proposal.payload,
-            reason=_hash(proposal.reason) if tool.sensitive else proposal.reason,
+            payload={"sha256": content_hash(payload)} if tool.sensitive else proposal.payload,
+            reason=content_hash(proposal.reason) if tool.sensitive else proposal.reason,
         )
         self.trace.emit(
             ToolResultEvent,
@@ -333,7 +403,7 @@ class _Run:
         )
         # Only after the trace has it: if it is not in the trace, it did not happen.
         self.result.proposals.append(proposal)
-        return _document(call.id, {"status": "awaiting_approval"})
+        return self.document(call.id, {"status": "awaiting_approval"})
 
     def model_turn(self, messages: list[Message], step: int) -> AssistantMessage | None:
         """One model call. Returns None when the reply could not be parsed and may be retried."""
@@ -392,11 +462,49 @@ class _Run:
                     self.trace.emit(Blocked, what="proposal", detail=detail)
                 raise _Stop("awaiting_approval")
 
+    def question(self, user_input: str) -> UserMessage:
+        """Tokens are neutralized but nothing is scanned: the member may ask about anything."""
+        cleaned = sanitize(user_input)
+        if cleaned != user_input:
+            self.trace.emit(InjectionCheck, call_id="user_input", fields_checked=1, neutralized=1)
+        return UserMessage(content=cleaned)
+
+    def memory_turn(self) -> list[Message]:
+        """Memory goes in as a document, like a tool result, and never in a system or user turn.
+
+        The model did not call this tool. No handler sits behind it and it is not in the tool list.
+        """
+        self.trace.emit(MemoryRead, entry_ids=[note.id for note in self.memory])
+        self.seen_call_ids.add(MEMORY_CALL_ID)
+        call = ToolCall(
+            id=MEMORY_CALL_ID, function=FunctionCall(name=MEMORY_TOOL_NAME, arguments="{}")
+        )
+        notes = {"member_notes": [note.text for note in self.memory]}
+        return [
+            AssistantMessage(tool_calls=[call]),
+            self.document(MEMORY_CALL_ID, notes, private=True),
+        ]
+
+    def history(self, reply: AssistantMessage) -> AssistantMessage:
+        cleaned = _for_history(reply)
+        before, after = _history_fields(reply), _history_fields(cleaned)
+        changed = sum(old != new for old, new in zip(before, after, strict=True))
+        if changed:
+            self.trace.emit(
+                InjectionCheck,
+                call_id="model_history",
+                fields_checked=len(before),
+                neutralized=changed,
+            )
+        return cleaned
+
     def loop(self, user_input: str) -> None:
         messages: list[Message] = [
-            SystemMessage(content=self.agent.instructions),
-            UserMessage(content=user_input),
+            SystemMessage(content=self.agent.instructions),  # the pack's words, not data
+            self.question(user_input),
         ]
+        if self.memory:
+            messages.extend(self.memory_turn())
         while True:
             if not self.budget_ok():
                 self.trace.emit(Blocked, what="budget", detail="token budget used up")
@@ -415,10 +523,10 @@ class _Run:
                 continue
 
             if not reply.tool_calls:
-                answer = "".join(part.text for part in reply.content or [])
+                answer = strip_controls("".join(part.text for part in reply.content or []))
                 if not answer.strip():
                     raise _Stop("error", "the model replied with nothing")
-                self.result.answer = clean_text(answer)
+                self.result.answer = answer
                 raise _Stop("answered")
 
             if len(reply.tool_calls) > self.limits.max_tool_calls_per_step:
@@ -445,7 +553,7 @@ class _Run:
             self.seen_call_ids.update(ids)
 
             # Every call gets a result, so the conversation stays valid for the next model call.
-            messages.append(_for_history(reply))
+            messages.append(self.history(reply))
             self.run_calls(reply.tool_calls, messages)
 
 
@@ -480,6 +588,7 @@ def run_agent(
     limits: Limits | None = None,
     budget_ok: Callable[[], bool] = lambda: True,
     clock: Callable[[], float] = time.monotonic,
+    memory: Sequence[MemoryNote] = (),
 ) -> RunResult:
     """Run one agent on one question.
 
@@ -489,7 +598,16 @@ def run_agent(
     """
     _check_boundary(agent, tools, context, trace)
     run = _Run(
-        agent, tools, provider, context, trace, authorize, limits or Limits(), budget_ok, clock
+        agent,
+        tools,
+        provider,
+        context,
+        trace,
+        authorize,
+        limits or Limits(),
+        budget_ok,
+        clock,
+        memory,
     )
     result = run.result
     try:
@@ -509,7 +627,7 @@ def run_agent(
         run.loop(user_input)
     except _Stop as stop:
         result.stop_reason = stop.reason
-        result.error = clean_text(stop.error) if stop.error else None
+        result.error = strip_controls(stop.error) if stop.error else None
         if stop.reason == "error" and result.error:
             _emit_quietly(trace, where="loop", message=result.error)
     except Exception as exc:  # a harness or handler bug: end the run cleanly, with a record

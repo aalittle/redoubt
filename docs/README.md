@@ -11,6 +11,7 @@ Start with the PRD, then the architecture, then the technical design.
 | [week-1-plan.md](week-1-plan.md) | Week 1 tasks and estimates |
 | [reviews/](reviews/) | Design and security review logs |
 | [spikes/r7b.md](spikes/r7b.md) | Command R7B on MLX: load, format, speed, memory, go/no-go result |
+| [spikes/split-special-tokens.md](spikes/split-special-tokens.md) | Why `split_special_tokens=True` does not replace escaping |
 
 ## Architecture decision records
 
@@ -22,3 +23,4 @@ Start with the PRD, then the architecture, then the technical design.
 | [0004](adr/0004-household-auth-stand-in.md) | Household auth stand-in |
 | [0005](adr/0005-agents-over-domain-packs.md) | Agents are declared specs on top of domain packs |
 | [0006](adr/0006-local-classifier-tier.md) | A local classifier tier for categorization |
+| [0007](adr/0007-memory-as-a-document.md) | Memory enters the prompt as a document, not in the system message |
