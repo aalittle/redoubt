@@ -10,6 +10,7 @@ Start with the PRD, then the architecture, then the technical design.
 | [technical-design.md](technical-design.md) | Schema, agent loop, providers, tokens, isolation, memory, trace, evals |
 | [week-1-plan.md](week-1-plan.md) | Week 1 tasks and estimates |
 | [reviews/](reviews/) | Design and security review logs |
+| [spikes/r7b.md](spikes/r7b.md) | Command R7B on MLX: load, format, speed, memory |
 
 ## Architecture decision records
 
