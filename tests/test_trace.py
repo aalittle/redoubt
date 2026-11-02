@@ -2,14 +2,17 @@
 
 from datetime import date
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from redoubt.trace import (
+    FIELD_LIMIT,
     ErrorEvent,
     Notice,
+    ProposalEvent,
     RouteEvent,
     RunEnd,
     TraceWriter,
@@ -85,3 +88,42 @@ def test_reading_rejects_a_corrupt_line(tmp_path: Path) -> None:
         file.write('{"type": "made_up"}\n')
     with pytest.raises(ValidationError):
         read_trace(trace.path)
+
+
+def _emit_notice_payload(tmp_path: Path, payload: Any) -> dict[str, Any]:
+    run_id = uuid4()
+    with TraceWriter(trace_path(tmp_path, run_id, date(2026, 11, 2)), run_id) as trace:
+        trace.emit(ProposalEvent, proposal_id=uuid4(), kind="k", payload=payload, reason="r")
+    event = read_trace(trace.path)[0]
+    assert isinstance(event, ProposalEvent)
+    return event.payload
+
+
+def test_long_strings_are_capped_however_deeply_nested(tmp_path: Path) -> None:
+    long = "x" * (FIELD_LIMIT + 10)
+    payload = _emit_notice_payload(tmp_path, {"a": {"b": [long]}, "c": (long,), "d": long})
+    for value in (payload["a"]["b"][0], payload["c"][0], payload["d"]):
+        assert len(value) < FIELD_LIMIT + 100
+        assert "truncated" in value
+
+
+def test_bad_unicode_is_replaced_in_values_keys_and_sets(tmp_path: Path) -> None:
+    payload = _emit_notice_payload(
+        tmp_path, {"a\ud800": ["b\ud800"], "s": {"c\ud800"}, "n": {"m": "d\ud800"}}
+    )
+    assert payload == {"a?": ["b?"], "s": ["c?"], "n": {"m": "d?"}}
+
+
+def test_long_keys_stay_distinct_when_cut(tmp_path: Path) -> None:
+    shared = "k" * (FIELD_LIMIT + 5)
+    payload = _emit_notice_payload(tmp_path, {shared + "1": 1, shared + "2": 2})
+    assert len(payload) == 2
+    assert all(len(key) < FIELD_LIMIT + 100 for key in payload)
+
+
+def test_pydantic_values_in_a_payload_are_cleaned(tmp_path: Path) -> None:
+    class Inner(BaseModel):
+        text: str
+
+    payload = _emit_notice_payload(tmp_path, {"m": Inner(text="x\ud800")})
+    assert payload == {"m": {"text": "x?"}}

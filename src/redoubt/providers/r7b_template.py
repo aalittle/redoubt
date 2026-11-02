@@ -173,6 +173,11 @@ def _parse_action(body: str, call_id_prefix: str, raw: str) -> list[ToolCall]:
         raise ModelOutputError("bad_action_shape", str(exc), raw) from exc
     if not parsed:
         raise ModelOutputError("empty_action", "the action block lists no tool calls", raw)
+    # JSON escapes can hide a token from the check on the raw text, so look again after decoding.
+    for call in parsed:
+        decoded = call.tool_name + json.dumps(call.parameters, ensure_ascii=False)
+        if CONTROL_TOKEN.search(decoded):
+            raise ModelOutputError("bad_structure", "a control token inside a tool call", raw)
     return [
         ToolCall(
             id=f"{call_id_prefix}_{index}",

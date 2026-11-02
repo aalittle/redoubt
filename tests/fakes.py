@@ -76,7 +76,7 @@ class Ran:
         self.contexts: list[ToolContext] = []
 
 
-def make_tools(ran: Ran) -> dict[str, AnyTool]:
+def make_tools(ran: Ran, private: bool = False) -> dict[str, AnyTool]:
     def echo(context: ToolContext, args: EchoArgs) -> ToolResult:
         ran.names.append("echo")
         ran.contexts.append(context)
@@ -119,17 +119,6 @@ def make_tools(ran: Ran) -> dict[str, AnyTool]:
         Tool("flaky_too", "Also fails.", NoArgs, "read", "household", everyone, flaky_too),
         Tool("boom", "Has a bug.", NoArgs, "read", "household", everyone, boom),
         Tool("validation_bug", "Bug.", NoArgs, "read", "household", everyone, validation_bug),
-        Tool("private", "Private.", EchoArgs, "read", "household", everyone, echo, sensitive=True),
-        Tool(
-            "propose_private",
-            "Private.",
-            EchoArgs,
-            "propose_write",
-            "household",
-            everyone,
-            propose,
-            sensitive=True,
-        ),
         Tool("propose", "Propose a note.", EchoArgs, "propose_write", "household", owner, propose),
         Tool(
             "read_that_proposes", "Bad.", NoArgs, "read", "household", everyone, read_that_proposes
@@ -144,6 +133,22 @@ def make_tools(ran: Ran) -> dict[str, AnyTool]:
             propose_that_reads,
         ),
     ]
+    if private:
+        tools += [
+            Tool(
+                "private", "Private.", EchoArgs, "read", "household", everyone, echo, sensitive=True
+            ),
+            Tool(
+                "propose_private",
+                "Private.",
+                EchoArgs,
+                "propose_write",
+                "household",
+                everyone,
+                propose,
+                sensitive=True,
+            ),
+        ]
     return {tool.name: tool for tool in tools}
 
 

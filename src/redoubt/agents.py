@@ -8,7 +8,7 @@ See docs/adr/0005-agents-over-domain-packs.md.
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 from redoubt.providers.base import Route
 from redoubt.tools import Tool
@@ -108,6 +108,11 @@ class Registry:
             raise RegistryError(f"{where} uses tools outside its pack: {sorted(unknown)}")
         if unknown := (agent.memory_reads | agent.memory_writes) - memory_types:
             raise RegistryError(f"{where} uses unknown memory types: {sorted(unknown)}")
+        # Type hints aren't checked at run time, so "API" would otherwise slip past the check below.
+        if not set(agent.routing.routes) <= set(get_args(Route)):
+            raise RegistryError(f"{where} has unknown routes: {agent.routing.routes}")
+        if agent.mode not in ("chat", "batch"):
+            raise RegistryError(f"{where} has unknown mode {agent.mode}")
         if "api" in agent.routing.routes and not pack.supports_synthetic:
             raise RegistryError(f"{where} allows the API route, but its pack has no synthetic data")
 

@@ -4,6 +4,7 @@ import json
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +26,14 @@ from fakes import (
 from pydantic import BaseModel, ConfigDict
 
 from redoubt.agents import AgentSpec
-from redoubt.loop import Decision, Limits, RunResult, run_agent
+from redoubt.loop import (
+    ERROR_TEXT_LIMIT,
+    MAX_PROBLEMS_SHOWN,
+    Decision,
+    Limits,
+    RunResult,
+    run_agent,
+)
 from redoubt.messages import (
     AssistantMessage,
     FunctionCall,
@@ -36,7 +44,7 @@ from redoubt.messages import (
 )
 from redoubt.providers.base import ChatRequest, ChatResponse, ModelOutputError, ProviderError
 from redoubt.providers.r7b_template import v2_to_template
-from redoubt.tools import Proposal, Tool, ToolResult
+from redoubt.tools import Proposal, Tool, ToolError, ToolResult
 from redoubt.trace import (
     FIELD_LIMIT,
     RAW_OUTPUT_LIMIT,
@@ -83,6 +91,12 @@ class Harness:
             )
         self.events = read_trace(trace.path)
         return result, provider
+
+    def use_private_tools(self) -> None:
+        self.tools = make_tools(self.ran, private=True)
+
+    def trace_text(self) -> str:
+        return "".join(e.model_dump_json() for e in self.events)
 
     def of_type(self, event_type: type) -> list[Any]:
         return [e for e in self.events if isinstance(e, event_type)]
@@ -891,6 +905,7 @@ def test_a_huge_tool_name_is_not_echoed_back_to_the_model(harness: Harness) -> N
 
 
 def test_private_arguments_stay_out_of_the_trace(harness: Harness) -> None:
+    harness.use_private_tools()
     secret = "my private note"
     private_call = ("private", json.dumps({"text": secret}))
     harness.run(calls(private_call), answer())
@@ -900,6 +915,7 @@ def test_private_arguments_stay_out_of_the_trace(harness: Harness) -> None:
 
 
 def test_private_proposals_stay_out_of_the_trace(harness: Harness) -> None:
+    harness.use_private_tools()
     secret = "my private note"
     result, _ = harness.run(calls(("propose_private", json.dumps({"text": secret}))))
     assert result.proposals[0].payload == {"note": secret}
@@ -910,6 +926,7 @@ def test_private_proposals_stay_out_of_the_trace(harness: Harness) -> None:
 def test_the_models_own_words_about_a_private_call_stay_out_of_the_trace(
     harness: Harness, tmp_path: Path
 ) -> None:
+    harness.use_private_tools()
     secret = "my private note"
     private_call = ("private", json.dumps({"text": secret}))
 
@@ -928,6 +945,324 @@ def test_the_models_own_words_about_a_private_call_stay_out_of_the_trace(
             make_agent(harness.tools), harness.tools, provider, "q", context, trace, allow_all
         )
     assert secret not in trace.path.read_text()
+
+
+# --- second review: private text on failure paths ---
+
+SECRET = "my private note"
+
+
+def private_tool_that(harness: Harness, handler: Any, args_model: Any = EchoArgs) -> None:
+    harness.use_private_tools()
+    harness.tools["private"] = Tool(
+        "private",
+        "d",
+        args_model,
+        "read",
+        "household",
+        frozenset({"owner"}),
+        handler,
+        sensitive=True,
+    )
+
+
+def test_private_field_names_stay_out_of_the_trace_and_errors(harness: Harness) -> None:
+    harness.use_private_tools()
+    bad = ("private", json.dumps({"text": "x", SECRET: 1}))
+    result, provider = harness.run(calls(bad), calls(bad))
+    assert result.stop_reason == "error"
+    assert SECRET not in harness.trace_text()
+    assert SECRET not in (result.error or "")
+    # The model already wrote it, and needs to know what was wrong in order to fix it.
+    message = provider.requests[1].messages[-1]
+    assert isinstance(message, ToolMessage)
+    assert SECRET in message.content[0].document.data["error"]
+
+
+def test_private_tool_errors_stay_out_of_the_trace_and_errors(harness: Harness) -> None:
+    def fails(_: Any, __: EchoArgs) -> ToolResult:
+        raise ToolError(f"could not store {SECRET}")
+
+    private_tool_that(harness, fails)
+    call = ("private", '{"text": "x"}')
+    result, _ = harness.run(calls(call), calls(call))
+    assert result.error == "tool private failed twice: ToolError"
+    assert SECRET not in harness.trace_text()
+
+
+def test_private_handler_bugs_stay_out_of_the_trace(harness: Harness) -> None:
+    def bug(_: Any, __: EchoArgs) -> ToolResult:
+        raise KeyError(SECRET)
+
+    private_tool_that(harness, bug)
+    result, _ = harness.run(calls(("private", '{"text": "x"}')))
+    assert result.error == "internal error: KeyError"
+    assert SECRET not in harness.trace_text()
+
+
+def test_private_summaries_stay_out_of_the_trace(harness: Harness) -> None:
+    def summarises(_: Any, __: EchoArgs) -> ToolResult:
+        return ToolResult(data={}, summary=SECRET)
+
+    private_tool_that(harness, summarises)
+    harness.run(calls(("private", '{"text": "x"}')), answer())
+    assert SECRET not in harness.trace_text()
+
+
+@pytest.mark.parametrize("name", ["Private", "private ", "no_such_tool"])
+def test_a_near_miss_name_keeps_private_text_out_when_private_tools_exist(
+    harness: Harness, name: str
+) -> None:
+    harness.use_private_tools()
+    harness.run(calls((name, json.dumps({"text": SECRET}))), answer())
+    assert SECRET not in harness.trace_text()
+
+
+def test_a_cut_off_reply_keeps_private_text_out_when_private_tools_exist(harness: Harness) -> None:
+    harness.use_private_tools()
+    bad = ModelOutputError("truncated", "cut off", f"store {SECRET}")
+    harness.run(bad, answer())
+    assert SECRET not in harness.trace_text()
+    assert harness.of_type(ErrorEvent)[0].raw is None
+
+
+def test_a_mixed_reply_keeps_private_text_out(harness: Harness) -> None:
+    harness.use_private_tools()
+    harness.run(
+        calls(("nope", json.dumps({"text": SECRET})), ("private", json.dumps({"text": SECRET}))),
+        answer(),
+    )
+    assert SECRET not in harness.trace_text()
+
+
+def test_the_plan_of_a_reply_with_a_near_miss_name_stays_out(
+    harness: Harness, tmp_path: Path
+) -> None:
+    harness.use_private_tools()
+
+    class Talkative(FakeProvider):
+        def chat(self, request: ChatRequest) -> ChatResponse:
+            response = super().chat(request)
+            if not response.message.tool_calls:
+                return response
+            reply = response.message.model_copy(update={"tool_plan": f"store {SECRET}"})
+            return response.model_copy(update={"message": reply, "raw": f"raw {SECRET}"})
+
+    context = make_context()
+    with open_trace(tmp_path, context.run_id) as trace:
+        run_agent(
+            make_agent(harness.tools),
+            harness.tools,
+            Talkative(calls(("Private", "{}")), answer()),
+            "q",
+            context,
+            trace,
+            allow_all,
+        )
+    assert SECRET not in trace.path.read_text()
+
+
+def test_without_private_tools_an_unknown_call_is_traced_for_debugging(harness: Harness) -> None:
+    harness.run(calls(("nope", '{"text": "visible"}')), answer())
+    assert harness.of_type(ToolCallEvent)[0].arguments == '{"text": "visible"}'
+
+
+# --- second review: inputs and the gate ---
+
+
+@pytest.mark.parametrize("value", ["1e999", "-1e999", "1E400"])
+def test_numbers_that_overflow_to_infinity_are_malformed(harness: Harness, value: str) -> None:
+    class Amount(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        amount: float
+
+    def spend(_: Any, __: Amount) -> ToolResult:
+        harness.ran.names.append("spend")
+        return ToolResult(data={})
+
+    harness.tools["echo"] = Tool(
+        "echo", "d", Amount, "read", "household", frozenset({"owner"}), spend
+    )
+    harness.run(calls(("echo", f'{{"amount": {value}}}')), answer())
+    assert harness.ran.names == []
+
+
+def test_ordinary_decimals_still_work(harness: Harness) -> None:
+    class Amount(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        amount: float
+
+    seen: list[float] = []
+
+    def spend(_: Any, args: Amount) -> ToolResult:
+        seen.append(args.amount)
+        return ToolResult(data={})
+
+    harness.tools["echo"] = Tool(
+        "echo", "d", Amount, "read", "household", frozenset({"owner"}), spend
+    )
+    harness.run(calls(("echo", '{"amount": 12.5}')), answer())
+    assert seen == [12.5]
+
+
+def test_deep_nesting_is_malformed_not_a_crash(harness: Harness) -> None:
+    result, _ = harness.run(calls(("echo", "[" * 200_000)), answer())
+    assert result.stop_reason == "answered"
+    assert harness.ran.names == []
+
+
+@pytest.mark.parametrize("allowed", ["no", "false", 1, None])
+def test_a_lookalike_decision_with_a_truthy_value_fails_closed(
+    harness: Harness, allowed: Any
+) -> None:
+    class Lookalike:
+        def __init__(self) -> None:
+            self.allowed = allowed
+            self.reason = "buggy"
+            self.jti = None
+
+    result, _ = harness.run(calls(ECHO), answer(), authorize=lambda _, __: Lookalike())
+    assert harness.ran.names == []
+    assert result.proposals == []
+
+
+def test_a_trace_for_another_run_is_refused(harness: Harness, tmp_path: Path) -> None:
+    context = make_context()
+    with (
+        open_trace(tmp_path, make_context().run_id) as trace,
+        pytest.raises(ValueError, match="different run"),
+    ):
+        run_agent(
+            make_agent(harness.tools),
+            harness.tools,
+            FakeProvider(),
+            "q",
+            context,
+            trace,
+            allow_all,
+        )
+
+
+# --- second review: the trace and the results ---
+
+
+def test_exact_events_for_repeated_ids(harness: Harness) -> None:
+    same = ToolCall(id="dup", function=FunctionCall(name="echo", arguments='{"text": "x"}'))
+    result, _ = harness.run(AssistantMessage(tool_calls=[same, same]), answer())
+    assert event_types(harness) == [
+        *COMMON,
+        "model_call",
+        "tool_call",
+        "tool_call",
+        "error",
+        "model_call",
+        "run_end",
+    ]
+    assert harness.of_type(ErrorEvent)[0].message == "repeated tool call id"
+    assert result.tool_calls == 2
+
+
+def test_exact_events_for_a_handler_bug(harness: Harness) -> None:
+    harness.run(calls(("boom", "{}")))
+    assert event_types(harness) == [
+        *COMMON,
+        "model_call",
+        "tool_call",
+        "capability_check",
+        "tool_result",
+        "error",
+        "run_end",
+    ]
+    assert harness.of_type(ToolResultEvent)[0].error == "KeyError"
+    assert "a bug in the handler" not in harness.of_type(ToolResultEvent)[0].model_dump_json()
+
+
+@pytest.mark.parametrize("value", [Decimal("1.50"), date(2026, 1, 1), {1, 2}])
+def test_data_the_prompt_cannot_carry_never_traces_as_ok(harness: Harness, value: Any) -> None:
+    def returns(_: Any, __: NoArgs) -> ToolResult:
+        return ToolResult(data={"value": value})
+
+    harness.tools["boom"] = Tool(
+        "boom", "d", NoArgs, "read", "household", frozenset({"owner"}), returns
+    )
+    result, _ = harness.run(calls(("boom", "{}")))
+    assert result.error == "internal error: ToolContractError"
+    assert all(not e.ok for e in harness.of_type(ToolResultEvent))
+
+
+def test_calls_are_counted_when_traced(harness: Harness) -> None:
+    result, _ = harness.run(calls(ECHO, ECHO, ECHO), limits=Limits(max_tool_calls_per_step=2))
+    assert result.tool_calls == 3
+    assert harness.events[-1].tool_calls == 3
+
+
+def test_a_failing_error_event_does_not_escape(harness: Harness, tmp_path: Path) -> None:
+    result = run_with_failing_trace(
+        harness, tmp_path, ErrorEvent, calls(("flaky", "{}")), calls(("flaky", "{}"))
+    )
+    assert result.stop_reason == "error"
+
+
+def test_a_failing_clock_does_not_escape_or_lose_run_end(harness: Harness) -> None:
+    ticks = iter([0.0])
+
+    def clock() -> float:
+        return next(ticks)  # raises StopIteration after the first reading
+
+    result, _ = harness.run(answer(), clock=clock)
+    assert result.stop_reason == "error"
+    assert isinstance(harness.events[-1], RunEnd)
+
+
+def test_raw_is_capped_in_the_parse_error_event(harness: Harness) -> None:
+    harness.run(ModelOutputError("truncated", "d", "x" * (RAW_OUTPUT_LIMIT + 50)), answer())
+    assert harness.of_type(ErrorEvent)[0].raw == "x" * RAW_OUTPUT_LIMIT
+
+
+# --- second review: nothing unbounded reaches the model or a person ---
+
+
+def test_a_huge_argument_name_does_not_bloat_the_repair(harness: Harness) -> None:
+    _, provider = harness.run(calls(("echo", json.dumps({"k" * 500_000: 1}))), answer())
+    message = provider.requests[1].messages[-1]
+    assert isinstance(message, ToolMessage)
+    assert len(message.content[0].document.data["error"]) <= ERROR_TEXT_LIMIT + 20
+
+
+def test_many_bad_arguments_do_not_bloat_the_repair(harness: Harness) -> None:
+    many = {f"key{n}": 1 for n in range(20_000)}
+    _, provider = harness.run(calls(("echo", json.dumps(many))), answer())
+    message = provider.requests[1].messages[-1]
+    assert isinstance(message, ToolMessage)
+    assert len(message.content[0].document.data["error"]) <= ERROR_TEXT_LIMIT + 20
+    assert message.content[0].document.data["error"].count(";") < MAX_PROBLEMS_SHOWN
+
+
+def test_a_huge_tool_error_is_capped_everywhere(harness: Harness) -> None:
+    def fails(_: Any, __: NoArgs) -> ToolResult:
+        raise ToolError("e" * 500_000)
+
+    harness.tools["boom"] = Tool(
+        "boom", "d", NoArgs, "read", "household", frozenset({"owner"}), fails
+    )
+    result, provider = harness.run(calls(("boom", "{}")), calls(("boom", "{}")))
+    message = provider.requests[1].messages[-1]
+    assert isinstance(message, ToolMessage)
+    assert len(message.content[0].document.data["error"]) <= ERROR_TEXT_LIMIT + 20
+    assert len(result.error or "") <= ERROR_TEXT_LIMIT + 60
+
+
+def test_terminal_escapes_never_reach_a_user_facing_error(harness: Harness) -> None:
+    bad = ("\x1b]0;pwn\x07\x1b[2J", "{}")
+    result, _ = harness.run(calls(bad), calls(bad))
+    assert result.error is not None
+    assert "\x1b" not in result.error
+    assert "\x07" not in result.error
+
+
+def test_a_huge_name_after_a_proposal_is_capped_in_the_blocked_detail(harness: Harness) -> None:
+    harness.run(calls(PROPOSE, ("n" * 100_000, "{}")))
+    assert len(harness.of_type(Blocked)[0].detail) < 200
 
 
 # --- the trace ---

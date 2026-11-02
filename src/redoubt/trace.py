@@ -4,6 +4,7 @@ If a decision is not in the trace, it did not happen. Each event is flushed as i
 so a crash still leaves a useful file. See docs/technical-design.md section 9.
 """
 
+import hashlib
 from datetime import UTC, date, datetime
 from pathlib import Path
 from types import TracebackType
@@ -23,6 +24,17 @@ def clean_text(text: str) -> str:
     return text.encode("utf-8", "replace").decode("utf-8")
 
 
+def _clean_key(key: Any) -> Any:
+    """Like a value, but two long keys must not collapse into one when cut."""
+    if not isinstance(key, str):
+        return key
+    text = clean_text(key)
+    if len(text) <= FIELD_LIMIT:
+        return text
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+    return f"{text[:FIELD_LIMIT]}... [{digest}]"
+
+
 def _clean(value: Any) -> Any:
     """Apply the text rules to every string in a field, however deeply nested."""
     if isinstance(value, str):
@@ -31,8 +43,10 @@ def _clean(value: Any) -> Any:
             return f"{text[:FIELD_LIMIT]}... [truncated, {len(text)} characters]"
         return text
     if isinstance(value, dict):
-        return {_clean(k): _clean(v) for k, v in value.items()}  # pyright: ignore[reportUnknownVariableType]
-    if isinstance(value, list | tuple):
+        return {_clean_key(k): _clean(v) for k, v in value.items()}  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
+    if isinstance(value, BaseModel):
+        return _clean(value.model_dump())
+    if isinstance(value, list | tuple | set | frozenset):
         return [_clean(item) for item in value]  # pyright: ignore[reportUnknownVariableType]
     return value
 
@@ -218,7 +232,9 @@ class TraceWriter:
         self._seq = 0
         self._ended = False
         path.parent.mkdir(parents=True, exist_ok=True)
-        self._file = path.open("x", encoding="utf-8")  # "x": never overwrite an existing trace
+        # "x": never overwrite an existing trace. Unbuffered: a line is on disk when write returns,
+        # and a failed write can't reappear later when the file closes.
+        self._file = path.open("xb", buffering=0)
 
     def __enter__(self) -> Self:
         return self
@@ -237,8 +253,7 @@ class TraceWriter:
             raise RuntimeError("run_end must be the last event in a run's trace")
         cleaned = {name: _clean(value) for name, value in fields.items()}
         event = event_type(run_id=self.run_id, seq=self._seq, ts=datetime.now(UTC), **cleaned)
-        self._file.write(event.model_dump_json() + "\n")
-        self._file.flush()
+        self._file.write((event.model_dump_json() + "\n").encode("utf-8"))
         self._seq += 1
         self._ended = isinstance(event, RunEnd)
         return event

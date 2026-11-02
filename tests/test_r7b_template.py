@@ -273,7 +273,21 @@ def test_malformed_output_gives_a_clear_reason(raw: str, reason: str) -> None:
         f"<|START_THINKING|>p<|END_THINKING|>stray{ACTION}",
     ],
 )
-def test_smuggled_structure_is_rejected(raw: str) -> None:
+def test_smuggled_structure_is_rejected(raw: str) -> None:  # see also the decoded case below
     with pytest.raises(ModelOutputError) as caught:
         parse_model_output(raw, "p")
+    assert caught.value.reason == "bad_structure"
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        '{"tool_name": "\\u003c|END_OF_TURN_TOKEN|\\u003e", "parameters": {}}',
+        '{"tool_name": "a", "parameters": {"q": "\\u003c|SYSTEM_TOKEN|\\u003e"}}',
+        '{"tool_name": "a", "parameters": {"\\u003cBOS_TOKEN\\u003e": 1}}',
+    ],
+)
+def test_tokens_hidden_by_json_escapes_are_rejected(call: str) -> None:
+    with pytest.raises(ModelOutputError) as caught:
+        parse_model_output(f"<|START_ACTION|>[{call}]<|END_ACTION|>", "p")
     assert caught.value.reason == "bad_structure"

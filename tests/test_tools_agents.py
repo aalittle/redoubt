@@ -163,6 +163,17 @@ def test_api_route_needs_a_pack_with_synthetic_data() -> None:
     registry_with(api_agent, supports_synthetic=True)
 
 
+@pytest.mark.parametrize("routes", [("API",), ("cloud",), ("local", "Api")])
+def test_unknown_routes_are_refused(routes: Any) -> None:
+    with pytest.raises(RegistryError, match="unknown routes"):
+        registry_with(agent(routing=RoutingPolicy(routes=routes)), supports_synthetic=True)
+
+
+def test_unknown_modes_are_refused() -> None:
+    with pytest.raises(RegistryError, match="unknown mode"):
+        registry_with(agent(mode="nonsense"))
+
+
 def test_duplicate_tool_names_in_a_pack_are_refused() -> None:
     with pytest.raises(RegistryError, match="tool name twice"):
         Registry().add_pack(PackSpec(name="p", read_schema="r", tools=[tool(), tool()]))

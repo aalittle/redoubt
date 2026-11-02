@@ -7,6 +7,8 @@ docs/technical-design.md section 3 for the stop conditions and failure rules.
 import contextlib
 import hashlib
 import json
+import math
+import re
 import time
 from collections import Counter
 from collections.abc import Callable
@@ -30,7 +32,7 @@ from redoubt.messages import (
     UserMessage,
 )
 from redoubt.providers.base import ChatRequest, ModelOutputError, ModelProvider, ProviderError
-from redoubt.tools import Proposal, ToolContext, ToolError, ToolResult
+from redoubt.tools import Proposal, ToolContext, ToolContractError, ToolError, ToolResult
 from redoubt.trace import (
     RAW_OUTPUT_LIMIT,
     Blocked,
@@ -49,6 +51,9 @@ from redoubt.trace import (
 
 StopReason = Literal["answered", "awaiting_approval", "budget_exhausted", "limit_reached", "error"]
 TOOL_NAME_IN_ERRORS = 64
+ERROR_TEXT_LIMIT = 1000
+MAX_PROBLEMS_SHOWN = 5
+_CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
 @dataclass(frozen=True)
@@ -104,14 +109,22 @@ def _reject_constant(name: str) -> NoReturn:
     raise ValueError(f"{name} is not a number")
 
 
+def _finite_float(text: str) -> float:
+    value = float(text)
+    if math.isinf(value):
+        raise ValueError(f"{text} is out of range")
+    return value
+
+
 def _parse_arguments(text: str) -> dict[str, Any] | None:
     """The call's arguments, or None if they are not a JSON object.
 
-    json.loads accepts NaN and Infinity, which slip past checks like `amount > 100`. Very large
-    numbers raise ValueError and deep nesting raises RecursionError.
+    json.loads accepts NaN and Infinity, and turns 1e999 into infinity. All of them slip past
+    checks like `amount > 100`. Very large integers raise ValueError and deep nesting raises
+    RecursionError.
     """
     try:
-        arguments = json.loads(text, parse_constant=_reject_constant)
+        arguments = json.loads(text, parse_constant=_reject_constant, parse_float=_finite_float)
     except (ValueError, RecursionError):
         return None
     return cast(dict[str, Any], arguments) if isinstance(arguments, dict) else None
@@ -139,6 +152,14 @@ def _document(call_id: str, data: dict[str, Any]) -> ToolMessage:
 
 def _hash(value: str) -> str:
     return "sha256:" + hashlib.sha256(value.encode("utf-8", "replace")).hexdigest()
+
+
+def _short(text: str) -> str:
+    """Safe to show a person or send back to the model: bounded, with no terminal escapes."""
+    cleaned = _CONTROL_CHARACTERS.sub(" ", clean_text(text))
+    if len(cleaned) > ERROR_TEXT_LIMIT:
+        return f"{cleaned[:ERROR_TEXT_LIMIT]}... [truncated]"
+    return cleaned
 
 
 class _Run:
@@ -170,6 +191,8 @@ class _Run:
         self.malformed = 0
         self.tool_failures: Counter[str] = Counter()
         self.seen_call_ids: set[str] = set()
+        # With a private tool around, a near-miss name or a cut-off reply may hold private text.
+        self.has_sensitive = any(tool.sensitive for tool in tools.values())
         self.tokens_in = 0
         self.tokens_out = 0
 
@@ -182,12 +205,12 @@ class _Run:
             raise _Stop("limit_reached", "the run reached its time limit")
 
     def traced_arguments(self, call: ToolCall, tool: AnyTool | None) -> str:
-        return (
-            _hash(call.function.arguments) if tool and tool.sensitive else call.function.arguments
-        )
+        private = tool.sensitive if tool else self.has_sensitive
+        return _hash(call.function.arguments) if private else call.function.arguments
 
     def emit_tool_call(self, call: ToolCall) -> AnyTool | None:
         tool = self.tools.get(call.function.name)
+        self.result.tool_calls += 1
         self.trace.emit(
             ToolCallEvent,
             call_id=call.id,
@@ -201,17 +224,18 @@ class _Run:
         """The first malformed reply gets one repair. A second ends the run. No retry loops."""
         self.malformed += 1
         if self.malformed >= 2:
-            raise _Stop("error", f"the model produced two malformed replies: {why}")
+            raise _Stop("error", f"the model produced two malformed replies: {_short(why)}")
 
-    def malformed_call(self, call: ToolCall, why: str) -> ToolMessage:
-        self.trace.emit(ToolResultEvent, call_id=call.id, ok=False, error=why)
-        self.count_malformed(why)
-        return _document(call.id, {"error": why})
+    def malformed_call(self, call: ToolCall, why: str, traced: str | None = None) -> ToolMessage:
+        """`traced` replaces `why` everywhere but the reply to the model, for private tools."""
+        recorded = traced if traced is not None else why
+        self.trace.emit(ToolResultEvent, call_id=call.id, ok=False, error=_short(recorded))
+        self.count_malformed(recorded)
+        return _document(call.id, {"error": _short(why)})
 
     def handle_call(self, call: ToolCall) -> ToolMessage:
         name = call.function.name
         tool = self.emit_tool_call(call)
-        self.result.tool_calls += 1
         if tool is None:
             return self.malformed_call(call, f"unknown tool {name[:TOOL_NAME_IN_ERRORS]}")
         raw_arguments = _parse_arguments(call.function.arguments)
@@ -227,7 +251,7 @@ class _Run:
             allowed=decision.allowed,
             reason=decision.reason,
         )
-        if not decision.allowed:
+        if decision.allowed is not True:  # only a real True opens the gate, not a truthy "no"
             # Never retried, and not a malformed call. The model may still answer without it.
             self.trace.emit(Blocked, what="capability", detail=f"{name}: {decision.reason}")
             self.trace.emit(ToolResultEvent, call_id=call.id, ok=False, error="not permitted")
@@ -236,36 +260,52 @@ class _Run:
         try:
             arguments: BaseModel = tool.parse(raw_arguments)
         except ValidationError as exc:
+            errors = exc.errors()
             problems = "; ".join(
-                f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in exc.errors()
+                f"{'.'.join(str(p) for p in e['loc'])[:TOOL_NAME_IN_ERRORS]}: {e['msg']}"
+                for e in errors[:MAX_PROBLEMS_SHOWN]
             )
-            return self.malformed_call(call, f"invalid arguments: {problems}")
+            # Field names and validator messages can quote the private text itself.
+            traced = f"invalid arguments: {len(errors)} problems" if tool.sensitive else None
+            return self.malformed_call(call, f"invalid arguments: {problems}", traced)
 
         started = self.clock()
         try:
             outcome = tool.run(self.context, arguments)
         except ToolError as exc:
             self.tool_failures[name] += 1
-            self.trace.emit(ToolResultEvent, call_id=call.id, ok=False, error=str(exc))
+            message = _short(str(exc))
+            recorded = "ToolError" if tool.sensitive else message
+            self.trace.emit(ToolResultEvent, call_id=call.id, ok=False, error=recorded)
             if self.tool_failures[name] >= 2:
-                raise _Stop("error", f"tool {name} failed twice: {exc}") from exc
-            return _document(call.id, {"error": str(exc)})
+                raise _Stop("error", f"tool {name} failed twice: {recorded}") from exc
+            return _document(call.id, {"error": message})
         except Exception as exc:
             self.trace.emit(ToolResultEvent, call_id=call.id, ok=False, error=type(exc).__name__)
+            if tool.sensitive:  # an exception's text can quote the private arguments
+                raise _Stop("error", f"internal error: {type(exc).__name__}") from None
             raise
         duration_ms = int((self.clock() - started) * 1000)
 
         if isinstance(outcome, Proposal):
             return self.record_proposal(call, tool, outcome, duration_ms)
-        return self.record_result(call, outcome, duration_ms)
+        return self.record_result(call, tool, outcome, duration_ms)
 
-    def record_result(self, call: ToolCall, outcome: ToolResult, duration_ms: int) -> ToolMessage:
-        message = _document(call.id, outcome.data)  # build first: bad data must not trace as ok
+    def record_result(
+        self, call: ToolCall, tool: AnyTool, outcome: ToolResult, duration_ms: int
+    ) -> ToolMessage:
+        # Check first: data the prompt can't carry must not trace as ok. Dates and decimals, which
+        # databases return, must be converted by the tool.
+        try:
+            json.dumps(outcome.data)
+        except (TypeError, ValueError) as exc:
+            raise ToolContractError(f"tool {tool.name} returned data that isn't JSON") from exc
+        message = _document(call.id, outcome.data)
         self.trace.emit(
             ToolResultEvent,
             call_id=call.id,
             ok=True,
-            summary=outcome.summary,
+            summary="" if tool.sensitive else outcome.summary,
             row_count=outcome.row_count,
             truncated=outcome.truncated,
             duration_ms=duration_ms,
@@ -310,7 +350,7 @@ class _Run:
                 where="model_output",
                 message=f"{exc.reason}: {exc.detail}",
                 recoverable=self.malformed < 1,
-                raw=exc.raw[:RAW_OUTPUT_LIMIT],
+                raw=None if self.has_sensitive else exc.raw[:RAW_OUTPUT_LIMIT],
             )
             self.count_malformed(exc.reason)
             return None
@@ -323,7 +363,7 @@ class _Run:
         reply = response.message
         # Private arguments would otherwise reach the trace through the model's own text.
         private = any(
-            (tool := self.tools.get(call.function.name)) and tool.sensitive
+            tool.sensitive if (tool := self.tools.get(call.function.name)) else self.has_sensitive
             for call in reply.tool_calls or []
         )
         self.trace.emit(
@@ -391,6 +431,14 @@ class _Run:
             ids = [call.id for call in reply.tool_calls]
             if len(set(ids)) != len(ids) or self.seen_call_ids.intersection(ids):
                 # Results are matched to calls by id, so a repeat would misattribute them.
+                for call in reply.tool_calls:
+                    self.emit_tool_call(call)
+                self.trace.emit(
+                    ErrorEvent,
+                    where="model_output",
+                    message="repeated tool call id",
+                    recoverable=self.malformed < 1,
+                )
                 self.count_malformed("repeated tool call id")
                 messages.append(UserMessage(content="Your last reply repeated a tool call id."))
                 continue
@@ -401,7 +449,9 @@ class _Run:
             self.run_calls(reply.tool_calls, messages)
 
 
-def _check_boundary(agent: AgentSpec, tools: dict[str, AnyTool], context: ToolContext) -> None:
+def _check_boundary(
+    agent: AgentSpec, tools: dict[str, AnyTool], context: ToolContext, trace: TraceWriter
+) -> None:
     """The agent's tool list is the boundary, so the loop enforces it. A caller's bug, so it raises
     before anything runs: this is the one case where run_agent does raise."""
     if frozenset(tools) != agent.tools:
@@ -411,6 +461,8 @@ def _check_boundary(agent: AgentSpec, tools: dict[str, AnyTool], context: ToolCo
             raise ValueError(f"tool registered as {name} is named {tool.name}")
     if (context.agent, context.pack) != (agent.name, agent.pack):
         raise ValueError(f"context is for {context.agent}, not agent {agent.name}")
+    if context.run_id != trace.run_id:
+        raise ValueError("the trace belongs to a different run")
 
 
 def run_agent(
@@ -435,7 +487,7 @@ def run_agent(
     always attempted. Only a wrong setup (see _check_boundary) or an interrupt such as Ctrl-C is
     raised, and an interrupt still gets its run_end first.
     """
-    _check_boundary(agent, tools, context)
+    _check_boundary(agent, tools, context, trace)
     run = _Run(
         agent, tools, provider, context, trace, authorize, limits or Limits(), budget_ok, clock
     )
