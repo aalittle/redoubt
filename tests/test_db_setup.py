@@ -16,6 +16,7 @@ from conftest import ASK_ROLE
 from psycopg import errors, sql
 
 from redoubt.cli import main
+from redoubt.db.audit import audit_database
 from redoubt.db.bootstrap import APP_ROLE, MAINT_ROLE, OWNER_ROLE, BootstrapError, bootstrap
 from redoubt.db.migrate import MigrationError, load_migrations, run_migrations
 from redoubt.db.packs import PackDb, discover_packs
@@ -79,6 +80,20 @@ def test_fresh_database_builds_with_one_command_and_repeats_as_a_noop(
     assert main(["db", "setup"]) == 0
     assert f"{fresh_settings.database}: 0 change(s)" in capsys.readouterr().out
     assert catalog_state(fresh_settings) == before
+
+
+def test_setup_takes_over_a_database_compose_created(
+    fresh_settings: DbSettings, packs: list[PackDb]
+) -> None:
+    # Docker Compose creates the database owned by postgres, with default privileges for PUBLIC.
+    with fresh_settings.connect(SUPERUSER, database="postgres", autocommit=True) as conn:
+        conn.execute(sql.SQL("create database {}").format(sql.Identifier(fresh_settings.database)))
+    changes = bootstrap(fresh_settings, packs)
+    assert f"made {OWNER_ROLE} the owner of database {fresh_settings.database}" in changes
+    run_migrations(fresh_settings, packs)
+    audit_database(fresh_settings, packs)
+    with fresh_settings.connect(ASK_ROLE) as conn:
+        assert conn.execute("select count(*) from ask.transactions").fetchone() == (0,)
 
 
 def test_harness_runs_before_packs(built_settings: DbSettings) -> None:
