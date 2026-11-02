@@ -10,6 +10,7 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     # MLX needs Apple Silicon; on Linux (CI, the Docker image) the harness runs without it.
     "mlx-lm>=0.32.2; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "pydantic>=2.14.2",
 ]
 
 [project.scripts]

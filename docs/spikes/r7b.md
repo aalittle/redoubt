@@ -90,6 +90,19 @@ groceries in Q3 2026. I will then relay this information to the user.<|END_THINK
 5. **Load time is not a problem.** Under 2 s warm on power, under 4 s cold on battery, so NFR 1 (first answer within 60 s of launch) depends on generation speed, not loading.
 6. **Process resident memory varied** (2.3 GB on the cold run, 5.2 GB later), because macOS maps the weight file lazily. MLX's own peak (5.29 GB) is the steadier number; use it.
 
+## Round trip through the translator (issue #4)
+
+`spikes/r7b/roundtrip.py` runs Chat v2 → translator → template → R7B → parser → fake tool result (with a quote and newline in a merchant name) → R7B → parser. On power, Low Power Mode off:
+
+| Step | Prompt tokens | Time | Output |
+|---|---|---|---|
+| 1 | 1,298 | 8.1 s | Thinking block, one valid tool call |
+| 2 | 1,513 | 3.3 s | Text answer, no thinking block |
+
+Total 11.4 s for a two-step question, better than the 14 s estimated above, but that was a one-row result and a one-line answer.
+
+**The model's answer was: "You spent a total of -£812.45 on groceries in Q3 2026."** The number is right, but it is negative and it invented a currency. The tool result gave `-812.45` with no currency. This is direct evidence for the design rule that "the number" comes from the SQL result and never from the model's prose, and it adds weight to skipping step 2 entirely (lever 1 above).
+
 ## Not yet known
 
 - Accuracy across many questions (#5).
