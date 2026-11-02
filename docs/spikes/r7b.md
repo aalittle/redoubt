@@ -1,6 +1,6 @@
 # Spike: Command R7B on MLX
 
-Issue #3 (load and render). Issues #4, #5, #18, #21, and #23 add the translator and the go/no-go measurements.
+Issue #3 (load and render). Issues #4, #5, #18, #21, #23, #25, #26 and #57 add the translator and the go/no-go measurements.
 
 ## Model
 
@@ -253,6 +253,29 @@ Command A can't serve real data under the PRD. So real local accuracy is R7B's u
 
 These change a PRD decision, so they are the owner's call.
 
+## Local Command R 32B (issue #25)
+
+**Result: don't switch. Stay with R7B.** It meets neither half of the decision rule, which was set before the run: it had to clearly beat R7B's accuracy, and have a realistic path to the PRD's limits.
+
+`mlx-community/c4ai-command-r-08-2024-4bit` (18.18 GB) on the frozen free-form SQL rules and examples, rendered with its own template. Results: [command-r-32b.json](command-r-32b.json).
+
+| | 30 known | 12 independent | Median time | Peak memory | Generation |
+|---|---|---|---|---|---|
+| Command R7B, local | 22/30 | **4/12** | about 6.5 s | 5.5 GB | about 20.8 tok/s |
+| **Command R 32B, local** | 26/30 | **3/12** | **21 to 23 s** | **19.0 GB** | about 5.7 tok/s |
+| Command A, API | 27/30 | 6/12 | 3.4 s | n/a | n/a |
+
+PRD limits: p50 under 10 s, peak under 16 GB. All 42 replies were valid tool calls.
+
+- **Accuracy:** better on the known questions, and no better on the independent set. 3 versus 4 of 12 is within noise, so "no clear gain" is the fair reading.
+- **Speed and memory:** it fails both limits, with no path to either. The weights alone are about 17 GB, and the only cuts available are lower quality.
+- **This run was on battery** (Low Power Mode off), unlike the R7B and Command A runs. Battery cost R7B about 25%, partly with Low Power Mode on, so 32B on power might reach about 17 s. That still fails, and accuracy isn't affected, so a rerun wouldn't change the decision.
+- **Prompts aren't identical.** This template has a shorter built-in preamble (about 1,215 tokens against 2,110) and no prefilled action.
+- **The memory leak showed up again:** Q1 applied the note "prefers amounts without cents" as `ROUND(SUM(spend), 0)`, which made its total wrong. A note about display changed a calculation. This supports adding memory to the prompt selectively.
+
+### Recommendation after #25
+
+Keep Command R7B. Keep free-form SQL through the reshaped view. Drop the structured tool. Publish side-by-side numbers on independent questions. Change PRD metric 2. These are the owner's calls. See the recommendation under the fourth measurement, and `docs/prd-questions.md` #24.
 ## Fifth measurement: simpler views and an SQL checker (issue #26)
 
 **Result: no-go.** On 36 new questions, the new setup gave 12 confident wrong answers against the baseline's 14. The bar needed them halved. Two of the 12 are a scoring artifact (below); counting them as correct gives 10, which still fails.
