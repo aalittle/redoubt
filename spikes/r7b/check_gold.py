@@ -4,6 +4,7 @@ import sys
 
 from data import build_rows
 from holdout import HOLDOUT
+from holdout2 import HOLDOUT2
 from questions import QUESTIONS
 from scoring import normalize
 from spike_db import rebuild, run_query
@@ -14,7 +15,7 @@ def main() -> int:
     conninfo = rebuild(rows)
     print(f"{len(rows)} rows loaded")
     failures = 0
-    for q in [*QUESTIONS, *HOLDOUT]:
+    for q in [*QUESTIONS, *HOLDOUT, *HOLDOUT2]:
         _, gold = run_query(conninfo, q.gold_sql)
         by_sql = sorted(tuple(normalize(c, False) for c in row) for row in gold)
         by_python = sorted(tuple(normalize(c, False) for c in row) for row in q.check(rows))
