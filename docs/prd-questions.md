@@ -70,3 +70,5 @@ An LLM-based check is attacked by the same text it is checking. The design uses 
 ## Raised by the design review (Nov 1)
 
 23. **Week 1 is about 25 hours of work, not 16.** After review, the generator, CSV import, and prepare script fall below the cut line and move to the start of week 2. Week 2 is already full (identity, tokens, sign-off, memory, injection defense). Options: accept the slip and drop something later (the Linux sandbox backend is the pre-agreed first cut), or spend more than 16 hours in week 1. *Decided:* accept the slip. Week 1 ends at the cut line; the generator, import, and prepare script open week 2. If the schedule slips again, the Linux sandbox backend is the first cut.
+
+24. **PRD metric 2 (27/30 correct) looks out of reach for Command R7B.** Measured 2/12 to 4/12 on an independent question set, and 73 to 83% on questions written by the prompt's author. See `docs/spikes/r7b.md`. Open: test a stronger model, then decide whether metric 2 changes. Whatever happens, eval questions must come from someone who did not write the prompt.

@@ -1,6 +1,6 @@
 # ADR 0002: One local model, Command R7B 4-bit via MLX
 
-Status: proposed, Nov 1, 2026. **Failed two measurements on Nov 1 on free-form SQL: 7/20 as first designed; 6/10 on held-out questions after improving the query interface (bar 75%). Tool calling passed every time. Not yet accepted or replaced.** See [the spike results](../spikes/r7b.md).
+Status: proposed, Nov 1, 2026. **Failed three measurements on Nov 1: free-form SQL 7/20 as first designed, then 6/10 on held-out questions after improving the query interface, then a structured tool at 2/12 and free-form SQL at 4/12 on an independent set (bar 75%). Tool-call format passed every time. Not yet accepted or replaced.** See [the spike results](../spikes/r7b.md).
 
 ## Decision
 
@@ -33,6 +33,8 @@ Otherwise: try constrained decoding (JSON-schema grammar). If that still fails, 
 **Measured Nov 1:** tool calls 20/20 (pass), SQL 7/20 (fail), memory 5.54 GB (pass), latency passes only without a second model call (median 13.6 s end to end with one, which fails; 9.5 s to the SQL result with thinking and 6.7 s without). Constrained decoding does not address this failure, because the output is well formed but semantically wrong. The criteria above stay as written. Next: improve the query interface and re-measure on held-out questions before revisiting the model.
 
 **Measured again Nov 1 (#18):** with a reshaped view and tuned prompt, 16/20 on the tuning questions and 6/10 on held-out questions, 60/60 valid tool calls, median about 6.5 s, 5.48 GB. Still a fail on SQL correctness. Next option under consideration: a structured query tool, where the model fills fields and the harness writes the SQL.
+
+**Measured again Nov 1 (#21):** on 12 questions from an independent author, the structured tool got 2/12 and free-form SQL got 4/12, against a bar of 9. Both approaches scored far higher on questions by the prompt's own author. Open question: whether the model or the approach is the limit.
 
 ## Licence
 
