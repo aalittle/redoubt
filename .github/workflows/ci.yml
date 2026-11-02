@@ -13,6 +13,10 @@ jobs:
   checks:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    env:
+      # Use uv's own Python build. Otherwise uv takes the runner's system Python 3.12, whose patch
+      # version changes whenever GitHub updates the runner image.
+      UV_PYTHON_PREFERENCE: only-managed
     steps:
       # Actions are pinned to a commit because a tag such as v7 can be moved to different code.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -44,8 +48,8 @@ jobs:
         if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
         run: uv run --locked pyright
 
-      # -ra prints the reason for every skip. The model tests skip here (no model files, no Metal),
-      # and the log should say so. It is also in pyproject.toml; repeated so CI keeps it regardless.
+      # -ra prints the reason for every skip. The golden tests skip here because the model files are
+      # absent, and the log should say so. It is also in pyproject.toml; repeated so CI keeps it.
       - name: pytest
         if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
         run: uv run --locked pytest -ra
