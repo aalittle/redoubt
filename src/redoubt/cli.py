@@ -7,6 +7,7 @@ from importlib.metadata import entry_points
 
 import psycopg
 
+from redoubt.db.audit import AuditError, audit_database
 from redoubt.db.bootstrap import BootstrapError, bootstrap
 from redoubt.db.migrate import MigrationError, run_migrations
 from redoubt.db.packs import discover_packs
@@ -21,7 +22,9 @@ def build_parser() -> argparse.ArgumentParser:
     db = commands.add_parser("db", help="set up the database")
     db_commands = db.add_subparsers(dest="db_command", required=True)
     db_commands.add_parser("bootstrap", help="create roles and the database (needs the superuser)")
-    db_commands.add_parser("migrate", help="apply new migrations (runs as redoubt_owner)")
+    db_commands.add_parser(
+        "migrate", help="apply new migrations and audit the result (runs as redoubt_owner)"
+    )
     db_commands.add_parser("setup", help="bootstrap, then migrate: a fresh database in one command")
 
     # The harness may not import a pack, so packs add commands through installed entry points.
@@ -40,7 +43,8 @@ def run_db_command(command: str) -> int:
             changes += bootstrap(settings, packs)
         if command in ("migrate", "setup"):
             changes += [f"applied {name}" for name in run_migrations(settings, packs)]
-    except (BootstrapError, MigrationError, SettingsError, psycopg.Error) as error:
+            audit_database(settings, packs)
+    except (AuditError, BootstrapError, MigrationError, SettingsError, psycopg.Error) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
     for change in changes:

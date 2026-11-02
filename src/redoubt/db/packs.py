@@ -12,6 +12,7 @@ class PackDb:
     name: str
     migrations_dir: Path
     read_role: str  # the only role generated SQL for this pack runs as (ADR 0005 rule 4)
+    read_schema: str  # the only schema that role can see
 
 
 def discover_packs() -> list[PackDb]:

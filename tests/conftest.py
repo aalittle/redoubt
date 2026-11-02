@@ -8,6 +8,7 @@ there, with the passwords in `.env`. Databases are throwaway, always named redou
 """
 
 import os
+import time
 import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
@@ -89,14 +90,16 @@ def seeded(base_settings: DbSettings) -> Iterator[Seeded]:
     name = f"{TEST_DATABASE_PREFIX}{uuid.uuid4().hex[:12]}"
     settings = replace(base_settings, database=name)
     packs = discover_packs()
-    bootstrap(settings, packs)
-    run_migrations(settings, packs)
-    with settings.connect(APP_ROLE, autocommit=True) as conn:
-        member_a, member_b = _seed_people(conn)
-        _seed_finance(conn, member_a)
-        memory_rows = _seed_memory(conn, member_a, member_b)
-    yield Seeded(settings, member_a, member_b, memory_rows)
-    drop_database(base_settings, name)
+    try:  # setup can fail too, and the database must not outlive the run either way
+        bootstrap(settings, packs)
+        run_migrations(settings, packs)
+        with settings.connect(APP_ROLE, autocommit=True) as conn:
+            member_a, member_b = _seed_people(conn)
+            _seed_finance(conn, member_a)
+            memory_rows = _seed_memory(conn, member_a, member_b)
+        yield Seeded(settings, member_a, member_b, memory_rows)
+    finally:
+        drop_database(base_settings, name)
 
 
 def _one(conn: psycopg.Connection[TupleRow], query: bytes, *params: object) -> str:
@@ -166,19 +169,27 @@ def _seed_finance(conn: psycopg.Connection[TupleRow], member: str) -> None:
 
 
 def _seed_memory(conn: psycopg.Connection[TupleRow], member_a: str, member_b: str) -> int:
+    past = "2020-01-01"
     rows = [
-        (member_a, "spend_analyst", "a private"),
-        (member_a, "categorizer", "a other agent"),
-        (member_a, None, "a shared"),
-        (member_b, "spend_analyst", "b private"),
+        (member_a, "spend_analyst", "a private", None),
+        (member_a, "categorizer", "a other agent", None),
+        (member_a, None, "a shared", None),
+        (member_b, "spend_analyst", "b private", None),
+        (member_b, "categorizer", "b expired", past),  # for the retention job
     ]
-    for member, agent, content in rows:
+    for member, agent, content, expires_at in rows:
         with conn.transaction():
             set_identity(conn, member, agent or "spend_analyst")
+            row = conn.execute(
+                "insert into memory_entry (membership_id, agent, type, status, content, expires_at)"
+                " values (%s, %s, 'preference', 'live', %s, %s) returning id",
+                (member, agent, content, expires_at),
+            ).fetchone()
+            assert row is not None
             conn.execute(
-                "insert into memory_entry (membership_id, agent, type, status, content)"
-                " values (%s, %s, 'preference', 'live', %s)",
-                (member, agent, content),
+                "insert into memory_change (memory_id, membership_id, action, content_sha256)"
+                " values (%s, %s, 'proposed', 'hash')",
+                (row[0], member),
             )
     return len(rows)
 
@@ -202,3 +213,19 @@ def as_role(seeded: Seeded) -> Iterator[Callable[[str], psycopg.Connection[Tuple
     yield login
     for conn in opened:
         conn.close()
+    _wait_for_read_role_sessions_to_end(seeded.settings)
+
+
+def _wait_for_read_role_sessions_to_end(settings: DbSettings) -> None:
+    """A server process outlives its closed connection by a moment, and still counts against the
+    read role's connection limit. Without this wait the next test can fail on the limit.
+    """
+    with settings.connect(SUPERUSER, autocommit=True) as conn:
+        for _ in range(500):
+            row = conn.execute(
+                "select count(*) from pg_stat_activity where usename = %s", (ASK_ROLE,)
+            ).fetchone()
+            if row == (0,):
+                return
+            time.sleep(0.01)
+    pytest.fail(f"{ASK_ROLE} still has open sessions; another process may be using the role")

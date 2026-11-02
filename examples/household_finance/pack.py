@@ -8,4 +8,5 @@ DB = PackDb(
     name="household_finance",
     migrations_dir=Path(__file__).parent / "migrations",
     read_role="redoubt_ask",
+    read_schema="ask",
 )

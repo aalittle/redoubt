@@ -27,16 +27,41 @@ OWNER_ROLE = "redoubt_owner"
 APP_ROLE = "redoubt_app"
 MAINT_ROLE = "redoubt_maint"
 
-# Defaults for every pack's read role. The role can change most of these for itself with
-# set_config, so they are defence in depth. The grants are the boundary (technical-design §2).
+# Login settings for every pack's read role. The first four the role can change for itself, so
+# they are defence in depth; see technical-design §2 for what actually holds. The last three only
+# a superuser can change. Without track_activities = off, one generated query could read another's
+# text in pg_stat_activity. Without log_min_error_statement, a failing query lands in the server
+# log along with whatever data it held.
 READ_ROLE_SETTINGS = {
     "default_transaction_read_only": "on",
     "statement_timeout": "5s",
     "idle_in_transaction_session_timeout": "10s",
     "work_mem": "16MB",
     "temp_file_limit": "100MB",
+    "track_activities": "off",
+    "log_min_error_statement": "panic",
 }
 READ_ROLE_CONNECTION_LIMIT = 2
+
+# Every role can run these through PUBLIC, and no Redoubt role needs them.
+# - Kill or cancel other sessions of the same role. (The harness's timer cancels through the
+#   protocol, which does not go through these functions.)
+# - Write to the WAL even in a read-only transaction.
+# - Hold a lock past ROLLBACK, which could block the migration runner. The transaction-scoped
+#   advisory locks stay, because they end with the transaction.
+# - Create large objects, which outlive the session and have no row-level security.
+REVOKED_FUNCTIONS = (
+    "pg_cancel_backend",
+    "pg_terminate_backend",
+    "pg_logical_emit_message",
+    "pg_advisory_lock",
+    "pg_advisory_lock_shared",
+    "pg_try_advisory_lock",
+    "pg_try_advisory_lock_shared",
+    "lo_creat",
+    "lo_create",
+    "lo_from_bytea",
+)
 
 
 class BootstrapError(Exception):
@@ -54,6 +79,13 @@ class RoleSpec:
 
 
 def role_specs(packs: Sequence[PackDb]) -> list[RoleSpec]:
+    # A pack names its own read role, and that role gets read-only settings. Naming a harness role
+    # or another pack's role would break the rule that each read role sees one schema.
+    read_roles = [pack.read_role for pack in packs]
+    if len(set(read_roles)) != len(read_roles) or {OWNER_ROLE, APP_ROLE, MAINT_ROLE} & set(
+        read_roles
+    ):
+        raise BootstrapError(f"each pack needs its own read role, got {read_roles}")
     return [
         RoleSpec(OWNER_ROLE),
         RoleSpec(APP_ROLE),
@@ -84,6 +116,9 @@ def bootstrap(settings: DbSettings, packs: Sequence[PackDb]) -> list[str]:
         changes += _ensure_database_privileges(
             conn, settings.database, [s.name for s in specs if s.name != OWNER_ROLE]
         )
+    # Function privileges live inside each database, so this one needs its own connection.
+    with settings.connect(SUPERUSER, autocommit=True) as conn:
+        changes += _ensure_function_privileges(conn)
     for change in changes:
         logger.info("bootstrap: %s", change)
     return changes
@@ -263,6 +298,7 @@ def _ensure_database_privileges(
     for privilege, statement in (
         ("connect", sql.SQL("revoke connect on database {db} from public")),
         ("temporary", sql.SQL("revoke temporary on database {db} from public")),
+        ("create", sql.SQL("revoke create on database {db} from public")),
     ):
         if _has_privilege(conn, "public", database, privilege):
             conn.execute(statement.format(db=db))
@@ -282,6 +318,23 @@ def _ensure_database_privileges(
             if _has_privilege(conn, role_name, database, privilege):
                 conn.execute(statement.format(db=db, role=role))
                 changes.append(f"revoked {privilege} on {database} from {role_name}")
+    return changes
+
+
+def _ensure_function_privileges(conn: psycopg.Connection[TupleRow]) -> list[str]:
+    rows = conn.execute(
+        """
+        select p.oid::regprocedure::text from pg_proc p
+        where p.pronamespace = 'pg_catalog'::regnamespace and p.proname = any(%s)
+          and has_function_privilege('public', p.oid, 'EXECUTE')
+        """,
+        (list(REVOKED_FUNCTIONS),),
+    ).fetchall()
+    changes: list[str] = []
+    for (signature,) in rows:
+        # The signature comes from pg_catalog itself, so it is safe to place in the statement.
+        conn.execute(f"revoke execute on function {signature} from public".encode())
+        changes.append(f"revoked execute on {signature} from public")
     return changes
 
 

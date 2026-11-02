@@ -17,10 +17,25 @@ alter default privileges for role redoubt_owner in schema public
 create table household (
   id           uuid primary key default gen_random_uuid(),
   name         text not null,
-  data_origin  text not null check (data_origin in ('synthetic','real')),
+  data_origin  text not null default 'real' check (data_origin in ('synthetic','real')),
   created_at   timestamptz not null default now()
 );
 create unique index one_household on household ((true));   -- at most one row
+
+-- The API route needs data_origin = 'synthetic' (rule 7 in CLAUDE.md). This fails closed: a new
+-- household is 'real' unless it says otherwise, and real data can never be relabelled as synthetic.
+create function forbid_real_to_synthetic() returns trigger language plpgsql as $$
+begin
+  if old.data_origin = 'real' and new.data_origin = 'synthetic' then
+    raise exception 'data_origin cannot change from real to synthetic' using errcode = '42501';
+  end if;
+  return new;
+end $$;
+create trigger household_data_origin before update on household
+  for each row execute function forbid_real_to_synthetic();
+-- The trigger sees updates only. Deleting the row and inserting a 'synthetic' one in a single
+-- statement would keep every foreign key valid and relabel real data, so the app cannot delete it.
+-- The revoke comes after the default privileges take effect, further down.
 
 create table app_user (
   id           uuid primary key default gen_random_uuid(),
@@ -155,6 +170,13 @@ create table memory_change (                   -- log of every memory change; ne
   at            timestamptz not null default now()
 );
 
+-- Personal, like memory_entry. Without this the app could read another member's hashes, and a hash
+-- of a short text can be guessed. Identity comes from the same variable as above.
+alter table memory_change enable row level security;
+alter table memory_change force row level security;
+create policy own_memory_changes on memory_change
+  using (membership_id = nullif(current_setting('app.membership_id', true), '')::uuid);
+
 create table budget_ledger (
   id            bigint generated always as identity primary key,
   membership_id uuid not null references membership(id),
@@ -170,9 +192,41 @@ create index on budget_ledger (membership_id, at);
 
 -- The two audit logs are append-only at run time. The default privileges above granted more.
 revoke update, delete on write_log, memory_change from redoubt_app;
+revoke delete on household from redoubt_app;
 
 -- The retention job: find expired entries for every member (hence BYPASSRLS on the role), erase
--- their text, and log it. Column-level, so it cannot reassign an entry or rewrite its type.
+-- their text, and log it. Column-level grants stop it reassigning an entry or naming an actor,
+-- and the triggers stop it using those columns for anything but erasing an expired entry.
 grant select on memory_entry to redoubt_maint;
 grant update (status, content, deleted_at) on memory_entry to redoubt_maint;
-grant insert on memory_change to redoubt_maint;
+grant insert (memory_id, membership_id, action, content_sha256) on memory_change to redoubt_maint;
+
+-- `is not true`, not `not (...)`: expires_at can be null, a null condition is not true, and
+-- plain `if not (null)` would let the update through.
+create function maint_may_only_erase() returns trigger language plpgsql as $$
+begin
+  if current_user = 'redoubt_maint'
+     and (old.expires_at <= now()
+          and new.content is null and new.status = 'deleted' and new.deleted_at is not null)
+         is not true then
+    raise exception 'redoubt_maint may only erase expired memory' using errcode = '42501';
+  end if;
+  return new;
+end $$;
+create trigger memory_entry_maint_guard before update on memory_entry
+  for each row execute function maint_may_only_erase();
+
+create function maint_may_only_log_expiry() returns trigger language plpgsql as $$
+begin
+  if current_user = 'redoubt_maint' and new.action <> 'expired' then
+    raise exception 'redoubt_maint may only log expiry' using errcode = '42501';
+  end if;
+  return new;
+end $$;
+create trigger memory_change_maint_guard before insert on memory_change
+  for each row execute function maint_may_only_log_expiry();
+
+-- Firing a trigger needs no EXECUTE, so nobody needs to call these directly.
+revoke all on function forbid_real_to_synthetic() from public;
+revoke all on function maint_may_only_erase() from public;
+revoke all on function maint_may_only_log_expiry() from public;

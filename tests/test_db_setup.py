@@ -106,8 +106,8 @@ def test_migrate_alone_needs_no_superuser_password(
 
 
 def test_finance_pack_is_found_through_its_entry_point() -> None:
-    assert [(p.name, p.read_role) for p in discover_packs()] == [
-        ("household_finance", "redoubt_ask")
+    assert [(p.name, p.read_role, p.read_schema) for p in discover_packs()] == [
+        ("household_finance", "redoubt_ask", "ask")
     ]
 
 
@@ -122,7 +122,7 @@ def test_harness_sql_knows_nothing_about_a_pack() -> None:
 
 @pytest.fixture
 def temp_pack(tmp_path: Path) -> PackDb:
-    return PackDb(name="temp", migrations_dir=tmp_path, read_role=ASK_ROLE)
+    return PackDb(name="temp", migrations_dir=tmp_path, read_role=ASK_ROLE, read_schema="ask")
 
 
 def test_failed_migration_leaves_nothing_behind(
@@ -175,7 +175,9 @@ def temp_role(fresh_settings: DbSettings) -> Iterator[tuple[DbSettings, PackDb]]
     """A throwaway read role, so create and drift can be tested without harming the real roles."""
     secrets = {**fresh_settings.secrets, TEMP_ROLE_PASSWORD_VAR: TEMP_ROLE_PASSWORD}
     settings = replace(fresh_settings, secrets=secrets)
-    pack = PackDb(name="temp", migrations_dir=Path("/nonexistent"), read_role=TEMP_ROLE)
+    pack = PackDb(
+        name="temp", migrations_dir=Path("/nonexistent"), read_role=TEMP_ROLE, read_schema="temp"
+    )
     yield settings, pack
     with settings.connect(SUPERUSER, database="postgres", autocommit=True) as conn:
         conn.execute(
@@ -223,9 +225,28 @@ def test_bootstrap_restores_database_privileges(built_settings: DbSettings) -> N
     packs = discover_packs()
     with built_settings.connect(SUPERUSER, autocommit=True) as conn:
         db = sql.Identifier(built_settings.database)
-        conn.execute(sql.SQL("grant temporary on database {} to public").format(db))
-    assert any("revoked temporary" in change for change in bootstrap(built_settings, packs))
+        conn.execute(sql.SQL("grant all on database {} to public").format(db))
+    changes = bootstrap(built_settings, packs)
+    for privilege in ("connect", "temporary", "create"):
+        assert f"revoked {privilege} on {built_settings.database} from public" in changes
     assert bootstrap(built_settings, packs) == []
+
+
+def test_bootstrap_restores_function_privileges(built_settings: DbSettings) -> None:
+    packs = discover_packs()
+    with built_settings.connect(SUPERUSER, autocommit=True) as conn:
+        conn.execute("grant execute on function pg_terminate_backend(integer, bigint) to public")
+    assert any("pg_terminate_backend" in change for change in bootstrap(built_settings, packs))
+    assert bootstrap(built_settings, packs) == []
+
+
+@pytest.mark.parametrize("read_role", [OWNER_ROLE, APP_ROLE, MAINT_ROLE, ASK_ROLE])
+def test_a_pack_cannot_claim_a_harness_or_taken_read_role(
+    base_settings: DbSettings, packs: list[PackDb], read_role: str
+) -> None:
+    claim = PackDb("claim", Path("/nonexistent"), read_role, "claim")
+    with pytest.raises(BootstrapError, match="its own read role"):
+        bootstrap(base_settings, [*packs, claim])
 
 
 def test_changing_a_password_in_env_changes_the_role(temp_role: tuple[DbSettings, PackDb]) -> None:

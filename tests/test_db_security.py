@@ -134,6 +134,63 @@ def test_app_cannot_move_memory_to_another_member(as_role: Login, seeded: Seeded
         conn.execute("update memory_entry set membership_id = %s", (seeded.member_b,))
 
 
+def test_memory_log_is_scoped_to_the_member(as_role: Login, seeded: Seeded) -> None:
+    conn = as_role(APP_ROLE)
+    assert count(conn, b"select count(*) from memory_change") == 0
+    with conn.transaction():
+        set_identity(conn, seeded.member_a, "spend_analyst")
+        members = {row[0] for row in conn.execute("select membership_id from memory_change")}
+    assert [str(member) for member in members] == [seeded.member_a]
+    assert count(as_role(OWNER_ROLE), b"select count(*) from memory_change") == 0  # forced
+
+
+def test_app_cannot_log_a_change_against_another_member(as_role: Login, seeded: Seeded) -> None:
+    conn = as_role(APP_ROLE)
+    with pytest.raises(errors.InsufficientPrivilege), conn.transaction():
+        set_identity(conn, seeded.member_a, "spend_analyst")
+        row = conn.execute("select id from memory_entry limit 1").fetchone()
+        assert row is not None
+        conn.execute(
+            "insert into memory_change (memory_id, membership_id, action)"
+            " values (%s, %s, 'deleted')",
+            (row[0], seeded.member_b),
+        )
+
+
+def test_real_data_cannot_be_relabelled_synthetic(as_role: Login) -> None:
+    # Rule 7: the API route trusts this column. Rolled back, because other tests share the rows.
+    conn = as_role(APP_ROLE)
+    with conn.transaction():
+        conn.execute("update household set data_origin = 'real'")
+        with pytest.raises(errors.InsufficientPrivilege), conn.transaction():
+            conn.execute("update household set data_origin = 'synthetic'")
+        raise psycopg.Rollback
+
+
+def test_app_cannot_relabel_by_replacing_the_household_row(as_role: Login) -> None:
+    # The trigger sees updates only. In one statement this keeps every foreign key valid, because
+    # they are rechecked at the end of the statement and find the same id.
+    conn = as_role(APP_ROLE)
+    with pytest.raises(errors.InsufficientPrivilege):
+        conn.execute(
+            """
+            with old_row as (delete from household returning *),
+                 new_row as (insert into household (id, name, data_origin, created_at)
+                             select id, name, 'synthetic', created_at from old_row returning 1)
+            select count(*) from new_row
+            """
+        )
+
+
+def test_new_household_defaults_to_real(as_role: Login) -> None:
+    conn = as_role(SUPERUSER)
+    row = conn.execute(
+        "select column_default from information_schema.columns"
+        " where table_name = 'household' and column_name = 'data_origin'"
+    ).fetchone()
+    assert row == ("'real'::text",)
+
+
 def test_app_cannot_turn_off_row_level_security(as_role: Login, seeded: Seeded) -> None:
     conn = as_role(APP_ROLE)
     with pytest.raises(errors.InsufficientPrivilege):
@@ -254,11 +311,64 @@ def test_ask_login_settings_apply(as_role: Login) -> None:
         "idle_in_transaction_session_timeout": "10s",
         "work_mem": "16MB",
         "temp_file_limit": "100MB",
+        "track_activities": "off",
+        "log_min_error_statement": "panic",
     }
     for name, value in wanted.items():
         assert conn.execute(f"show {name}".encode()).fetchone() == (value,), name
+    # These three hold only because a superuser set them, so the role must not be able to undo them.
+    for statement in (
+        "set temp_file_limit = -1",
+        "set track_activities = on",
+        "set log_min_error_statement = 'error'",
+    ):
+        with pytest.raises(errors.InsufficientPrivilege):
+            conn.execute(statement.encode())
+
+
+def test_ask_cannot_read_another_sessions_query(as_role: Login) -> None:
+    # Two members' questions can share the read role. Fails without track_activities = off.
+    first = as_role(ASK_ROLE)
+    first.execute("select 'a secret question' from ask.categories")
+    second = as_role(ASK_ROLE)
+    rows = second.execute(
+        "select query from pg_stat_activity where pid = %s", (first.info.backend_pid,)
+    ).fetchall()
+    assert not any("secret question" in row[0] for row in rows if row[0])
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "select pg_terminate_backend(1)",
+        "select pg_cancel_backend(1)",
+        "select pg_logical_emit_message(false, 'planted', 'planted')",
+        "select pg_advisory_lock(1)",
+        "select pg_try_advisory_lock(1)",
+        "select lo_create(0)",
+        "select lo_from_bytea(0, 'planted')",
+    ],
+)
+def test_ask_cannot_run_functions_that_reach_outside_its_query(
+    as_role: Login, statement: str
+) -> None:
+    conn = as_role(ASK_ROLE)
+    conn.execute("set default_transaction_read_only = off")  # so the privilege is what stops it
     with pytest.raises(errors.InsufficientPrivilege):
-        conn.execute("set temp_file_limit = -1")
+        conn.execute(statement.encode())
+
+
+def test_ask_can_still_change_its_own_login_settings_which_is_why_the_audit_exists(
+    as_role: Login, seeded: Seeded
+) -> None:
+    # Pins a Postgres limit the design has to live with: no privilege controls this statement.
+    # It is rolled back. test_db_audit.py shows the audit catches it when it is not.
+    conn = as_role(ASK_ROLE)
+    conn.execute("set default_transaction_read_only = off")
+    with conn.transaction():
+        conn.execute("alter role redoubt_ask set statement_timeout = 0")
+        raise psycopg.Rollback
+    assert seeded
 
 
 def test_ask_connection_limit_applies(as_role: Login) -> None:
@@ -326,32 +436,31 @@ def test_app_cannot_read_the_ask_schema(as_role: Login) -> None:
 def test_maint_has_only_the_retention_privileges(as_role: Login, seeded: Seeded) -> None:
     # Exhaustive: this role bypasses RLS, so what it can touch must stay this small.
     assert relation_privileges(seeded, as_role, MAINT_ROLE) == {
-        ("public", "memory_entry", "SELECT"),
-        ("public", "memory_change", "INSERT"),
+        ("public", "memory_entry", "SELECT")
     }
-    updates = {
-        (table, column)
+    writes = {
+        (table, column, privilege)
         for table, column, privilege in column_privileges(as_role, MAINT_ROLE)
-        if privilege == "UPDATE"
+        if privilege != "SELECT"
     }
-    assert updates == {
-        ("memory_entry", "status"),
-        ("memory_entry", "content"),
-        ("memory_entry", "deleted_at"),
+    assert writes == {
+        ("memory_entry", "status", "UPDATE"),
+        ("memory_entry", "content", "UPDATE"),
+        ("memory_entry", "deleted_at", "UPDATE"),
+        ("memory_change", "memory_id", "INSERT"),
+        ("memory_change", "membership_id", "INSERT"),
+        ("memory_change", "action", "INSERT"),
+        ("memory_change", "content_sha256", "INSERT"),
     }
 
 
-def test_maint_can_do_the_retention_job(as_role: Login, seeded: Seeded) -> None:
+ERASE = "update memory_entry set content = null, status = 'deleted', deleted_at = now()"
+
+
+def test_maint_can_erase_an_expired_entry_and_log_it(as_role: Login, seeded: Seeded) -> None:
     conn = as_role(MAINT_ROLE)
-    with pytest.raises(errors.InsufficientPrivilege):
-        conn.execute("update memory_entry set membership_id = membership_id")
     with conn.transaction():
-        row = conn.execute(
-            """
-            update memory_entry set content = null, status = 'deleted', deleted_at = now()
-            where content = 'b private' returning id
-            """
-        ).fetchone()
+        row = conn.execute(f"{ERASE} where content = 'b expired' returning id".encode()).fetchone()
         assert row is not None
         conn.execute(
             "insert into memory_change (memory_id, membership_id, action)"
@@ -359,6 +468,40 @@ def test_maint_can_do_the_retention_job(as_role: Login, seeded: Seeded) -> None:
             (row[0], seeded.member_b),
         )
         raise psycopg.Rollback  # undo, so the shared seeded rows stay as other tests expect
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        # An entry with no expiry: a null date must not slip past the guard.
+        f"{ERASE} where content = 'b private'",
+        # Rewriting text rather than erasing it: memory reaches the model's prompt.
+        "update memory_entry set content = 'planted' where content = 'b expired'",
+        "update memory_entry set status = 'pending' where content = 'b expired'",
+        "update memory_entry set membership_id = membership_id",
+    ],
+)
+def test_maint_can_do_nothing_but_erase(as_role: Login, statement: str) -> None:
+    with pytest.raises(errors.InsufficientPrivilege):
+        as_role(MAINT_ROLE).execute(statement.encode())
+
+
+def test_maint_cannot_forge_the_memory_log(as_role: Login, seeded: Seeded) -> None:
+    conn = as_role(MAINT_ROLE)
+    row = conn.execute("select id from memory_entry limit 1").fetchone()
+    assert row is not None
+    with pytest.raises(errors.InsufficientPrivilege):
+        conn.execute(
+            "insert into memory_change (memory_id, membership_id, action)"
+            " values (%s, %s, 'deleted')",
+            (row[0], seeded.member_b),
+        )
+    with pytest.raises(errors.InsufficientPrivilege):
+        conn.execute(
+            "insert into memory_change (memory_id, membership_id, actor_id, action)"
+            " values (%s, %s, %s, 'expired')",
+            (row[0], seeded.member_b, seeded.member_a),
+        )
 
 
 def test_maint_cannot_read_finance_or_identity_tables(as_role: Login) -> None:

@@ -109,7 +109,7 @@ Postgres 16. Two migration sets: harness (`src/redoubt/db/migrations/`) and one 
 create table household (
   id           uuid primary key default gen_random_uuid(),
   name         text not null,
-  data_origin  text not null check (data_origin in ('synthetic','real')),
+  data_origin  text not null default 'real' check (data_origin in ('synthetic','real')),
   created_at   timestamptz not null default now()
 );
 create unique index one_household on household ((true));   -- at most one row
@@ -382,13 +382,13 @@ Five roles, each with one job:
 | `redoubt_owner` | Migration runner | Owns the database and every table and view. Never used at run time. |
 | `redoubt_app` | Harness at run time | Read and write harness and finance tables, subject to memory RLS. Cannot change the schema, touch `schema_migrations`, or update or delete `write_log` and `memory_change`. |
 | `redoubt_ask` | Generated SQL only (finance pack) | `SELECT` on `ask.*` views. Nothing else. Each later pack gets its own read role. |
-| `redoubt_maint` | Retention sweep | `BYPASSRLS`. Read `memory_entry`, update only its `status`, `content` and `deleted_at`, and insert into `memory_change`. Nothing else. |
+| `redoubt_maint` | Retention sweep | `BYPASSRLS`. Read `memory_entry`, erase entries past `expires_at`, and log `expired` in `memory_change`. Triggers refuse anything else it tries with those columns. It can still log an expiry against the wrong member or with a wrong hash, set any `deleted_at`, and read all memory text. |
 
 Why a separate owner: Postgres lets a table's owner skip row-level security. If migrations ran as `redoubt_app`, the memory RLS would silently do nothing for the very role that matters. (`force row level security` above also closes this.)
 
 **Commands.** `redoubt db setup` builds a fresh database in one command. It runs `redoubt db bootstrap` (as the superuser) and then `redoubt db migrate` (as `redoubt_owner`). Routine upgrades only need `migrate`, so they do not need the superuser password. Connection settings come from `.env` (see `.env.example`); real environment variables win.
 
-**Bootstrap** is Python, not a `.sql` file, because `CREATE ROLE` applies to the whole Postgres server (not one database), and only a superuser may change roles. It lives in `src/redoubt/db/bootstrap.py`. Each step reads the current state and changes only what differs, so a second run writes nothing. It also repairs drift: a role that gained an attribute or a setting is put back, and a password changed in `.env` is applied. A role that is a member of another role stops bootstrap with an error, because membership can grant anything and nothing here creates one. A person should look.
+**Bootstrap** is Python, not a `.sql` file, because `CREATE ROLE` applies to the whole Postgres server (not one database), and only a superuser may change roles. It lives in `src/redoubt/db/bootstrap.py`. Each step reads the current state and changes only what differs, so a second run writes nothing. It also repairs drift in what it manages: a role that gained an attribute or a setting is put back, and a password changed in `.env` is applied. A role that is a member of another role stops bootstrap with an error, because membership can grant anything and nothing here creates one. A person should look.
 
 It does these things, all needing the superuser, so none of them can be in a migration:
 
@@ -402,12 +402,21 @@ alter role redoubt_ask set statement_timeout = '5s';
 alter role redoubt_ask set idle_in_transaction_session_timeout = '10s';
 alter role redoubt_ask set work_mem = '16MB';
 alter role redoubt_ask set temp_file_limit = '100MB';
+alter role redoubt_ask set track_activities = off;           -- hides its queries from each other
+alter role redoubt_ask set log_min_error_statement = 'panic'; -- a failed query can hold real data
 alter role redoubt_ask connection limit 2;
 
 -- the database, named from settings, so a test database gets the same treatment:
 create database <name> owner redoubt_owner template template0;   -- or alter owner, if it exists
-revoke connect, temporary on database <name> from public;
+revoke connect, temporary, create on database <name> from public;
 grant connect on database <name> to redoubt_app, redoubt_maint, redoubt_ask;
+
+-- inside that database. No Redoubt role needs these, and every role has them through PUBLIC:
+-- pg_terminate_backend, pg_cancel_backend (kill or cancel a session of the same role)
+-- pg_logical_emit_message (writes to the WAL even in a read-only transaction)
+-- pg_advisory_lock and friends (survive ROLLBACK; could block the migration runner)
+-- lo_creat, lo_create, lo_from_bytea (large objects outlive the session and have no RLS)
+revoke execute on function ... from public;
 ```
 
 Docker Compose creates the `redoubt` database owned by `postgres`, so bootstrap changes the owner. This matters: since Postgres 15 the `public` schema belongs to whoever owns the database, and the harness migration has to change that schema's privileges. `revoke connect` covers only this database. Bootstrap does not touch other databases on the server, so a Redoubt role can still log in to `postgres` or `template1` if it has the password. They hold no Redoubt data, and generated SQL has no way to open a new connection (no `dblink`, no `postgres_fdw`).
@@ -417,6 +426,12 @@ Docker Compose creates the `redoubt` database owned by `postgres`, so bootstrap 
 **Migration runner** (`src/redoubt/db/migrate.py`). Files are named `0001_short_name.sql`, numbered from 1 with no gaps. The harness set runs first, then each pack set by name. Each file runs in one transaction with its row in `schema_migrations`, so a failure leaves nothing behind. An advisory lock makes two runners take turns. Editing or deleting an applied file stops the run with an error: add a new migration instead.
 
 `schema_migrations` is created before the harness migration sets its default privileges. So `redoubt_app` gets no access to it, and tests check that.
+
+**Audit** (`src/redoubt/db/audit.py`). Bootstrap and migrations only add what they know about, so on their own they report success next to a stray grant someone made earlier. So `redoubt db migrate` and `setup` finish by comparing the database against an allowlist and stop with an error on any difference, naming each one. It reads catalogs and writes nothing. It covers role attributes and memberships, stored settings (per role, per database, and per role in a database), database privileges, schemas and their privileges, what runtime roles own, default privileges, every privilege on every table, view and sequence, the column grants of `redoubt_maint`, the revoked functions, and row-level security on the two memory tables.
+
+It also compares the memory policies and the guard triggers, and refuses things Redoubt does not use today that can route around grants: inheritance links, rules, `SECURITY DEFINER` functions, extensions other than `plpgsql`, large objects, event triggers, publications, foreign servers, and grants on parameters.
+
+**The audit finds mistakes and stray state. It is not a tamper check.** It runs as `redoubt_owner`, and anyone with that login or the superuser's can defeat it, for example by replacing a trigger's function body. It does not read view definitions or function bodies, so a pack's view could expose any table, including another pack's. Review pack migrations for that. It does not examine grants on `pg_catalog` or `information_schema`, which only a superuser can change. It runs only when someone runs the command; harness startup should run it too, which belongs with the query isolation work.
 
 **Grants** run as `redoubt_owner`, in the migrations. The pack's grants run in the pack migration, **after** the views exist, because `GRANT ... ON ALL TABLES` covers only tables that already exist:
 
@@ -430,9 +445,10 @@ alter default privileges for role redoubt_owner in schema public
 
 -- after the harness tables exist:
 revoke update, delete on write_log, memory_change from redoubt_app;   -- the audit logs are append-only
+revoke delete on household from redoubt_app;   -- delete and reinsert would get past the data_origin trigger
 grant select on memory_entry to redoubt_maint;
 grant update (status, content, deleted_at) on memory_entry to redoubt_maint;
-grant insert on memory_change to redoubt_maint;
+grant insert (memory_id, membership_id, action, content_sha256) on memory_change to redoubt_maint;
 
 -- pack migration, after create view:
 grant usage on schema ask to redoubt_ask;
@@ -440,7 +456,11 @@ grant select on all tables in schema ask to redoubt_ask;      -- views count as 
 alter default privileges for role redoubt_owner in schema ask grant select on tables to redoubt_ask;
 ```
 
-Every `alter role ... set` on `redoubt_ask` except `temp_file_limit` is a default the role can change for itself with `set_config`. They are defence in depth. The grants are the boundary, and section 6 adds controls the SQL cannot turn off. The Postgres container also gets a memory limit in `compose.yaml` as a backstop.
+**What the role can change for itself.** The first four `alter role ... set` lines are defaults `redoubt_ask` can change with `set_config`, so they are defence in depth. Only a superuser can change `temp_file_limit`, `track_activities` and `log_min_error_statement`. The Postgres container also gets a memory limit in `compose.yaml` as a backstop.
+
+**The grants alone are not the boundary.** Postgres always lets a role run `ALTER ROLE` on itself to change its own password and its own settings, with `IN DATABASE` too, and no privilege controls that. A raw session as `redoubt_ask` could store `default_transaction_read_only = off` for its next login. The grants still stop it reading or writing any table, but it would get long-running queries and no read-only default. Section 6 is what stops generated SQL reaching `ALTER ROLE` at all: one statement only, wrapped in a `SELECT`, in a server-side cursor. The boundary is the grants **and** section 6 together. As a third line, the audit reports any stored setting, and bootstrap puts a changed password or a role-wide setting back.
+
+What `redoubt_ask` can still read through `pg_catalog`, by design of Postgres: table names, view and policy text, role names and settings, row-count estimates and table sizes, including for `memory_entry`. So it can learn how many memory rows exist, but not their contents. `pg_stats` hides columns the role cannot read. `work_mem` can be raised inside a transaction, which is why the container's memory limit matters.
 
 The views run with the view owner's rights, so `redoubt_ask` can read through `ask.transactions` without any grant on `txn` itself.
 
@@ -610,7 +630,7 @@ Context: the model config says 8,192 positions with a 4,096-token sliding window
 Conditions for Step 3, all required, each checked and traced:
 
 - `membership.api_opt_in = true`
-- `household.data_origin = 'synthetic'`. This fails closed: a new household starts as `real`; only `redoubt generate` sets `synthetic`, and an import flips it back to `real` unless the file carries the generator's signed marker line. (Today `redoubt generate` only writes files; see prd-questions #25.) A database trigger forbids changing `real` to `synthetic`. This is how PRD constraint 7 ("trial key with synthetic data only") becomes code rather than a promise. Note that the member's question and memory still go to the API on a synthetic household; the opt-in screen says so.
+- `household.data_origin = 'synthetic'`. This fails closed: a new household starts as `real`; only `redoubt generate` sets `synthetic`, and an import flips it back to `real` unless the file carries the generator's signed marker line. (Today `redoubt generate` only writes files; see prd-questions #26.) A database trigger forbids changing `real` to `synthetic`, and `redoubt_app` cannot delete the row, which would otherwise get around the trigger. This is how PRD constraint 7 ("trial key with synthetic data only") becomes code rather than a promise. Note that the member's question and memory still go to the API on a synthetic household; the opt-in screen says so.
 - The API budget has room.
 - A `COHERE_API_KEY` is set.
 - The member asked for it on this question (`--route api` in the CLI, a toggle in the UI). Command A is never an automatic escalation.
@@ -779,7 +799,7 @@ Memory types are declared by each pack. The finance pack's:
 
 - **Scoping by construction.** Code never calls `get_memory(membership_id)` with an id taken from anywhere else. A `MemoryStore` is created once per run, bound to that run's membership **and agent**, and handed to tools through `ToolContext`. It returns the agent's own entries plus the member's shared entries, limited to the types in the agent's `memory_reads`. There is no method to read another member's memory or another agent's private memory.
 - **Shared vs per-agent.** By default a suggestion is private to the agent that made it. If the pack marks the type `shareable` (for example `preference`: "show amounts without cents"), the approval card offers "share with my other agents", which stores it with `agent = null`. The member decides, not the model.
-- **Scoping in the database too.** `memory_entry` has row-level security keyed on `app.membership_id` (schema in section 2). This is safe here, unlike section 6, because the app role only ever runs SQL the harness wrote. Three details make it real rather than decorative: the table is owned by `redoubt_owner` and has `force row level security`, so no runtime role skips it; the harness sets the variable with `set_config('app.membership_id', ..., true)` **inside each transaction**, so it cannot leak to the next user of a pooled connection; and an unset variable matches no rows. A test runs as `redoubt_app` and checks that member B gets zero of member A's rows.
+- **Scoping in the database too.** `memory_entry` has row-level security keyed on `app.membership_id` (schema in section 2). This is safe here, unlike section 6, because the app role only ever runs SQL the harness wrote. `memory_change` has the same policy on `app.membership_id`, so one member cannot read another's log or guess short memory text from its hash. A foreign key still shows whether a memory id exists, and a member can log a change on their own row that points at someone else's entry. Both need harness-written SQL to go wrong, because only the harness runs as this role. Three details make it real rather than decorative: the table is owned by `redoubt_owner` and has `force row level security`, so no runtime role skips it; the harness sets the variable with `set_config('app.membership_id', ..., true)` **inside each transaction**, so it cannot leak to the next user of a pooled connection; and an unset variable matches no rows. A test runs as `redoubt_app` and checks that member B gets zero of member A's rows.
 - **Confirm before durable write. One copy of the text.** A suggestion creates a `memory_entry` row with `status='pending'` and a proposal whose payload holds only the entry's id. The card reads the text from the entry. Approving sets `status='live'`; rejecting nulls the text. So the text exists in exactly one place.
 - **Retention.** At harness start and once per hour while running, the retention job (as `redoubt_maint`, which bypasses RLS) erases entries past `expires_at`: text nulled, `status='deleted'`, `deleted_at` set, and a `memory_change(expired)` row written.
 - **View and delete.** `redoubt memory list` / `redoubt memory delete <id>`, and the same in the UI. Delete erases the text: `content` is set to null, `status='deleted'`, `deleted_at` is set, and a `memory_change(deleted)` row records who and when, with only a hash of the content. Because the text lives only in `memory_entry` (never in `proposal.payload`, `write_log`, or the trace, which record the entry id and a hash), it is gone from the database and the trace files. The model's raw output in the trace may still quote it; `raw_output` for runs that produced a memory suggestion is stored as a hash only. (Postgres may keep the old bytes on disk until vacuum; that is out of scope under the threat model.)
