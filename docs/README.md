@@ -11,6 +11,7 @@ Start with the PRD, then the architecture, then the technical design.
 | [week-1-plan.md](week-1-plan.md) | Week 1 tasks and estimates |
 | [reviews/](reviews/) | Design and security review logs |
 | [spikes/r7b.md](spikes/r7b.md) | Command R7B on MLX: load, format, speed, memory, go/no-go result |
+| [spikes/split-special-tokens.md](spikes/split-special-tokens.md) | Why `split_special_tokens=True` does not replace escaping |
 
 ## Architecture decision records
 
@@ -26,3 +27,4 @@ Start with the PRD, then the architecture, then the technical design.
 | [0008](adr/0008-role-passwords-as-scram-verifiers.md) | Role passwords reach Postgres only as SCRAM verifiers |
 | [0009](adr/0009-query-isolation-text-values-two-steps.md) | Generated SQL runs in two steps and returns every value as text |
 | [0010](adr/0010-trace-maps-to-opentelemetry.md) | The trace maps onto OpenTelemetry spans, without the OpenTelemetry SDK (proposed) |
+| [0011](adr/0011-memory-as-a-document.md) | Memory enters the prompt as a document, not in the system message |

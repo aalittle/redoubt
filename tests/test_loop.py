@@ -610,6 +610,7 @@ def test_a_malformed_call_records_a_failed_result(harness: Harness) -> None:
         "model_call",
         "tool_call",
         "tool_result",
+        "injection_check",
         "model_call",
         "run_end",
     ]
@@ -776,6 +777,7 @@ def test_exact_events_for_a_tool_then_answer(harness: Harness) -> None:
         "model_call",
         "tool_call",
         "capability_check",
+        "injection_check",
         "tool_result",
         "model_call",
         "run_end",
@@ -791,6 +793,7 @@ def test_exact_events_for_a_denied_call(harness: Harness) -> None:
         "capability_check",
         "blocked",
         "tool_result",
+        "injection_check",
         "model_call",
         "run_end",
     ]
@@ -805,14 +808,17 @@ def test_exact_events_for_a_proposal(harness: Harness) -> None:
         "capability_check",
         "proposal",
         "tool_result",
+        "injection_check",
         "run_end",
     ]
 
 
 def test_exact_events_for_two_tool_failures(harness: Harness) -> None:
     harness.run(calls(("flaky", "{}")), calls(("flaky", "{}")))
-    middle = ["model_call", "tool_call", "capability_check", "tool_result"]
-    assert event_types(harness) == [*COMMON, *middle, *middle, "error", "run_end"]
+    first = ["model_call", "tool_call", "capability_check", "tool_result", "injection_check"]
+    # The second failure ends the run, so no error document is built for the model.
+    second = first[:-1]
+    assert event_types(harness) == [*COMMON, *first, *second, "error", "run_end"]
 
 
 def test_exact_events_for_two_unparseable_replies(harness: Harness) -> None:
