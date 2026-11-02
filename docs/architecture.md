@@ -105,12 +105,12 @@ redoubt/
 │   ├── injection.py               # mark-as-data wrapper + pre-check
 │   ├── query_isolation.py         # runs SQL as redoubt_ask
 │   ├── trace.py                   # trace schema + writer
-│   ├── db/                        # connection pool, migration runner
+│   ├── db/                        # roles, migration runner, pack discovery; pool to come
 │   │   └── migrations/0001_init.sql ...
-│   ├── cli/                       # `redoubt` command
+│   ├── cli.py                     # `redoubt` command
 │   └── api/                       # FastAPI app for the web UI
 ├── examples/household_finance/    # A DOMAIN PACK. All finance lives here.
-│   ├── pack.py                    # PackSpec: registers tools, memory types, agents
+│   ├── pack.py                    # found through an entry point; today PackDb, later PackSpec
 │   ├── agents/                    # spend_analyst.py, categorizer.py (AgentSpecs)
 │   ├── tools.py                   # ask_spending, suggest_category, propose_rule, ...
 │   ├── taxonomy.py                # ~20 categories

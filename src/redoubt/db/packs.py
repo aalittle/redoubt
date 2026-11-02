@@ -1,0 +1,30 @@
+"""How a domain pack declares its database needs, and how the harness finds packs."""
+
+from dataclasses import dataclass
+from importlib.metadata import entry_points
+from pathlib import Path
+
+ENTRY_POINT_GROUP = "redoubt.packs"
+
+
+@dataclass(frozen=True)
+class PackDb:
+    name: str
+    migrations_dir: Path
+    read_role: str  # the only role generated SQL for this pack runs as (ADR 0005 rule 4)
+
+
+def discover_packs() -> list[PackDb]:
+    """Find packs through installed entry points, sorted by name so the order is stable.
+
+    A pack names itself in its pyproject.toml, so the harness never imports it by name (rule 1
+    in CLAUDE.md). A pack that fails to load raises here: skipping it would leave its tables
+    and read role missing without saying so.
+    """
+    packs: list[PackDb] = []
+    for entry_point in entry_points(group=ENTRY_POINT_GROUP):
+        pack = entry_point.load()
+        if not isinstance(pack, PackDb):
+            raise TypeError(f"entry point {entry_point.name} is not a PackDb")
+        packs.append(pack)
+    return sorted(packs, key=lambda pack: pack.name)

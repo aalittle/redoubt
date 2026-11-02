@@ -12,6 +12,7 @@ dependencies = [
     "mlx-lm>=0.32.2; sys_platform == 'darwin' and platform_machine == 'arm64'",
     "psycopg[binary]>=3.3.6",
     "pydantic>=2.14.2",
+    "python-dotenv>=1.2.1",
 ]
 
 [project.scripts]
@@ -20,6 +21,10 @@ redoubt = "redoubt.cli:main"
 # How the harness finds pack commands without importing the pack.
 [project.entry-points."redoubt.commands"]
 generate = "household_finance.generator.command:configure"
+
+# How the harness finds packs without importing them by name. See src/redoubt/db/packs.py.
+[project.entry-points."redoubt.packs"]
+household_finance = "household_finance.pack:DB"
 
 [build-system]
 requires = ["hatchling"]

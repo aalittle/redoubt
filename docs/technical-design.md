@@ -76,7 +76,7 @@ class PackSpec:
     agents: list[AgentSpec]
 ```
 
-A pack registers itself at startup with one call (`registry.add_pack(PACK)`). The registry checks every agent before anything runs, and refuses to start if an agent names a tool outside its pack, a memory type its pack does not define, or an API route on a pack without synthetic data support.
+A pack registers itself at startup with one call (`registry.add_pack(PACK)`). The harness finds packs through installed entry points (ADR 0007), so it never imports one by name. Today the entry point only supplies `PackDb` (name, migrations directory, read role) from `src/redoubt/db/packs.py`; `PackSpec` will grow from it. The registry checks every agent before anything runs, and refuses to start if an agent names a tool outside its pack, a memory type its pack does not define, or an API route on a pack without synthetic data support.
 
 The household finance pack starts with two agents:
 
@@ -95,7 +95,7 @@ Later candidates: `anomaly_watcher` (PRD flagging, a Could), and agents for othe
 
 ## 2. Schema
 
-Postgres 16. Two migration sets: harness (`src/redoubt/db/migrations/`) and one per pack (`examples/household_finance/migrations/`). Below is the starting point for `0001_init.sql` in each.
+Postgres 16. Two migration sets: harness (`src/redoubt/db/migrations/`) and one per pack (`examples/household_finance/migrations/`). Below is `0001_init.sql` in each, without the grants, which are covered under "Roles and grants".
 
 **Money is stored as integer cents (`bigint`).** Floating-point numbers cannot represent 0.10 exactly, so sums drift. The `ask.*` views expose `amount` as `numeric(12,2)` so the model can write natural SQL (`sum(amount)`) without knowing about cents.
 
@@ -103,9 +103,9 @@ Postgres 16. Two migration sets: harness (`src/redoubt/db/migrations/`) and one 
 
 ### Harness tables
 
-```sql
-create extension if not exists pgcrypto;  -- gen_random_uuid()
+`gen_random_uuid()` has been built into Postgres since 13, so no extension is needed. Fewer extensions also means less for generated SQL to reach.
 
+```sql
 create table household (
   id           uuid primary key default gen_random_uuid(),
   name         text not null,
@@ -379,40 +379,68 @@ Five roles, each with one job:
 | Role | Used by | Can do |
 |---|---|---|
 | `postgres` (superuser) | `redoubt db bootstrap` only | Create the other roles and the database |
-| `redoubt_owner` | Migration runner | Owns every table and view. Never used at run time. |
-| `redoubt_app` | Harness at run time | Read and write harness and finance tables. Subject to memory RLS. |
+| `redoubt_owner` | Migration runner | Owns the database and every table and view. Never used at run time. |
+| `redoubt_app` | Harness at run time | Read and write harness and finance tables, subject to memory RLS. Cannot change the schema, touch `schema_migrations`, or update or delete `write_log` and `memory_change`. |
 | `redoubt_ask` | Generated SQL only (finance pack) | `SELECT` on `ask.*` views. Nothing else. Each later pack gets its own read role. |
-| `redoubt_maint` | Retention sweep | `BYPASSRLS`; may only null expired memory text and delete old rows |
+| `redoubt_maint` | Retention sweep | `BYPASSRLS`. Read `memory_entry`, update only its `status`, `content` and `deleted_at`, and insert into `memory_change`. Nothing else. |
 
 Why a separate owner: Postgres lets a table's owner skip row-level security. If migrations ran as `redoubt_app`, the memory RLS would silently do nothing for the very role that matters. (`force row level security` above also closes this.)
 
-**Bootstrap** is Python, not a `.sql` file, because `CREATE ROLE` applies to the whole Postgres server (not one database) and needs passwords from `.env`. It is idempotent: it checks `pg_roles` and only creates what is missing, so rebuilding a database or creating a test database does not fail with "role already exists". Passwords are passed as values, never pasted into SQL text.
+**Commands.** `redoubt db setup` builds a fresh database in one command. It runs `redoubt db bootstrap` (as the superuser) and then `redoubt db migrate` (as `redoubt_owner`). Routine upgrades only need `migrate`, so they do not need the superuser password. Connection settings come from `.env` (see `.env.example`); real environment variables win.
 
-Grants (run as `redoubt_owner`; the example's grants run in the example migration, **after** the views exist, because `GRANT ... ON ALL TABLES` covers only tables that already exist):
+**Bootstrap** is Python, not a `.sql` file, because `CREATE ROLE` applies to the whole Postgres server (not one database), and only a superuser may change roles. It lives in `src/redoubt/db/bootstrap.py`. Each step reads the current state and changes only what differs, so a second run writes nothing. It also repairs drift: a role that gained an attribute or a setting is put back, and a password changed in `.env` is applied. A role that is a member of another role stops bootstrap with an error, because membership can grant anything and nothing here creates one. A person should look.
+
+It does these things, all needing the superuser, so none of them can be in a migration:
 
 ```sql
-revoke all on schema public from public;
-revoke temporary on database redoubt from public;
-grant usage on schema public to redoubt_app;
-alter default privileges for role redoubt_owner in schema public
-  grant select, insert, update, delete on tables to redoubt_app;
-alter default privileges for role redoubt_owner in schema public
-  grant usage on sequences to redoubt_app;          -- serial and identity columns need this
+-- every role: login, nosuperuser, nocreatedb, nocreaterole, noreplication
+-- redoubt_maint only: bypassrls
 
--- example migration, after create view:
-grant usage on schema ask to redoubt_ask;
-grant select on all tables in schema ask to redoubt_ask;      -- views count as tables here
-alter default privileges for role redoubt_owner in schema ask grant select on tables to redoubt_ask;
-
+-- each pack's read role:
 alter role redoubt_ask set default_transaction_read_only = on;
 alter role redoubt_ask set statement_timeout = '5s';
 alter role redoubt_ask set idle_in_transaction_session_timeout = '10s';
 alter role redoubt_ask set work_mem = '16MB';
 alter role redoubt_ask set temp_file_limit = '100MB';
 alter role redoubt_ask connection limit 2;
+
+-- the database, named from settings, so a test database gets the same treatment:
+create database <name> owner redoubt_owner template template0;   -- or alter owner, if it exists
+revoke connect, temporary on database <name> from public;
+grant connect on database <name> to redoubt_app, redoubt_maint, redoubt_ask;
 ```
 
-Every `alter role ... set` on `redoubt_ask` is a default the role can change for itself with `set_config`. They are defence in depth. The grants are the boundary, and section 6 adds controls the SQL cannot turn off. The Postgres container also gets a memory limit in `compose.yaml` as a backstop.
+Docker Compose creates the `redoubt` database owned by `postgres`, so bootstrap changes the owner. This matters: since Postgres 15 the `public` schema belongs to whoever owns the database, and the harness migration has to change that schema's privileges. `revoke connect` covers only this database. Bootstrap does not touch other databases on the server, so a Redoubt role can still log in to `postgres` or `template1` if it has the password. They hold no Redoubt data, and generated SQL has no way to open a new connection (no `dblink`, no `postgres_fdw`).
+
+**Passwords** (ADR 0008). `CREATE ROLE` cannot take a bound parameter, so a password cannot be "passed as a value" in the usual sense. Bootstrap does what psql's `\password` does: libpq hashes the password locally into a SCRAM verifier, and only the verifier goes to the server. The plain password never leaves the process. A verifier can still be attacked offline, so that transaction also turns statement logging off.
+
+**Migration runner** (`src/redoubt/db/migrate.py`). Files are named `0001_short_name.sql`, numbered from 1 with no gaps. The harness set runs first, then each pack set by name. Each file runs in one transaction with its row in `schema_migrations`, so a failure leaves nothing behind. An advisory lock makes two runners take turns. Editing or deleting an applied file stops the run with an error: add a new migration instead.
+
+`schema_migrations` is created before the harness migration sets its default privileges. So `redoubt_app` gets no access to it, and tests check that.
+
+**Grants** run as `redoubt_owner`, in the migrations. The pack's grants run in the pack migration, **after** the views exist, because `GRANT ... ON ALL TABLES` covers only tables that already exist:
+
+```sql
+revoke all on schema public from public;
+grant usage on schema public to redoubt_app, redoubt_maint;
+alter default privileges for role redoubt_owner in schema public
+  grant select, insert, update, delete on tables to redoubt_app;
+alter default privileges for role redoubt_owner in schema public
+  grant usage on sequences to redoubt_app;          -- serial columns need this; identity columns do not
+
+-- after the harness tables exist:
+revoke update, delete on write_log, memory_change from redoubt_app;   -- the audit logs are append-only
+grant select on memory_entry to redoubt_maint;
+grant update (status, content, deleted_at) on memory_entry to redoubt_maint;
+grant insert on memory_change to redoubt_maint;
+
+-- pack migration, after create view:
+grant usage on schema ask to redoubt_ask;
+grant select on all tables in schema ask to redoubt_ask;      -- views count as tables here
+alter default privileges for role redoubt_owner in schema ask grant select on tables to redoubt_ask;
+```
+
+Every `alter role ... set` on `redoubt_ask` except `temp_file_limit` is a default the role can change for itself with `set_config`. They are defence in depth. The grants are the boundary, and section 6 adds controls the SQL cannot turn off. The Postgres container also gets a memory limit in `compose.yaml` as a backstop.
 
 The views run with the view owner's rights, so `redoubt_ask` can read through `ask.transactions` without any grant on `txn` itself.
 

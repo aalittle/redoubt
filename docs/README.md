@@ -22,3 +22,5 @@ Start with the PRD, then the architecture, then the technical design.
 | [0004](adr/0004-household-auth-stand-in.md) | Household auth stand-in |
 | [0005](adr/0005-agents-over-domain-packs.md) | Agents are declared specs on top of domain packs |
 | [0006](adr/0006-local-classifier-tier.md) | A local classifier tier for categorization |
+| [0007](adr/0007-packs-found-through-entry-points.md) | The harness finds packs through entry points |
+| [0008](adr/0008-role-passwords-as-scram-verifiers.md) | Role passwords reach Postgres only as SCRAM verifiers |
