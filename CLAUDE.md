@@ -4,6 +4,27 @@ A local, privacy-first agent harness in Python. The harness is the foundation; d
 
 Read before changing anything: `docs/architecture.md`, `docs/technical-design.md`, and the ADRs in `docs/adr/`. The PRD is `docs/prd.md`.
 
+## How we work
+
+Every task goes **issue → branch → pull request → review → merge**. Nothing lands on `main` directly.
+
+1. **One issue per task.** Before starting work, open a GitHub issue using the template in `.github/ISSUE_TEMPLATE/task.md`. A well-written issue says why the work matters, what changes, what is out of scope, and has a "Done when" checklist someone else could verify. Link the design section or ADR it implements. Use a `week-N` label for planned work.
+2. **One branch per issue**, named `<type>/<issue>-<short-slug>`, e.g. `feat/7-query-isolation`, `docs/1-issue-pr-workflow`. Types: `feat`, `fix`, `docs`, `test`, `chore`, `spike`.
+3. **One pull request per issue**, using `.github/pull_request_template.md`. The body says `Closes #<issue>` so merging closes the issue. Keep PRs small enough to review in one sitting; split the issue if not.
+4. **Review before merge.** Andrew reviews and merges every PR. Before asking for review, Claude runs an adversarial self-review (fresh reviewer for security boundaries or published metrics) and lists in the PR what was and was not verified. All checks (`ruff`, `pyright`, `pytest`) pass.
+5. **Close the loop.** Merging closes the issue. Work found along the way becomes a new issue, not scope creep in the current PR.
+
+## Documentation layout
+
+All documentation lives in `docs/`. `docs/README.md` is the index; update it when adding a doc.
+
+- `docs/prd.md`: the product requirements. Changes to scope go here (or in `docs/prd-questions.md` with the decision).
+- `docs/technical-design.md`: the technical design. Keep it true to the code; a PR that changes behaviour updates it.
+- `docs/architecture.md`: processes, trust boundaries, package layout.
+- `docs/adr/NNNN-short-title.md`: one architecture decision record per decision, numbered in order, never renumbered. A reversed decision gets a new ADR that supersedes the old one.
+- `docs/reviews/`: design and security review logs.
+- `docs/spikes/`: spike results with numbers.
+
 ## Rules that must never break
 
 1. **Nothing in `src/redoubt/` imports from `examples/`, and packs don't import each other.** No domain knowledge in the harness. Agents are `AgentSpec`s on top of one pack (ADR 0005). `tests/test_harness_boundary.py` enforces the import rules.
