@@ -533,13 +533,19 @@ The R7B template (read from `mlx-community/c4ai-command-r7b-12-2024-4bit`, `toke
 | `tc.function.arguments \| tojson` | v2 `arguments` is already a JSON string, so it is encoded twice | Parse `arguments` into a dict first |
 | `{{ message.content }}` for assistant text | v2 content is a list, rendered as a Python list repr | Join text parts into one string |
 | `"text": "{{ tool_msg.content }}"`, inside a quoted JSON string, unescaped | A `"` or newline in a merchant name breaks out of the string | `json.dumps` the result, then insert it without the outer quotes |
+| `"description": "{{ tool description }}"`, also unescaped | A `"` in a description breaks the tool list JSON | Escape it the same way |
+| `{{ message.tool_plan }}` | A missing plan renders as the word `None` | Use an empty string |
 | Renders a tool's `parameters.properties` only | The `required` list is dropped; the model never sees which arguments are mandatory | Mention required arguments in the tool description; validate anyway |
 | Tool results go in a system-token turn | Not a separate "documents" section, despite what v2 implies | Rely on sanitizing, not on placement |
 | System messages render under "Developer Preamble", which the template says takes precedence over everything | Anything placed there gets top priority | Put only harness-written instructions there. Never memory or data. |
 
 So the MLX provider has an explicit `v2_to_template()` function, with **golden-prompt tests** in week 1: fixed v2 input, exact expected rendered text. The spike must run through this translator, or its accuracy numbers measure translation bugs instead of the model.
 
-Model output looks like `<|START_ACTION|>[{"tool_call_id": "0", "tool_name": "...", "parameters": {...}}]<|END_ACTION|>` or a response block. The parser maps each entry to a v2 `ToolCall`, assigning its own ids (`call_<run>_<n>`) rather than trusting the model's.
+Model output looks like `<|START_ACTION|>[{"tool_call_id": "0", "tool_name": "...", "parameters": {...}}]<|END_ACTION|>` or a response block. The parser maps each entry to a v2 `ToolCall`, assigning its own ids (`<prefix>_<n>`, with a prefix unique per model call) rather than trusting the model's.
+
+**The parser is strict.** A reply must contain exactly the expected control tokens in the expected order, with nothing outside the blocks. So a second action block, an action hidden in a text response, or a control token inside a SQL string is rejected rather than half understood. Failures raise `ModelOutputError` with a stable `reason` code for the trace, and the loop's one-repair rule (section 3) handles them. The token pattern must cover every added token in the vocabulary (41 for R7B, in three shapes, including `<|USER_0_TOKEN|>` and `<BOS_TOKEN>`); a test checks it against the real tokenizer.
+
+The code is `src/redoubt/providers/r7b_template.py`. It imports no MLX, so its unit tests run anywhere; the golden tests need only the tokenizer files and skip without them. Rendering always passes `chat_template="tool_use"` so the same template is used with or without tools.
 
 If tool calls are unreliable, the fallback is constrained decoding: mlx-lm accepts logits processors, and a JSON-schema grammar (via `outlines` or `llguidance`) forces output to match the tool-call schema. That is one more dependency and needs measuring for speed. On the API path, Cohere v2 does not allow `response_format` together with `tools`; use `strict_tools: true` instead.
 
