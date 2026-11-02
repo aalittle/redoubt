@@ -51,8 +51,8 @@ def parse_body(body: bytes, profile: ImportProfile) -> list[ParsedRow]:
     return rows
 
 
-def verified_body(data: bytes) -> bytes:
-    verified = verify(data, KEY)
+def verified_body(data: bytes, profile: ImportProfile) -> bytes:
+    verified = verify(data, KEY, expected_profile=profile.name)
     assert verified is not None
     return verified.body
 
@@ -65,4 +65,4 @@ def parsed_account(
     today: date = TODAY,
 ) -> list[ParsedRow]:
     files = build_files(seed, today, KEY)
-    return parse_body(verified_body(files[f"{variant}/{account}.csv"]), profile)
+    return parse_body(verified_body(files[f"{variant}/{account}.csv"], profile), profile)

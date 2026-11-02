@@ -46,7 +46,6 @@ class Txn:
     status: str = "posted"
     # Ground truth for the training file. Never written to the bank-format CSVs.
     category: str | None = None
-    is_transfer: bool = False
 
 
 def history_months(today: date) -> list[tuple[int, int]]:
@@ -74,7 +73,7 @@ def _noisy(rng: random.Random, name: str) -> str:
         name,
         f"{name} #{store}",
         f"POS PURCHASE {name}",
-        f"{name} {town} NS",
+        f"{name} {town}",
         f"{squashed[:14]}*{ref}",
         f"SQ *{name}",
         name.title(),
@@ -109,7 +108,7 @@ def _monthly_bills(seed: int, months: list[tuple[int, int]]) -> list[Txn]:
                 category="Subscriptions",
             ),
             Txn(VISA, date(year, month, 16), -1099, f"{MUSIC}*RENEWAL", category="Subscriptions"),
-            Txn(SAVINGS, date(year, month, 28), rng.randint(300, 900), "INTEREST PAID"),
+            Txn(SAVINGS, date(year, month, 28), rng.randint(101, 299), "INTEREST PAID"),
         ]
     return rows
 
@@ -166,7 +165,15 @@ def _refunds(seed: int, purchases: list[Txn]) -> list[Txn]:
     return refunds
 
 
-def _transfers(seed: int, months: list[tuple[int, int]]) -> list[Txn]:
+def _two_sided(out: Txn, money_in: Txn, today: date) -> list[Txn]:
+    """Both sides of a transfer, or neither if one side would land after `today`.
+
+    Otherwise a run whose `today` falls between the two dates would turn a transfer into spending.
+    """
+    return [out, money_in] if max(out.posted_on, money_in.posted_on) <= today else []
+
+
+def _transfers(seed: int, months: list[tuple[int, int]], today: date) -> list[Txn]:
     """Two-sided transfers, one that is one-sided, and one pair of the same amount.
 
     The last two exist because the importer must leave them unpaired (technical-design section 2).
@@ -174,35 +181,30 @@ def _transfers(seed: int, months: list[tuple[int, int]]) -> list[Txn]:
     rng = _stream(seed, "transfers")
     rows: list[Txn] = []
     for year, month in months:
-        rows += [
-            Txn(CHEQUING, date(year, month, 2), -50000, "TRANSFER TO SAVINGS", is_transfer=True),
+        rows += _two_sided(
+            Txn(CHEQUING, date(year, month, 2), -50000, "TRANSFER TO SAVINGS"),
             Txn(
                 SAVINGS,
                 date(year, month, 2 + rng.randint(0, 1)),
                 50000,
                 "TRANSFER FROM CHEQUING",
-                is_transfer=True,
             ),
-        ]
+            today,
+        )
         payment = -rng.randint(90000, 180000)
-        rows += [
-            Txn(CHEQUING, date(year, month, 20), payment, "VISA PAYMENT", is_transfer=True),
-            Txn(
-                VISA,
-                date(year, month, 20 + rng.randint(0, 2)),
-                -payment,
-                "PAYMENT THANK YOU",
-                is_transfer=True,
-            ),
-        ]
+        rows += _two_sided(
+            Txn(CHEQUING, date(year, month, 20), payment, "VISA PAYMENT"),
+            Txn(VISA, date(year, month, 20 + rng.randint(0, 2)), -payment, "PAYMENT THANK YOU"),
+            today,
+        )
 
     # Same amount, adjacent days, so nothing tells the importer which outflow matches which inflow.
     year, month = months[5]
     rows += [
-        Txn(CHEQUING, date(year, month, 10), -20000, "TRANSFER TO SAVINGS", is_transfer=True),
-        Txn(CHEQUING, date(year, month, 11), -20000, "TRANSFER TO SAVINGS", is_transfer=True),
-        Txn(SAVINGS, date(year, month, 10), 20000, "TRANSFER FROM CHEQUING", is_transfer=True),
-        Txn(SAVINGS, date(year, month, 11), 20000, "TRANSFER FROM CHEQUING", is_transfer=True),
+        Txn(CHEQUING, date(year, month, 10), -20000, "TRANSFER TO SAVINGS"),
+        Txn(CHEQUING, date(year, month, 11), -20000, "TRANSFER TO SAVINGS"),
+        Txn(SAVINGS, date(year, month, 10), 20000, "TRANSFER FROM CHEQUING"),
+        Txn(SAVINGS, date(year, month, 11), 20000, "TRANSFER FROM CHEQUING"),
     ]
     # Money sent to an account nobody imported: no other side exists.
     for month_index in (2, 8):
@@ -253,13 +255,12 @@ def _sorted_in_window(rows: list[Txn], today: date) -> list[Txn]:
 
 def build_clean(seed: int, today: date) -> list[Txn]:
     months = history_months(today)
-    purchases = _purchases(seed, months)
+    purchases = [*_purchases(seed, months), *_travel(seed, months)]
     rows = [
         *_monthly_bills(seed, months),
         *purchases,
-        *_travel(seed, months),
         *_refunds(seed, purchases),
-        *_transfers(seed, months),
+        *_transfers(seed, months, today),
         *_pending_pairs(seed, months),
         *_still_pending(seed, today),
         *_same_day_duplicates(months),

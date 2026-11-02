@@ -4,6 +4,7 @@
 key gets its own subkey, so a value signed for one purpose can never verify for another.
 """
 
+import contextlib
 import hashlib
 import hmac
 import os
@@ -25,15 +26,8 @@ def load_or_create_key(path: Path | None = None) -> bytes:
     """
     key_path = path if path is not None else default_key_path()
     key_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    try:
-        # O_EXCL fails if the file already exists, so two processes starting at once cannot both
-        # write a key and leave one of them holding a key that is no longer on disk.
-        fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    except FileExistsError:
-        pass
-    else:
-        with os.fdopen(fd, "wb") as key_file:
-            key_file.write(secrets.token_bytes(KEY_BYTES))
+    if not key_path.exists():
+        _create_key(key_path)
 
     mode = stat.S_IMODE(key_path.stat().st_mode)
     if mode & 0o077:
@@ -42,6 +36,23 @@ def load_or_create_key(path: Path | None = None) -> bytes:
     if len(key) != KEY_BYTES:
         raise ValueError(f"{key_path} should hold {KEY_BYTES} bytes, found {len(key)}")
     return key
+
+
+def _create_key(key_path: Path) -> None:
+    """Write the whole key to a temporary file, then link it into place.
+
+    os.link is atomic and fails if the target exists. So a reader never sees a half-written key, a
+    crash cannot leave an empty one, and when two processes race they both end up with the winner's.
+    """
+    temp_path = key_path.with_name(f"{key_path.name}.{secrets.token_hex(8)}.tmp")
+    fd = os.open(temp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as key_file:
+            key_file.write(secrets.token_bytes(KEY_BYTES))
+        with contextlib.suppress(FileExistsError):
+            os.link(temp_path, key_path)
+    finally:
+        temp_path.unlink()
 
 
 def derive_key(master: bytes, label: str) -> bytes:

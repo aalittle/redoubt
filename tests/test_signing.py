@@ -1,6 +1,8 @@
 import hashlib
 import hmac
 import stat
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -20,6 +22,22 @@ def test_key_is_created_once_with_owner_only_access(tmp_path: Path) -> None:
 
 def test_two_machines_get_different_keys(tmp_path: Path) -> None:
     assert load_or_create_key(tmp_path / "a.key") != load_or_create_key(tmp_path / "b.key")
+
+
+def test_racing_first_uses_all_get_the_same_complete_key(tmp_path: Path) -> None:
+    # This catches a race only sometimes, so a pass does not prove there is none.
+    for round_number in range(30):
+        path = tmp_path / str(round_number) / "signing.key"
+        barrier = threading.Barrier(8)
+
+        def first_use(key_path: Path = path, gate: threading.Barrier = barrier) -> bytes:
+            gate.wait()
+            return load_or_create_key(key_path)
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            keys = list(pool.map(lambda _: first_use(), range(8)))
+        assert len(set(keys)) == 1
+        assert [item.name for item in path.parent.iterdir()] == ["signing.key"]
 
 
 def test_key_readable_by_others_is_refused(tmp_path: Path) -> None:

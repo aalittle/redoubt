@@ -107,6 +107,7 @@ def build_files(seed: int, today: date, master_key: bytes) -> dict[str, bytes]:
     )
     for path in ("training/labels.csv", "eval/injected_rows.json", "eval/heldout_merchants.csv"):
         body_hashes[path] = hashlib.sha256(files[path]).hexdigest()
+    # No data_origin here: this file is unsigned, so it must never decide that. Only verify() does.
     # Signatures differ by machine, so the manifest hashes the data without them. Two people on
     # two machines can compare manifests to confirm they hold the same data.
     files[MANIFEST] = _json_bytes(
@@ -116,7 +117,7 @@ def build_files(seed: int, today: date, master_key: bytes) -> dict[str, bytes]:
                 for account, name, kind, profile in ACCOUNTS
             ],
             "body_sha256": body_hashes,
-            "household": {"data_origin": "synthetic", "name": HOUSEHOLD_NAME},
+            "household": {"name": HOUSEHOLD_NAME},
             "seed": seed,
             "today": today.isoformat(),
         }

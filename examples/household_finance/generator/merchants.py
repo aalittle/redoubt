@@ -1,7 +1,7 @@
 """Invented merchants the household shops at. These are the training merchants.
 
 Every name is made up. No real brands, real people's names, or real account numbers belong here.
-Merchants for the categorization eval live in `heldout.py` and must never appear in this file.
+Merchants kept back for the categorization eval live apart and must never appear in this file.
 """
 
 from dataclasses import dataclass
@@ -26,7 +26,7 @@ MUSIC = "TUNEWAVE AUDIO"
 INSURANCE = "STEADFAST MUTUAL INSURANCE"
 CASINO = "GOLDEN ANCHOR CASINO"
 
-# Each is bought from every month, on the Visa.
+# Bought from on the Visa, between min_per_month and max_per_month times each month.
 VISA_MERCHANTS = (
     Merchant("BRIGHT BASKET", "Groceries", 3000, 22000, 4, 6),
     Merchant("FARMHOUSE PANTRY", "Groceries", 1500, 9000, 2, 3),
@@ -47,5 +47,5 @@ TRAVEL_MERCHANTS = (
     Merchant("ANCHORAGE INN SUITES", "Travel", 15000, 45000, 0, 0),
 )
 
-# Words banks add around a merchant name. All invented, so they say nothing about a real place.
-TOWNS = ("PORT ELLIS", "CEDAR GLEN", "MILLBROOK FALLS")
+# Places banks add after a merchant name. Invented, though a real town could share a name.
+TOWNS = ("PORT ELLIS", "CEDAR GLEN", "TWIN HERON FALLS")

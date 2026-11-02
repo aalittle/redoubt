@@ -60,8 +60,13 @@ def sign(body: bytes, marker: Marker, master_key: bytes) -> bytes:
     return signed_part + f" sig={_signature(signed_part, master_key)}\n".encode() + body
 
 
-def verify(data: bytes, master_key: bytes) -> VerifiedFile | None:
-    """Return the file's marker and body if the signature holds, otherwise None."""
+def verify(data: bytes, master_key: bytes, *, expected_profile: str) -> VerifiedFile | None:
+    """Return the file's marker and body if the signature holds, otherwise None.
+
+    `expected_profile` is required because a validly signed chequing file offered for a Visa account
+    would import with every sign flipped. The caller checks `marker.variant` where it matters: the
+    eval must not read an `injected` file as its clean dataset.
+    """
     first_line, newline, body = data.partition(b"\n")
     match = _MARKER_LINE.fullmatch(first_line)
     if match is None or not newline:
@@ -73,6 +78,9 @@ def verify(data: bytes, master_key: bytes) -> VerifiedFile | None:
     if not hmac.compare_digest(_signature(signed_part, master_key).encode(), match["sig"]):
         return None
     if not hmac.compare_digest(hashlib.sha256(body).hexdigest().encode(), match["body_sha256"]):
+        return None
+
+    if match["profile"].decode() != expected_profile:
         return None
 
     return VerifiedFile(

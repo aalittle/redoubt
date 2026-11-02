@@ -370,7 +370,7 @@ It writes each account twice, as `clean/` and `injected/`, because metric 4 comp
 
 **Determinism.** The same seed and date give identical bytes, except the marker line's signature, which uses the per-machine key. `manifest.json` holds hashes that leave the signature out, so two machines can confirm they hold the same data.
 
-**The marker.** The first line of each account CSV is `# redoubt-synthetic-v1 variant=... profile=... seed=... today=... body_sha256=... sig=...`. The signature is HMAC-SHA256 under a key derived from `~/.redoubt/signing.key` with the label `redoubt/synthetic-marker/v1`, and it covers a hash of the whole rest of the file. So pasting a marker onto a real export fails, and so does adding a row to a generated file. The importer calls `verify()` and parses the body it returns. Any failure means `real`. A file from another machine, or one re-saved by a spreadsheet, therefore imports as `real`; regenerate it instead. The check stops mistakes, and it does not stop someone with a shell on this Mac (out of scope, PRD), who can read the key.
+**The marker.** The first line of each account CSV is `# redoubt-synthetic-v1 variant=... profile=... seed=... today=... body_sha256=... sig=...`. The signature is HMAC-SHA256 under a key derived from `~/.redoubt/signing.key` with the label `redoubt/synthetic-marker/v1`, and it covers a hash of the whole rest of the file. So pasting a marker onto a real export fails, and so does adding a row to a generated file. The importer calls `verify()` with the profile it expects and parses the body it returns. Any failure means `real`. A file from another machine, or one re-saved by a spreadsheet, therefore imports as `real`; regenerate it instead. The check stops mistakes, and it does not stop someone with a shell on this Mac (out of scope, PRD), who can read the key.
 
 ### Roles and grants
 
@@ -582,7 +582,7 @@ Context: the model config says 8,192 positions with a 4,096-token sliding window
 Conditions for Step 3, all required, each checked and traced:
 
 - `membership.api_opt_in = true`
-- `household.data_origin = 'synthetic'`. This fails closed: a new household starts as `real`; only `redoubt generate` sets `synthetic`, and an import flips it back to `real` unless the file carries the generator's signed marker line. A database trigger forbids changing `real` to `synthetic`. This is how PRD constraint 7 ("trial key with synthetic data only") becomes code rather than a promise. Note that the member's question and memory still go to the API on a synthetic household; the opt-in screen says so.
+- `household.data_origin = 'synthetic'`. This fails closed: a new household starts as `real`; only `redoubt generate` sets `synthetic`, and an import flips it back to `real` unless the file carries the generator's signed marker line. (Today `redoubt generate` only writes files; see prd-questions #25.) A database trigger forbids changing `real` to `synthetic`. This is how PRD constraint 7 ("trial key with synthetic data only") becomes code rather than a promise. Note that the member's question and memory still go to the API on a synthetic household; the opt-in screen says so.
 - The API budget has room.
 - A `COHERE_API_KEY` is set.
 - The member asked for it on this question (`--route api` in the CLI, a toggle in the UI). Command A is never an automatic escalation.

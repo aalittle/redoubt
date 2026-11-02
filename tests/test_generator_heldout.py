@@ -81,17 +81,31 @@ def test_heldout_and_training_merchants_share_no_word() -> None:
 
 
 def test_no_source_file_names_a_heldout_merchant() -> None:
-    # This covers rules, prompts, taxonomies and seed data as they get added.
+    # This covers rules, prompts, taxonomies and seed data as they get added. Each merchant's first
+    # word is distinctive, and a rule would usually use it alone (`contains "MOSSGROVE"`).
     offenders: list[str] = []
     for root in ("src", "examples", "spikes"):
         for path in (REPO_ROOT / root).rglob("*"):
             if not path.is_file() or path.suffix not in SCAN_SUFFIXES or path == HELDOUT_SOURCE:
                 continue
-            text = path.read_text(errors="replace").casefold()
+            squashed = _squash(path.read_text(errors="replace"))
             for merchant in HELDOUT_MERCHANTS:
-                if merchant.name.casefold() in text:
+                if _squash(merchant.name.split()[0]) in squashed:
                     offenders.append(f"{path.relative_to(REPO_ROOT)}: {merchant.name}")
     assert not offenders
+
+
+def test_only_the_writer_refers_to_the_heldout_list() -> None:
+    # Text search, not imports: it also catches importlib, a re-export through the writer, and
+    # code reading the written CSV. The eval will be the one legitimate addition to this list.
+    allowed = {HELDOUT_SOURCE, HELDOUT_SOURCE.with_name("writer.py")}
+    found = [
+        str(path.relative_to(REPO_ROOT))
+        for root in ("src", "examples")
+        for path in (REPO_ROOT / root).rglob("*.py")
+        if path not in allowed and re.search(r"heldout", path.read_text(), re.IGNORECASE)
+    ]
+    assert not found
 
 
 def test_only_the_writer_imports_the_heldout_module() -> None:
