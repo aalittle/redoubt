@@ -342,13 +342,24 @@ create view ask.transactions as
   select t.id, t.posted_on, (t.amount_cents / 100.0)::numeric(12,2) as amount,
          t.status, t.norm_description as description, c.name as category,
          a.name as account, a.kind as account_kind,
-         (t.transfer_pair_id is not null) as is_transfer
+         (t.transfer_pair_id is not null) as is_transfer,
+         -- Helper columns from the R7B spike (#18, finance migration 0002). The model was measured
+         -- with these, and gets signs and date ranges wrong more often without them.
+         extract(year from t.posted_on)::int as year,
+         to_char(t.posted_on, 'YYYY-MM') as month,        -- '2026-08'
+         to_char(t.posted_on, 'YYYY') || '-Q' || to_char(t.posted_on, 'Q') as quarter,  -- '2026-Q3'
+         case when t.transfer_pair_id is not null or c.name is not distinct from 'Income' then 0
+              else (-t.amount_cents / 100.0)::numeric(12,2) end as spend   -- purchases +, refunds -
   from txn t
   join account a on a.id = t.account_id
   left join category c on c.id = t.category_id
   where t.superseded_by is null;               -- a pending row replaced by its posted version is hidden
 create view ask.categories as select id, name, parent_id from category;
 ```
+
+`spend` counts a transfer with no other side (money sent to an account nobody imported) as spending, because the money left the household.
+
+Until CSV import lands (#13), `redoubt demo-load` fills an empty database with the generator's clean household, created as `synthetic`. It refuses if any household exists, so it cannot mix with real data. It pairs transfers and supersedes pending rows from what the generator built, more simply than the importer will: the generator's deliberately ambiguous same-amount pair gets paired here, and the importer must leave it.
 
 Sign convention note: the PRD says "refunds are negative amounts". That only works if spending is positive. Most bank CSVs show money out as negative. **This design uses bank convention: money out is negative, refunds and income are positive.** The view could flip it if you prefer. Either way, pick one and put it in an ADR, because every gold SQL answer depends on it. (See prd-questions.md.)
 
@@ -611,6 +622,8 @@ So the MLX provider has an explicit `v2_to_template()` function, with **golden-p
 Model output looks like `<|START_ACTION|>[{"tool_call_id": "0", "tool_name": "...", "parameters": {...}}]<|END_ACTION|>` or a response block. The parser maps each entry to a v2 `ToolCall`, assigning its own ids (`<prefix>_<n>`, with a prefix unique per model call) rather than trusting the model's.
 
 **The parser is strict.** A reply must contain exactly the expected control tokens in the expected order, with nothing outside the blocks. So a second action block, an action hidden in a text response, or a control token inside a SQL string is rejected rather than half understood. Failures raise `ModelOutputError` with a stable `reason` code for the trace, and the loop's one-repair rule (section 3) handles them. The token pattern must cover every added token in the vocabulary (41 for R7B, in three shapes, including `<|USER_0_TOKEN|>` and `<BOS_TOKEN>`); a test checks it against the real tokenizer.
+
+The provider is `src/redoubt/providers/mlx_local.py` (`MlxProvider`). It loads the model on first use, behind one lock, because MLX streams belong to one thread and one model fits in memory. Generation sits behind a small `Backend` protocol, so tests use a fake and the module imports on Linux. `timeout_seconds` is checked between tokens, so a run overshoots by about one token (about 50 ms). Load and generation failures raise `ProviderError`; unparseable replies raise `ModelOutputError`.
 
 The code is `src/redoubt/providers/r7b_template.py`. It imports no MLX, so its unit tests run anywhere; the golden tests need only the tokenizer files and skip without them. Rendering always passes `chat_template="tool_use"` so the same template is used with or without tools.
 

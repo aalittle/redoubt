@@ -22,6 +22,7 @@ redoubt = "redoubt.cli:main"
 # How the harness finds pack commands without importing the pack.
 [project.entry-points."redoubt.commands"]
 generate = "household_finance.generator.command:configure"
+demo-load = "household_finance.demo:configure"
 
 # How the harness finds packs without importing them by name. See src/redoubt/db/packs.py.
 [project.entry-points."redoubt.packs"]
