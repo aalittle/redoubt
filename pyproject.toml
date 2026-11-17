@@ -22,10 +22,15 @@ redoubt = "redoubt.cli:main"
 # How the harness finds pack commands without importing the pack.
 [project.entry-points."redoubt.commands"]
 generate = "household_finance.generator.command:configure"
+demo-data = "household_finance.demo_data:configure"
 
 # How the harness finds packs without importing them by name. See src/redoubt/db/packs.py.
 [project.entry-points."redoubt.packs"]
 household_finance = "household_finance.pack:DB"
+
+# Each pack's tools and agents, built per run around the harness's query path. See ADR 0012.
+[project.entry-points."redoubt.pack_runtimes"]
+household_finance = "household_finance.pack:runtime_spec"
 
 [build-system]
 requires = ["hatchling"]

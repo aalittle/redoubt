@@ -6,15 +6,16 @@ The harness is the product. It shows how an agent's memory, identity, model rout
 
 ## Status
 
-Early development. The pieces below exist and are tested, but nothing answers a question end to end yet.
+Early development. One question can run end to end on a small hand-made household, as below; the rest is in pieces.
 
 | Works today | Not yet |
 |---|---|
-| The agent loop: tools, limits, the one-repair rule, a trace for every run | `redoubt ask`, the first end-to-end question (#9) |
+| The agent loop: tools, limits, the one-repair rule, a trace for every run | `redoubt ask --as <member>` |
 | Database setup: roles, grants, migrations, an audit after each migration | CSV import of real or synthetic exports (#13) |
 | Query isolation: the only path for model-written SQL | Identity, capability tokens, approvals, memory |
 | `sanitize()`: one path for every string bound for the model | Routing, budgets, the eval suite, the web UI |
 | A deterministic synthetic household generator | The code-execution sandbox |
+| `redoubt ask` and `redoubt trace` on the hand-made household | |
 
 **Accuracy is the open question.** On questions written independently of the prompt, the local model wrote correct SQL for 4 of 12. See [docs/spikes/r7b.md](docs/spikes/r7b.md). Don't rely on its answers about real money.
 
@@ -58,7 +59,22 @@ You need an Apple Silicon Mac, [uv](https://docs.astral.sh/uv/), and a Docker ru
    uv run redoubt generate --out data/synthetic
    ```
 
-6. **Run the checks.**
+6. **Ask a question.** Load the small hand-made household (fictional, Nov 2025 to Oct 2026) into the empty database, then ask. This needs the local model (below).
+
+   ```bash
+   uv run redoubt demo-data
+   uv run redoubt ask "What did I spend on groceries in Q3?"
+   ```
+
+   It prints a run id, the number from the query result (never from the model's prose), the SQL, and the rows. To read that run's trace as plain text:
+
+   ```bash
+   uv run redoubt trace <run_id>
+   ```
+
+   Traces are written under `traces/`, or `REDOUBT_TRACE_DIR`. If Postgres is not running, `ask` says so, exits non-zero, and still writes a trace.
+
+7. **Run the checks.**
 
    ```bash
    uv run pytest
@@ -72,7 +88,7 @@ You need an Apple Silicon Mac, [uv](https://docs.astral.sh/uv/), and a Docker ru
 
 ### The local model (optional for now)
 
-Only the model tests need it, and they skip without it. The model is Command R7B, 4-bit, about 4.5 GB, stored outside the repo in `~/.redoubt/models/`. A prepare script is planned (#14); until then, see [docs/spikes/r7b.md](docs/spikes/r7b.md) for the download.
+`redoubt ask` and the model tests need it; the tests skip without it. The model is Command R7B, 4-bit, about 4.5 GB, stored outside the repo in `~/.redoubt/models/`. A prepare script is planned (#14); until then, see [docs/spikes/r7b.md](docs/spikes/r7b.md) for the download.
 
 **Licence:** Command R7B's weights are under CC-BY-NC 4.0 plus Cohere's acceptable use policy. You may not use them commercially.
 

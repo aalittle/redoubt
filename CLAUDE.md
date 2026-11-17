@@ -54,6 +54,9 @@ The harness runs natively on the Mac (MLX needs Metal). `compose.yaml` runs Post
 uv sync
 docker compose up -d
 uv run redoubt db setup     # roles, database, migrations; safe to repeat
+uv run redoubt demo-data    # the hand-made household, into an empty database
+uv run redoubt ask "What did I spend on groceries in Q3?"   # number, SQL, rows, run id
+uv run redoubt trace <run_id>   # one run's trace as plain text
 uv run pytest               # database tests skip without Postgres; REDOUBT_REQUIRE_DB=1 makes that a failure
 uv run ruff check . && uv run ruff format --check .
 uv run pyright

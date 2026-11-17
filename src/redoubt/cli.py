@@ -7,6 +7,7 @@ from importlib.metadata import entry_points
 
 import psycopg
 
+from redoubt import ask, trace_view
 from redoubt.db.audit import AuditError, audit_database
 from redoubt.db.bootstrap import BootstrapError, bootstrap
 from redoubt.db.migrate import MigrationError, run_migrations
@@ -26,6 +27,9 @@ def build_parser() -> argparse.ArgumentParser:
         "migrate", help="apply new migrations and audit the result (runs as redoubt_owner)"
     )
     db_commands.add_parser("setup", help="bootstrap, then migrate: a fresh database in one command")
+
+    ask.configure(commands.add_parser("ask", help="ask one question; prints the number, SQL, rows"))
+    trace_view.configure(commands.add_parser("trace", help="show one run's trace as plain text"))
 
     # The harness may not import a pack, so packs add commands through installed entry points.
     # A pack command named like a built-in one makes argparse raise, rather than silently win.
