@@ -125,7 +125,8 @@ class InjectionCheck(_Event):
     type: Literal["injection_check"] = "injection_check"
     call_id: str
     fields_checked: int
-    flagged: list[dict[str, str]]
+    neutralized: int = 0  # fields sanitize() changed. Not flagged: the data still went through.
+    flagged: list[dict[str, str]] = Field(default_factory=lambda: [])
 
 
 class Blocked(_Event):
