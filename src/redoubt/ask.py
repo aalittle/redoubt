@@ -86,12 +86,16 @@ def run_question(
 
 
 def _table_lines(table: Table) -> list[str]:
+    """The rows, every line indented, so nothing from the data or the SQL's column names can start
+    a line at the margin, where the harness's own labels are."""
+    if not table.rows:
+        return ["  No rows."]
     if len(table.columns) == 1 and len(table.rows) == 1:
-        return [f"Answer: {_cell(table.rows[0][0])}"]
-    lines = [" | ".join(one_line(name) for name in table.columns)]
-    lines += [" | ".join(_cell(value) for value in row) for row in table.rows[:MAX_ROWS_SHOWN]]
+        return [f"  {_cell(table.rows[0][0])}"]
+    lines = ["  " + " | ".join(one_line(name) for name in table.columns)]
+    lines += ["  " + " | ".join(_cell(v) for v in row) for row in table.rows[:MAX_ROWS_SHOWN]]
     if len(table.rows) > MAX_ROWS_SHOWN:
-        lines.append(f"... {len(table.rows) - MAX_ROWS_SHOWN} more rows not shown")
+        lines.append(f"  ... {len(table.rows) - MAX_ROWS_SHOWN} more rows not shown")
     return lines
 
 
@@ -109,22 +113,31 @@ def _cell(value: str | None) -> str:
 
 
 def report(result: RunResult, path: Path, out: TextIO, err: TextIO) -> int:
-    """Print the outcome. Exit 0 only when the run answered from at least one database result:
-    a model answer with no data behind it is not an answer about money."""
-    tables = [(outcome.summary, outcome) for _, outcome in result.results if outcome.table]
-    if result.stop_reason == "answered" and tables:
-        sql, outcome = tables[-1]
-        assert outcome.table is not None
-        for line in _table_lines(outcome.table):
-            print(line, file=out)
-        if outcome.truncated:
-            print("(the result was cut short; the total may be incomplete)", file=out)
-        print(f"\nSQL: {one_line(sql)}", file=out)
-        print(f"\nThe model's summary (not checked): {one_line(result.answer or '')}", file=out)
+    """Print the outcome. Exit 0 only when the run answered and its last tool call returned rows.
+
+    An answer with no data behind it, or one given after the last query failed, is not an answer
+    about money: the rows shown would not be the ones the model's words rest on. Every successful
+    table is shown, in order, so a question answered with two queries shows both.
+    """
+    last = result.outcomes[-1] if result.outcomes else None
+    if result.stop_reason == "answered" and last is not None and last.result is not None:
+        tables = [o.result for o in result.outcomes if o.result is not None and o.result.table]
+        for number, outcome in enumerate(tables, start=1):
+            assert outcome.table is not None
+            label = "Answer, from the database" if len(tables) == 1 else f"Result {number}"
+            print(f"{label}:", file=out)
+            for line in _table_lines(outcome.table):
+                print(line, file=out)
+            if outcome.truncated:
+                print("  (cut short: a total over these rows may be incomplete)", file=out)
+            print(f"SQL:\n  {one_line(outcome.summary)}\n", file=out)
+        print(f"The model's summary (not checked):\n  {one_line(result.answer or '')}", file=out)
         print(f"\nTrace: {result.run_id}", file=out)
         return 0
 
-    if result.stop_reason == "answered":
+    if last is not None and last.error is not None:
+        reason = f"the last query failed: {last.error}"
+    elif result.stop_reason == "answered":
         reason = "the model answered without a database result, so there is no answer to show"
     else:
         reason = result.error or result.stop_reason
@@ -157,7 +170,7 @@ def show_trace(root: Path, run_id: str, out: TextIO = sys.stdout, err: TextIO = 
         return 1
     try:
         events = read_trace(path)
-    except ValueError as error:
+    except (OSError, ValueError) as error:
         print(f"error: {path} is not a valid trace: {type(error).__name__}", file=err)
         return 1
     for event in events:

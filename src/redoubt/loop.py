@@ -103,6 +103,15 @@ class MemoryNote:
     text: str
 
 
+@dataclass(frozen=True)
+class ToolOutcome:
+    """One non-sensitive tool call, in the order it ran: a result, or the error the model saw."""
+
+    tool: str
+    result: ToolResult | None = None
+    error: str | None = None
+
+
 @dataclass
 class RunResult:
     run_id: UUID
@@ -110,9 +119,9 @@ class RunResult:
     answer: str | None = None
     error: str | None = None
     proposals: list[Proposal] = field(default_factory=lambda: [])
-    # Successful results of non-sensitive tools, in order, so the caller can show the person the
-    # data itself rather than the model's account of it.
-    results: list[tuple[str, ToolResult]] = field(default_factory=lambda: [])
+    # Every non-sensitive tool call's outcome, in order, so the caller can show the person the data
+    # itself rather than the model's account of it, and can tell when the last call failed.
+    outcomes: list[ToolOutcome] = field(default_factory=lambda: [])
     steps: int = 0
     tool_calls: int = 0
 
@@ -343,6 +352,8 @@ class _Run:
             message = _short(str(exc))
             recorded = "ToolError" if tool.sensitive else message
             self.trace.emit(ToolResultEvent, call_id=call.id, ok=False, error=recorded)
+            if not tool.sensitive:
+                self.result.outcomes.append(ToolOutcome(name, error=message))
             if self.tool_failures[name] >= 2:
                 raise _Stop("error", f"tool {name} failed twice: {recorded}") from exc
             return self.document(call.id, {"error": message}, private=tool.sensitive)
@@ -377,7 +388,7 @@ class _Run:
             duration_ms=duration_ms,
         )
         if not tool.sensitive:  # only after the trace has it
-            self.result.results.append((tool.name, outcome))
+            self.result.outcomes.append(ToolOutcome(tool.name, result=outcome))
         return message
 
     def record_proposal(
@@ -688,4 +699,4 @@ def _finish(run: _Run) -> None:
         result.error = f"the trace could not be written: {type(exc).__name__}"
         result.answer = None
         result.proposals = []
-        result.results = []
+        result.outcomes = []

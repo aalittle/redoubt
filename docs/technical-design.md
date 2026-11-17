@@ -477,9 +477,11 @@ The views run with the view owner's rights, so `redoubt_ask` can read through `a
 
 ### What `redoubt ask` prints (week 1)
 
-The answer comes from the rows, never from the model's prose. The CLI prints the last successful table any tool returned in the run (`ToolResult.table`, which the model never sees), then the SQL, then the model's text labelled "not checked". A one-row, one-column result prints as `Answer: <value>`. Exit code 0 needs both a run that answered and at least one table; a model answer with no data behind it exits 1, as does any stop other than `answered`.
+The answer comes from the rows, never from the model's prose. The CLI prints every table a tool returned in the run (`ToolResult.table`, which the model never sees), each with its SQL, then the model's text labelled "not checked". Exit code 0 needs a run that answered **and** whose last tool call succeeded. If the last query failed, its error is printed and the exit code is 1, even when an earlier query worked and the model answered anyway: those rows would not be the ones its words rest on. An answer with no query behind it also exits 1.
 
-Every printed value goes through `strip_controls` and then has line breaks shown as `\n`, so a merchant name or model text cannot print a fake `Answer:` line. `redoubt trace <run_id>` prints one line per event the same way; the run id is parsed as a UUID before it touches a path.
+"From the database" means grounded in the SQL shown, not in the question. The model writes the SQL, so `SELECT 1234` prints 1234. The SQL line is the person's check, and the eval suite (section 7) measures how often the SQL is wrong.
+
+The harness's own labels are the only text at the left margin. Rows, column names (which the model picks with `AS`), SQL, and model text are indented, pass through `strip_controls`, and have line breaks shown as `\n`. So nothing in the data can print a fake answer line. `redoubt trace <run_id>` prints one line per event the same way, and parses the run id as a UUID before it touches a path.
 
 Week 1 has no identity. Every run is an owner with fixed placeholder session and membership ids, and a stand-in authorizer allows read tools only. Capability tokens replace it in week 2.
 

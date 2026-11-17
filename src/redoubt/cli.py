@@ -74,7 +74,13 @@ def run_ask_command(question: str, agent_name: str | None) -> int:
     except (RegistryError, SettingsError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
-    result, path = run_question(question, agent, pack, MlxProvider(), trace_dir())
+    try:
+        result, path = run_question(question, agent, pack, MlxProvider(), trace_dir())
+    except OSError as error:  # the trace could not be created, so the run must not happen
+        print(
+            f"error: cannot write the trace under {trace_dir()}: {error.strerror}", file=sys.stderr
+        )
+        return 1
     return report(result, path, sys.stdout, sys.stderr)
 
 

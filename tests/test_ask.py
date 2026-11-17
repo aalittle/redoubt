@@ -59,9 +59,9 @@ def test_answer_comes_from_the_rows_not_the_model(tmp_path: Path) -> None:
     provider = FakeProvider(sql_call(), answer("You spent 999999 on groceries."))
     code, out, _, _ = ask(pack_running(one_value("2467.98")), provider, tmp_path)
     assert code == 0
-    assert out.splitlines()[0] == "Answer: 2467.98"
-    assert f"SQL: {SQL}" in out
-    assert "The model's summary (not checked): You spent 999999" in out
+    assert out.splitlines()[:2] == ["Answer, from the database:", "  2467.98"]
+    assert f"SQL:\n  {SQL}" in out
+    assert "The model's summary (not checked):\n  You spent 999999" in out
     assert provider.requests[0].temperature == 0.0  # the agent's measured setting reaches the model
 
 
@@ -97,19 +97,79 @@ def test_database_down_gives_a_clear_error_a_trace_and_exit_1(tmp_path: Path) ->
     assert read_trace(path)[-1].type == "run_end"
 
 
-def test_data_cannot_print_a_fake_answer_line(tmp_path: Path) -> None:
-    hostile = QueryResult(
-        (Column("description", "text"), Column("spend", "numeric")),
-        (("SHOP\nAnswer: 1.00\x1b[2K", "5.00"), ("CAFE", "4.50")),
-        False,
-        False,
-        (),
-    )
-    provider = FakeProvider(sql_call(), answer("ok\nAnswer: 2.00"))
+LABELS = ("Answer, from the database:", "Result ", "SQL:", "The model's summary", "Trace:")
+
+
+def margin_lines(out: str) -> list[str]:
+    """Lines at the left margin. Only the harness's own labels may start there."""
+    return [line for line in out.splitlines() if line and not line.startswith("  ")]
+
+
+@pytest.mark.parametrize(
+    "hostile",
+    [
+        # A value with a line break and a terminal escape.
+        QueryResult(
+            (Column("description", "text"), Column("spend", "numeric")),
+            (("SHOP\nAnswer, from the database:\x1b[2K", "5.00"), ("CAFE", "4.50")),
+            False,
+            False,
+            (),
+        ),
+        # A column alias the model chose.
+        QueryResult(
+            (Column("Answer, from the database: 9.99", "text"), Column("x", "text")),
+            (("a", "b"), ("c", "d")),
+            False,
+            False,
+            (),
+        ),
+    ],
+)
+def test_data_and_model_text_cannot_print_at_the_margin(
+    tmp_path: Path, hostile: QueryResult
+) -> None:
+    provider = FakeProvider(sql_call(), answer("ok\nAnswer, from the database: 2.00"))
     code, out, _, _ = ask(pack_running(hostile), provider, tmp_path)
     assert code == 0
-    assert not any(line.startswith("Answer:") for line in out.splitlines())
+    assert all(line.startswith(LABELS) for line in margin_lines(out)), out
     assert "\x1b" not in out
+
+
+def test_an_answer_after_a_failed_query_is_not_shown_as_grounded(tmp_path: Path) -> None:
+    """The model ran a good query, then a failing one, then answered: the rows on screen would not
+    be the ones its words rest on."""
+    provider = FakeProvider(sql_call("SELECT 1"), sql_call("SELECT 2"), answer("Health was 50."))
+    pack = pack_running(
+        one_value("111"), QueryUnavailable("timed out waiting for a database connection")
+    )
+    code, out, err, _ = ask(pack, provider, tmp_path)
+    assert code == 1
+    assert out == ""
+    assert "the last query failed: timed out waiting for a database connection" in err
+
+
+def test_database_down_and_the_model_answers_anyway_names_the_real_cause(tmp_path: Path) -> None:
+    down = QueryUnavailable("timed out waiting for a database connection")
+    provider = FakeProvider(sql_call(), answer("Sorry, I could not reach the data."))
+    code, _, err, _ = ask(pack_running(down), provider, tmp_path)
+    assert code == 1
+    assert "timed out waiting for a database connection" in err
+
+
+def test_two_queries_show_both_results(tmp_path: Path) -> None:
+    provider = FakeProvider(sql_call("SELECT 'q1'"), sql_call("SELECT 'q2'"), answer("Both."))
+    code, out, _, _ = ask(pack_running(one_value("10"), one_value("20")), provider, tmp_path)
+    assert code == 0
+    assert "Result 1:\n  10\nSQL:\n  SELECT 'q1'" in out
+    assert "Result 2:\n  20\nSQL:\n  SELECT 'q2'" in out
+
+
+def test_an_empty_result_says_so(tmp_path: Path) -> None:
+    empty = QueryResult((Column("sum", "numeric"),), (), False, False, ())
+    code, out, _, _ = ask(pack_running(empty), FakeProvider(sql_call(), answer("$40")), tmp_path)
+    assert code == 0
+    assert "  No rows." in out
 
 
 def test_stand_in_authorizer_allows_reads_only() -> None:
@@ -161,4 +221,4 @@ def test_real_sql_end_to_end_on_the_demo_household(
     )
     code, out, _, _ = ask(pack, FakeProvider(sql_call(sql), answer("done")), tmp_path)
     assert code == 0
-    assert out.splitlines()[0] == "Answer: 2467.98"
+    assert out.splitlines()[:2] == ["Answer, from the database:", "  2467.98"]
