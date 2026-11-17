@@ -24,6 +24,7 @@ from redoubt.messages import (
     ToolSpec,
     UserMessage,
 )
+from redoubt.providers.base import ModelOutputError
 
 THINKING = ("<|START_THINKING|>", "<|END_THINKING|>")
 ACTION = ("<|START_ACTION|>", "<|END_ACTION|>")
@@ -48,16 +49,6 @@ _VALID_SEQUENCES: tuple[tuple[str, ...], ...] = (
 
 class TranslationError(ValueError):
     """The harness built a conversation the template cannot represent. A harness bug."""
-
-
-class ModelOutputError(ValueError):
-    """The model's reply could not be parsed. `reason` is a stable code for the trace."""
-
-    def __init__(self, reason: str, detail: str, raw: str) -> None:
-        super().__init__(f"{reason}: {detail}")
-        self.reason = reason
-        self.detail = detail
-        self.raw = raw
 
 
 @dataclass(frozen=True)
@@ -182,6 +173,11 @@ def _parse_action(body: str, call_id_prefix: str, raw: str) -> list[ToolCall]:
         raise ModelOutputError("bad_action_shape", str(exc), raw) from exc
     if not parsed:
         raise ModelOutputError("empty_action", "the action block lists no tool calls", raw)
+    # JSON escapes can hide a token from the check on the raw text, so look again after decoding.
+    for call in parsed:
+        decoded = call.tool_name + json.dumps(call.parameters, ensure_ascii=False)
+        if CONTROL_TOKEN.search(decoded):
+            raise ModelOutputError("bad_structure", "a control token inside a tool call", raw)
     return [
         ToolCall(
             id=f"{call_id_prefix}_{index}",

@@ -454,21 +454,25 @@ The model sees only the standard v2 part (`type`, `function.name`, `function.des
 
 ```python
 @dataclass(frozen=True)
-class Tool:
+class Tool[ArgsT: BaseModel]:
     name: str
     description: str
-    parameters: dict  # JSON Schema for arguments
-    effect: Effect  # "read" | "propose_write" | "exec"
-    scope: Scope  # "household" | "membership"  (membership = only the caller's own data)
-    roles: frozenset[Role]  # which roles may be granted a capability for it
-    handler: Callable[[ToolContext, dict], ToolResult]
+    args_model: type[ArgsT]   # a pydantic model; its JSON Schema is what the model sees
+    effect: Effect            # "read" | "propose_write" | "exec"
+    scope: Scope              # "household" | "membership"  (membership = only the caller's own data)
+    roles: frozenset[Role]    # which roles may be granted a capability for it
+    handler: Callable[[ToolContext, ArgsT], ToolResult | Proposal]
 ```
 
-Rules the registry enforces:
+Arguments are a pydantic model rather than a hand-written JSON Schema. The schema is generated from it, so the two can't drift, handlers receive checked and typed arguments, and no JSON Schema library is needed.
 
-- There is **no `write` effect available to tools.** A tool with side effects declares `propose_write` and its handler can only return a `Proposal`. Only `approvals.apply()` writes, and only after an approval. This is how "no implicit writes" is made structural rather than a promise.
-- Arguments are validated against `parameters` before the handler runs. Invalid arguments never reach the handler.
-- `ToolContext` carries the membership, session, a database handle of the right kind (ask role for read tools, none for propose tools), and the `MemoryStore` bound to the membership. The handler cannot choose a different membership.
+Rules the code enforces (`src/redoubt/tools.py`, `src/redoubt/loop.py`):
+
+- There is **no `write` effect available to tools**, checked at run time too, because Python doesn't check type hints when it runs. A `propose_write` handler must return a `Proposal` and any other handler must not. A handler that breaks this ends the run. Only `approvals.apply()` writes, after an approval. This is how "no implicit writes" is made structural rather than a promise. (`ToolContext` carries no write handle, so the rule also holds in practice once the database arrives; #7 and week 2 must keep it that way.)
+- Arguments are validated before the handler runs. Invalid arguments never reach the handler.
+- The authorizer runs before the handler. The loop takes it as a required argument, so a caller can't forget it.
+- `ToolContext` carries the run, session, membership, role, and agent. The handler cannot choose a different membership.
+- An agent's run only sees the tools in its `AgentSpec`; anything else does not exist for that run.
 
 ### Loop limits and stop conditions
 
@@ -477,22 +481,27 @@ Rules the registry enforces:
 | Max steps (model calls) per run | 8 | A spend question needs 2 to 3. Eight leaves room for one repair. |
 | Max tool calls per step | 4 | R7B can emit parallel calls; more than 4 is almost always a confused model. |
 | Max rows returned to model | 50 (shown to user: up to 500) | Rows cost prompt tokens and latency. The model sees the first 50 and the total row count. It must compute totals **in SQL**; the tool description says so. "The number" shown to the user comes from the SQL result, never from the model's prose. |
-| Run wall clock | 60 s | Hard stop, trace entry. |
+| Run wall clock | 60 s | Checked before every model call and every tool call, with a trace entry. Sync code can't be interrupted, so a hung tool or model call blocks until it returns. Providers get `timeout_seconds` and tools get `ToolContext.seconds_left()`, and each must enforce its own timeout. A late text answer is still delivered; no tool runs after the deadline. |
 
 The run stops when, in this order of checking:
 
 1. The model returns text with no tool calls → `stop_reason=answered`.
-2. A tool returned a proposal → `stop_reason=awaiting_approval`. The loop does not continue past a proposal in v1.
+2. A tool returned a proposal → `stop_reason=awaiting_approval`. The loop does not continue past a proposal in v1, not even within one step: later calls in that step don't run and are traced as `blocked`. Proposals are returned only by a run that stopped this way.
 3. Budget exhausted for every available route → `budget_exhausted`.
 4. Step, tool-call, or time limit reached → `limit_reached`.
 5. Unrecoverable error → `error`.
 
 ### Failure recovery
 
-- **Malformed tool call** (unparseable, unknown tool, schema fails): return the validation error to the model as a tool result **once**. A second malformed call in the same run stops it with `error`. No silent retry loops (NFR 8).
+- **Malformed tool call** (unknown tool, arguments not JSON, schema fails): return the validation error to the model as a tool result **once**. A second malformed call in the same run stops it with `error`. No silent retry loops (NFR 8).
+- **Unparseable reply** (`ModelOutputError`): there is no call to answer, so a short user turn asks for a new reply. It shares the single repair with malformed calls.
+- **Handler bug** (any other exception, or a broken effect contract): the run ends with `error`. The result says only the exception type, and the detail goes to the trace.
 - **Tool raised an error** (SQL error, timeout): return the error text to the model once, so it can fix its SQL. Second failure of the same tool in a run stops it.
+- **Repeated tool call id**: counts as malformed, and no call in that reply runs, because results are matched to calls by id.
+- **Trace can't be written**: the run ends with `error`, and the answer and proposals are withheld, because a run with no record did not happen.
+- **Interrupt** (Ctrl-C): `run_end` is written, then the interrupt continues.
 - **Capability check failed**: never retried. Trace `blocked`, tell the model "not permitted for your role", continue. The model may answer without the tool.
-- **Model OOM or unavailable**: switch route to `rules` for the rest of the run, trace it, tell the user.
+- **Model OOM or unavailable** (`ProviderError`): the loop ends the run with `error` and a clear message. Falling back to `rules` belongs to routing (week 3), which will catch this before the loop stops.
 
 ## 4. Model provider interface and routing
 
@@ -753,24 +762,28 @@ Common fields on every event:
 |---|---|
 | `run_start` | `session_id`, `membership_id`, `role`, `surface`, `agent`, `pack`, `user_input`, `harness_version`, `eval_mode` |
 | `route` | `route` (rules/classifier/local/api), `provider`, `reason` |
-| `model_call` | `step`, `provider`, `tokens_in`, `tokens_out`, `latency_ms`, `temperature`, `seed`, `finish_reason`, `tool_plan`, `raw_output` (local only, truncated) |
+| `model_call` | `step`, `provider`, `tokens_in`, `tokens_out`, `latency_ms`, `temperature`, `seed`, `tool_plan`, `raw_output` (local only, truncated) |
 | `capability_check` | `tool`, `effect`, `jti`, `allowed`, `reason` |
 | `tool_call` | `call_id`, `tool`, `arguments`, `effect` |
 | `tool_result` | `call_id`, `ok`, `summary`, `row_count`, `truncated`, `duration_ms`, `error` |
 | `injection_check` | `call_id`, `fields_checked`, `flagged` (list of `{field, pattern, original}`) |
-| `blocked` | `what` (capability/injection/sandbox/limit), `detail` |
+| `blocked` | `what` (capability/injection/sandbox/limit/budget/proposal), `detail` |
 | `memory_read` | `entry_ids` |
-| `memory_write` | `proposal_id`, `type` |
+| `memory_write` | `proposal_id`, `memory_type`, `content_sha256` |
 | `proposal` | `proposal_id`, `kind`, `payload`, `reason` |
 | `approval` | `proposal_id`, `decision`, `decided_by`, `applied` |
 | `budget` | `scope` (session/month), `route`, `used`, `cap`, `pct`, `action` (none/warn/degrade) |
 | `notice` | `text` (what the user was told, e.g. "switched to rules only") |
-| `error` | `where`, `message`, `recoverable` |
-| `run_end` | `stop_reason`, `answer`, `totals` {tokens, steps, tool_calls, latency_ms} |
+| `error` | `where`, `message`, `recoverable`, `raw` (truncated; the model's text when its reply could not be parsed) |
+| `run_end` | `stop_reason`, `error`, `answer`, `steps`, `tool_calls`, `tokens_in`, `tokens_out`, `latency_ms` |
 
 A run's trace file is written by one process only, and `run_end` is always its last line. Approvals usually happen later, in another process, so they **do not** append to the run's file (that would race on `seq` and break readers that stop at `run_end`). Each approval writes its own small trace, `traces/YYYY-MM-DD/approval-<proposal_id>.jsonl`, whose events carry the original `run_id` and `proposal_id`. The inspector joins them. The database's `approval` and `write_log` tables remain the record of what was applied. Run ids are generated in Python, so a trace can start even when Postgres is down.
 
-Memory text never appears in trace events: `proposal` and `memory_write` events carry the memory entry id and a content hash.
+Memory text never appears in trace events: `proposal` and `memory_write` events carry the memory entry id and a content hash. A tool declared `sensitive=True` has its arguments, proposal payload, and reason hashed, and the model's plan and raw text for that step dropped. Errors from that tool record only fixed text or the exception type. If an agent has any sensitive tool, arguments to an unrecognised tool name, the plan and raw text of that reply, and the raw text of an unparseable reply are also left out, because a near-miss name or a cut-off reply may hold the private text. **Known limit:** if the model repeats private text in a later, separate reply, that reply's raw text and the run's answer reach the trace. Filtering arbitrary model text isn't possible, so memory delete (section 8) must not promise more than the structured fields.
+
+A `proposal` event doesn't by itself mean a proposal is live: if tracing fails after it, the run ends in `error` and returns none. Anything reading the trace must also check `run_end`.
+
+Every string field is capped at 20,000 characters when written, with a truncation marker, and lone surrogates are replaced, so model output can't bloat a trace or make a line unwritable.
 
 Pydantic models in `trace.py` define each event; the JSON Schema for the React side is generated from them (`redoubt trace schema > web/src/trace.schema.json`) so the two cannot drift.
 

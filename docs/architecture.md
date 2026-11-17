@@ -90,7 +90,8 @@ redoubt/
 │   ├── messages.py                # Cohere Chat v2 shapes (pydantic models)
 │   ├── tools.py                   # Tool definition, registry, effect/scope
 │   ├── providers/
-│   │   ├── base.py                # ModelProvider protocol
+│   │   ├── base.py                # ModelProvider protocol, request and response shapes
+│   │   ├── r7b_template.py        # Chat v2 <-> R7B template and output (no MLX import)
 │   │   ├── mlx_local.py           # Command R7B via mlx-lm
 │   │   ├── cohere_api.py          # Command A via httpx
 │   │   └── rules.py               # "no model" provider
