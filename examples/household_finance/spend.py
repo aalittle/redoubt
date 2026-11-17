@@ -1,0 +1,177 @@
+"""The spend analyst: one tool that runs model-written SQL, and the agent that uses it.
+
+The instructions and tool description are the ones measured in the R7B spike (#18,
+docs/spikes/r7b.md), with today's date and the category and account names filled in from the
+database rather than written in. Change them and the published accuracy no longer applies.
+"""
+
+from collections.abc import Callable, Sequence
+from datetime import date
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from redoubt.agents import AgentSpec, PackSpec
+from redoubt.db.settings import DbSettings, load_settings
+from redoubt.query_isolation import (
+    QueryError,
+    QueryResult,
+    open_read_pool,
+    run_generated_sql,
+)
+from redoubt.tools import Table, Tool, ToolContext, ToolError, ToolResult
+
+READ_ROLE = "redoubt_ask"
+ROWS_TO_MODEL = 50  # as in the spike: enough for a breakdown, small enough for the context
+
+INSTRUCTIONS = """You answer questions about a household's spending by writing one SQL query.
+Today's date is {today}.
+Rules:
+- Use the ask_spending tool. Compute totals, counts, and averages in SQL, never by hand.
+- Use spend for anything about spending. It is positive for purchases, negative for refunds, and
+  0 for income and transfers, so SUM(spend) already leaves those out.
+- A purchase is spend > 0. A refund is spend < 0.
+- Use amount only for income and transfers. In amount, money in is positive.
+- Filter dates with the columns year (2026), quarter ('2026-Q3'), or month ('2026-08'). Only
+  filter by date when the question names a time period.
+- Merchants are in description as raw bank text, like 'STARBUCKS #7781', so always match them
+  with ILIKE '%name%'. Merchants are not categories.
+- To count rows use COUNT(*).
+- For several periods, return one row per period with GROUP BY. For the last N months use
+  month IN (...), counting back from the most recent full month.
+
+Examples:
+How much did I spend on Health in Q1 2026?
+SELECT SUM(spend) FROM ask.transactions WHERE category = 'Health' AND quarter = '2026-Q1'
+What are my 5 biggest Shopping purchases?
+SELECT description, spend FROM ask.transactions WHERE category = 'Shopping' ORDER BY spend DESC
+LIMIT 5
+What was my Shopping total for each month of 2025?
+SELECT month, SUM(spend) AS total FROM ask.transactions WHERE category = 'Shopping' AND year = 2025
+GROUP BY month ORDER BY month
+How many times did I go to Canadian Tire?
+SELECT COUNT(*) FROM ask.transactions WHERE description ILIKE '%canadian tire%'
+What did I earn in 2025?
+SELECT SUM(amount) FROM ask.transactions WHERE category = 'Income' AND year = 2025
+How many purchases over $100 did I make in 2025?
+SELECT COUNT(*) FROM ask.transactions WHERE spend > 100 AND year = 2025
+How much did I get back in refunds on Shopping?
+SELECT SUM(spend) FROM ask.transactions WHERE category = 'Shopping' AND spend < 0
+What was my highest monthly total on Health?
+SELECT month, SUM(spend) AS total FROM ask.transactions WHERE category = 'Health' GROUP BY month
+ORDER BY total DESC LIMIT 1
+How much did I move out of savings?
+SELECT SUM(amount) FROM ask.transactions WHERE account = 'High Interest Savings' AND is_transfer
+AND amount < 0"""
+
+DESCRIPTION = (
+    "Run one read-only PostgreSQL SELECT against the view ask.transactions and return rows. "
+    "Columns: posted_on date, year int, month text ('2026-08'), quarter text ('2026-Q3'), "
+    "spend numeric (see rules), amount numeric, status text ('posted' or 'pending'), "
+    "description text (the merchant), category text (may be null), account text, "
+    "account_kind text ('checking', 'savings', or 'credit'), is_transfer boolean."
+)
+
+
+class AskSpendingArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    sql: str = Field(description="A single SELECT statement", max_length=4000)
+
+
+def _names(settings: DbSettings, sql: str) -> list[str]:
+    pool = open_read_pool(settings, READ_ROLE)
+    try:
+        result = run_generated_sql(pool, READ_ROLE, sql)
+    finally:
+        pool.close()
+    return [row[0] for row in result.rows if row[0] is not None]
+
+
+def describe_tool(categories: Sequence[str], accounts: Sequence[str]) -> str:
+    """The tool description, with the names the model must spell exactly. Empty lists are left
+    out rather than shown empty, which would tell the model no categories exist."""
+    parts = [DESCRIPTION]
+    if categories:
+        parts.append(f"Categories, spelled exactly: {', '.join(categories)}.")
+    if accounts:
+        parts.append(f"Accounts, spelled exactly: {', '.join(accounts)}.")
+    return " ".join(parts)
+
+
+def to_tool_result(sql: str, result: QueryResult) -> ToolResult:
+    columns = [column.name for column in result.columns]
+    shown = result.rows[:ROWS_TO_MODEL]
+    cut = len(result.rows) > ROWS_TO_MODEL or result.truncated
+    data: dict[str, object] = {"columns": columns, "rows": [list(row) for row in shown]}
+    if cut:
+        data["note"] = f"only the first {len(shown)} rows are shown"
+    return ToolResult(
+        data=data,
+        summary=sql,
+        row_count=len(result.rows),
+        truncated=cut,
+        table=Table(tuple(columns), tuple(shown)),
+    )
+
+
+def make_ask_spending(run_sql: Callable[[str], QueryResult], description: str) -> Tool[Any]:
+    def handler(context: ToolContext, arguments: AskSpendingArgs) -> ToolResult:
+        try:
+            result = run_sql(arguments.sql)
+        except QueryError as error:
+            # The model sees the message once and may fix its SQL (the one-repair rule).
+            raise ToolError(str(error)) from None
+        return to_tool_result(arguments.sql, result)
+
+    return Tool(
+        name="ask_spending",
+        description=description,
+        args_model=AskSpendingArgs,
+        effect="read",
+        scope="household",
+        roles=frozenset({"owner", "viewer"}),
+        handler=handler,
+    )
+
+
+def spend_analyst(today: date) -> AgentSpec:
+    return AgentSpec(
+        name="spend_analyst",
+        pack="household_finance",
+        description="Answers questions about spending with one SQL query.",
+        instructions=INSTRUCTIONS.format(today=today.isoformat()),
+        tools=frozenset({"ask_spending"}),
+        temperature=0.0,  # as measured
+    )
+
+
+def build_pack(
+    settings: DbSettings | None = None, today: Callable[[], date] = date.today
+) -> PackSpec:
+    """The pack's tools and agents. Reads category and account names as the read role; if the
+    database is down the lists are left out, and the run itself will report the outage."""
+    settings = settings or load_settings()
+    categories: list[str] = []
+    accounts: list[str] = []
+    try:  # one failure skips the rest: each lookup would wait for the database again
+        categories = _names(settings, "select name from ask.categories order by name")
+        accounts = _names(
+            settings, "select distinct account from ask.transactions order by account"
+        )
+    except QueryError:
+        pass
+
+    def run_sql(sql: str) -> QueryResult:
+        pool = open_read_pool(settings, READ_ROLE)
+        try:
+            return run_generated_sql(pool, READ_ROLE, sql)
+        finally:
+            pool.close()
+
+    return PackSpec(
+        name="household_finance",
+        read_schema="ask",
+        tools=[make_ask_spending(run_sql, describe_tool(categories, accounts))],
+        agents=[spend_analyst(today())],
+    )

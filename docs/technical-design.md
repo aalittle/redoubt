@@ -87,7 +87,7 @@ The household finance pack starts with two agents:
 
 Later candidates: `anomaly_watcher` (PRD flagging, a Could), and agents for other household packs.
 
-**Choosing an agent.** `redoubt ask --agent spend_analyst "..."`; each pack names a default agent. No router agent in v1. Each run is exactly one agent.
+**Choosing an agent.** `redoubt ask --agent spend_analyst "..."`; without `--agent`, the first pack's first agent answers. No router agent in v1. Each run is exactly one agent.
 
 **Naming in this doc.** The finance pack's read schema is `ask` and its read role is `redoubt_ask`. Later packs get `<pack>_read` and `redoubt_read_<pack>`. Each read role can see only its own pack's schema.
 
@@ -475,6 +475,16 @@ What `redoubt_ask` can still read through `pg_catalog`, by design of Postgres: t
 
 The views run with the view owner's rights, so `redoubt_ask` can read through `ask.transactions` without any grant on `txn` itself.
 
+### What `redoubt ask` prints (week 1)
+
+The answer comes from the rows, never from the model's prose. The CLI prints the last successful table any tool returned in the run (`ToolResult.table`, which the model never sees), then the SQL, then the model's text labelled "not checked". A one-row, one-column result prints as `Answer: <value>`. Exit code 0 needs both a run that answered and at least one table; a model answer with no data behind it exits 1, as does any stop other than `answered`.
+
+Every printed value goes through `strip_controls` and then has line breaks shown as `\n`, so a merchant name or model text cannot print a fake `Answer:` line. `redoubt trace <run_id>` prints one line per event the same way; the run id is parsed as a UUID before it touches a path.
+
+Week 1 has no identity. Every run is an owner with fixed placeholder session and membership ids, and a stand-in authorizer allows read tools only. Capability tokens replace it in week 2.
+
+The pack supplies its tools and agents through `PackDb.build`, called when a command needs them, so `redoubt db setup` never imports tool code. The finance pack fills the measured prompt's category and account names from the database at that moment, as the read role.
+
 ## 3. Agent loop contract
 
 ### Message shapes (Cohere Chat v2)
@@ -828,7 +838,7 @@ Memory types are declared by each pack. The finance pack's:
 
 ADR 0010 (proposed) changes this schema so it maps onto OpenTelemetry spans. This section describes the current schema and is updated when that change is implemented.
 
-One JSONL file per run: `traces/YYYY-MM-DD/<run_id>.jsonl`. One event per line. Written with a flush after every event, so a crash still leaves a useful trace. The CLI inspector and the React inspector both read this format and nothing else.
+One JSONL file per run: `~/.redoubt/traces/YYYY-MM-DD/<run_id>.jsonl` (`REDOUBT_TRACE_DIR` overrides it). Outside the repo on purpose: a trace of a real question holds real merchant names and amounts. One event per line. Written with a flush after every event, so a crash still leaves a useful trace. The CLI inspector and the React inspector both read this format and nothing else.
 
 Common fields on every event:
 

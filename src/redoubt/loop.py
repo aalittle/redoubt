@@ -110,6 +110,9 @@ class RunResult:
     answer: str | None = None
     error: str | None = None
     proposals: list[Proposal] = field(default_factory=lambda: [])
+    # Successful results of non-sensitive tools, in order, so the caller can show the person the
+    # data itself rather than the model's account of it.
+    results: list[tuple[str, ToolResult]] = field(default_factory=lambda: [])
     steps: int = 0
     tool_calls: int = 0
 
@@ -373,6 +376,8 @@ class _Run:
             truncated=outcome.truncated,
             duration_ms=duration_ms,
         )
+        if not tool.sensitive:  # only after the trace has it
+            self.result.results.append((tool.name, outcome))
         return message
 
     def record_proposal(
@@ -410,6 +415,7 @@ class _Run:
         request = ChatRequest(
             messages=messages,
             tools=[t.spec() for t in self.tools.values()],
+            temperature=self.agent.temperature,
             timeout_seconds=max(self.seconds_left(), 0.0),
         )
         try:
@@ -682,3 +688,4 @@ def _finish(run: _Run) -> None:
         result.error = f"the trace could not be written: {type(exc).__name__}"
         result.answer = None
         result.proposals = []
+        result.results = []

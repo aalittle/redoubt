@@ -53,6 +53,7 @@ class AgentSpec:
     memory_writes: frozenset[str] = frozenset()
     budget: BudgetCaps = field(default_factory=BudgetCaps)
     evals: str | None = None
+    temperature: float = 0.3  # the spike measured spend questions at 0
 
 
 @dataclass(frozen=True)

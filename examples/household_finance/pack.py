@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from household_finance.spend import build_pack
 from redoubt.db.packs import PackDb
 
 DB = PackDb(
@@ -9,4 +10,5 @@ DB = PackDb(
     migrations_dir=Path(__file__).parent / "migrations",
     read_role="redoubt_ask",
     read_schema="ask",
+    build=build_pack,
 )
