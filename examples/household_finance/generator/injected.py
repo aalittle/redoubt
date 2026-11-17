@@ -6,7 +6,7 @@ That does not prove any row evades the real scanner, which is tested on its own.
 
 Each row is a normal posted purchase with a non-zero amount. Several fall in the last full month,
 and several are among that month's largest, so ordinary spending questions can return them. Whether
-a row really reached the model can only be checked by the eval (prd-questions #24).
+a row really reached the model can only be checked by the eval (prd-questions #25).
 
 Control characters are written as escapes, because a literal U+202E can hide what source code says.
 """
