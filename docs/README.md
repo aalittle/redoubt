@@ -25,3 +25,4 @@ Start with the PRD, then the architecture, then the technical design.
 | [0007](adr/0007-packs-found-through-entry-points.md) | The harness finds packs through entry points |
 | [0008](adr/0008-role-passwords-as-scram-verifiers.md) | Role passwords reach Postgres only as SCRAM verifiers |
 | [0009](adr/0009-query-isolation-text-values-two-steps.md) | Generated SQL runs in two steps and returns every value as text |
+| [0010](adr/0010-trace-maps-to-opentelemetry.md) | The trace maps onto OpenTelemetry spans, without the OpenTelemetry SDK (proposed) |
