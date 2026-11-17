@@ -64,7 +64,7 @@ Trust boundaries, from most to least trusted:
 |---|---|---|
 | B1: your user account | Everything on the Mac | Out of scope (threat model 3) |
 | B2: harness code vs model output | Harness code is trusted; anything the model emits is not | Tool registry validates every call; capability check; human approval for writes |
-| B3: generated SQL | Runs as `redoubt_ask` | Postgres grants: `SELECT` on `ask.*` views only, read-only transaction, timeouts |
+| B3: generated SQL | Runs as `redoubt_ask` | Postgres grants: `SELECT` on `ask.*` views only, plus query isolation (one statement, read-only transaction, timeouts), because no grant can stop a role changing its own settings. See technical-design §2. |
 | B4: generated code (week 4) | Runs in the Go runner's child | Kernel sandbox (seatbelt on macOS, no-network container on Linux) |
 | B5: imported data | Merchant names, memos | Marked as data in the prompt, pre-check, and it can never trigger a write on its own (B2 still applies) |
 | B6: viewer vs owner | Viewer's session | Capability tokens are minted per role; viewer gets no household-write capabilities; memory targets come from the proposal row, not the payload |
@@ -105,12 +105,12 @@ redoubt/
 │   ├── injection.py               # mark-as-data wrapper + pre-check
 │   ├── query_isolation.py         # runs SQL as redoubt_ask
 │   ├── trace.py                   # trace schema + writer
-│   ├── db/                        # connection pool, migration runner
+│   ├── db/                        # roles, migration runner, pack discovery; pool to come
 │   │   └── migrations/0001_init.sql ...
-│   ├── cli/                       # `redoubt` command
+│   ├── cli.py                     # `redoubt` command
 │   └── api/                       # FastAPI app for the web UI
 ├── examples/household_finance/    # A DOMAIN PACK. All finance lives here.
-│   ├── pack.py                    # PackSpec: registers tools, memory types, agents
+│   ├── pack.py                    # found through an entry point; today PackDb, later PackSpec
 │   ├── agents/                    # spend_analyst.py, categorizer.py (AgentSpecs)
 │   ├── tools.py                   # ask_spending, suggest_category, propose_rule, ...
 │   ├── taxonomy.py                # ~20 categories

@@ -1,0 +1,12 @@
+"""What the harness needs to know about this pack. Found through a pyproject.toml entry point."""
+
+from pathlib import Path
+
+from redoubt.db.packs import PackDb
+
+DB = PackDb(
+    name="household_finance",
+    migrations_dir=Path(__file__).parent / "migrations",
+    read_role="redoubt_ask",
+    read_schema="ask",
+)

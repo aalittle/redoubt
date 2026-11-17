@@ -29,7 +29,7 @@ An agent is mostly **configuration**, not code. Adding a new specialist to an ex
 1. The harness imports no pack. Packs do not import each other. Both enforced by `tests/test_harness_boundary.py`.
 2. An agent may only use tools from its own pack, plus the harness's built-in tools (memory). The registry rejects an `AgentSpec` that names anything else at startup.
 3. Capability tokens are minted per **(membership, agent, tool, effect)**. The categorizer cannot call memory tools even if the member running it could.
-4. Each pack gets its **own read role** for generated SQL (`redoubt_read_<pack>`) with `SELECT` on that pack's view schema only. A finance agent's SQL cannot read a future meal-planning pack's views.
+4. Each pack gets its **own read role** for generated SQL (`redoubt_read_<pack>`) with `SELECT` on that pack's view schema only. A finance agent's SQL cannot read a future meal-planning pack's views. Finance keeps the earlier name, `redoubt_ask` (technical-design §1a).
 5. Memory entries carry an `agent` value. `null` means shared across the member's agents. Only types a pack marks `shareable` (e.g. `preference`) may be written as shared. The member chooses when approving.
 6. Every run, proposal, token, budget row, and trace records which agent it belongs to.
 
