@@ -93,6 +93,7 @@ A run whose model answer contains an escape sequence prints without it, and a ru
 - tests/test_trace_view.py::test_trace_rejects_run_id_that_is_not_uuid
 - must fail before: Fails before the change: there is no `trace` command.
 - must pass after: Passes once the viewer applies `plain()` to every field and checks the run id.
+- regression guard: not expected to fail before the change
 
 ## With Postgres unreachable, `redoubt ask` prints the clear message, exits non-zero, writes a trace file with run_start, error and run_end, and never loads the model.
 
