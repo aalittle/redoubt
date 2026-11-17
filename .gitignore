@@ -1,5 +1,6 @@
 CLAUDE.local.md
 data/real/
+data/synthetic/
 traces/
 .venv/
 __pycache__/
