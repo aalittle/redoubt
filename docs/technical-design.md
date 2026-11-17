@@ -810,6 +810,8 @@ Memory types are declared by each pack. The finance pack's:
 
 ## 9. Trace schema
 
+ADR 0010 (proposed) changes this schema so it maps onto OpenTelemetry spans. This section describes the current schema and is updated when that change is implemented.
+
 One JSONL file per run: `traces/YYYY-MM-DD/<run_id>.jsonl`. One event per line. Written with a flush after every event, so a crash still leaves a useful trace. The CLI inspector and the React inspector both read this format and nothing else.
 
 Common fields on every event:
