@@ -6,6 +6,7 @@ MLX. Generation sits behind the small `Backend` protocol, so tests use a fake an
 4.5 GB model, and so this module still imports on Linux, where MLX does not exist.
 """
 
+import importlib
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -44,7 +45,11 @@ class _MlxBackend:
 
     def __init__(self, model_dir: Path) -> None:
         try:
-            from mlx_lm import load  # pyright: ignore[reportMissingTypeStubs]
+            # importlib rather than `import`: MLX is absent on Linux, and this way the type checker
+            # treats it as Any there and here alike, instead of failing on the missing module.
+            self._mlx: Any = importlib.import_module("mlx.core")
+            self._mlx_lm: Any = importlib.import_module("mlx_lm")
+            self._sampling: Any = importlib.import_module("mlx_lm.sample_utils")
         except ImportError as error:  # Linux, or an Intel Mac
             raise ProviderError(f"mlx-lm is not available on this machine: {error}") from None
         if not (model_dir / "config.json").is_file():
@@ -53,7 +58,7 @@ class _MlxBackend:
                 "(see docs/spikes/r7b.md)"
             )
         try:
-            loaded: Any = load(str(model_dir))
+            loaded: Any = self._mlx_lm.load(str(model_dir))
         except Exception as error:  # out of memory, corrupt weights: say so, don't crash
             raise ProviderError(f"could not load the model: {type(error).__name__}") from None
         self._model: Any = loaded[0]
@@ -73,18 +78,14 @@ class _MlxBackend:
     def generate(
         self, prompt: str, *, max_tokens: int, temperature: float, seed: int | None
     ) -> Iterator[Step]:
-        import mlx.core as mx  # pyright: ignore[reportMissingTypeStubs]
-        from mlx_lm import stream_generate  # pyright: ignore[reportMissingTypeStubs, reportUnknownVariableType]
-        from mlx_lm.sample_utils import make_sampler  # pyright: ignore[reportMissingTypeStubs]
-
         if seed is not None:
-            mx.random.seed(seed)
-        responses: Iterator[Any] = stream_generate(
+            self._mlx.random.seed(seed)
+        responses: Iterator[Any] = self._mlx_lm.stream_generate(
             self._model,
             self._tokenizer,
             prompt,
             max_tokens=max_tokens,
-            sampler=make_sampler(temp=temperature),
+            sampler=self._sampling.make_sampler(temp=temperature),
         )
         for response in responses:
             yield Step(response.text, response.prompt_tokens, response.generation_tokens)
