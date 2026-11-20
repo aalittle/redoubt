@@ -18,7 +18,12 @@ from psycopg import errors, sql
 from redoubt.cli import main
 from redoubt.db.audit import audit_database
 from redoubt.db.bootstrap import APP_ROLE, MAINT_ROLE, OWNER_ROLE, BootstrapError, bootstrap
-from redoubt.db.migrate import MigrationError, load_migrations, run_migrations
+from redoubt.db.migrate import (
+    HARNESS_MIGRATIONS,
+    MigrationError,
+    load_migrations,
+    run_migrations,
+)
 from redoubt.db.packs import PackDb, discover_packs
 from redoubt.db.settings import SUPERUSER, DbSettings, SettingsError
 
@@ -101,7 +106,10 @@ def test_harness_runs_before_packs(built_settings: DbSettings) -> None:
         rows = conn.execute(
             "select migration_set from schema_migrations order by applied_at, migration_set"
         ).fetchall()
-    assert rows == [("harness",), ("household_finance",)]
+    sets = [row[0] for row in rows]
+    # Every harness migration is applied before any pack migration.
+    assert sets == sorted(sets, key=lambda name: name != "harness")
+    assert sets[0] == "harness" and "household_finance" in sets
 
 
 def test_two_runners_at_once_apply_each_file_once(
@@ -110,7 +118,10 @@ def test_two_runners_at_once_apply_each_file_once(
     bootstrap(fresh_settings, packs)
     with ThreadPoolExecutor(2) as pool:
         results = list(pool.map(lambda _: run_migrations(fresh_settings, packs), range(2)))
-    assert sorted(len(result) for result in results) == [0, 2]
+    files = len(list(HARNESS_MIGRATIONS.glob("*.sql"))) + sum(
+        len(list(pack.migrations_dir.glob("*.sql"))) for pack in packs
+    )
+    assert sorted(len(result) for result in results) == [0, files]
 
 
 def test_migrate_alone_needs_no_superuser_password(
