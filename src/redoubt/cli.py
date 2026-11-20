@@ -1,12 +1,15 @@
 """The `redoubt` command line entry point."""
 
 import argparse
+import logging
 import sys
 from collections.abc import Callable
 from importlib.metadata import entry_points
 
 import psycopg
 
+from redoubt.agents import RegistryError
+from redoubt.ask import choose_agent, report, run_question, show_trace, trace_dir
 from redoubt.db.audit import AuditError, audit_database
 from redoubt.db.bootstrap import BootstrapError, bootstrap
 from redoubt.db.migrate import MigrationError, run_migrations
@@ -26,6 +29,12 @@ def build_parser() -> argparse.ArgumentParser:
         "migrate", help="apply new migrations and audit the result (runs as redoubt_owner)"
     )
     db_commands.add_parser("setup", help="bootstrap, then migrate: a fresh database in one command")
+
+    ask = commands.add_parser("ask", help="ask a question; answers come from the database")
+    ask.add_argument("question")
+    ask.add_argument("--agent", help="which agent answers (default: the first pack's first)")
+    trace = commands.add_parser("trace", help="show a run's trace as plain text")
+    trace.add_argument("run_id")
 
     # The harness may not import a pack, so packs add commands through installed entry points.
     # A pack command named like a built-in one makes argparse raise, rather than silently win.
@@ -53,11 +62,37 @@ def run_db_command(command: str) -> int:
     return 0
 
 
+def run_ask_command(question: str, agent_name: str | None) -> int:
+    # Imported here: the model provider pulls in a lot, and `redoubt db` should stay quick.
+    from redoubt.providers.mlx_local import MlxProvider
+
+    # The pool logs every failed reconnect. One clear error at the end says more than twelve.
+    logging.getLogger("psycopg.pool").setLevel(logging.CRITICAL)
+
+    try:
+        agent, pack = choose_agent(discover_packs(), agent_name)
+    except (RegistryError, SettingsError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    try:
+        result, path = run_question(question, agent, pack, MlxProvider(), trace_dir())
+    except OSError as error:  # the trace could not be created, so the run must not happen
+        print(
+            f"error: cannot write the trace under {trace_dir()}: {error.strerror}", file=sys.stderr
+        )
+        return 1
+    return report(result, path, sys.stdout, sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.command == "db":
         return run_db_command(args.db_command)
+    if args.command == "ask":
+        return run_ask_command(args.question, args.agent)
+    if args.command == "trace":
+        return show_trace(trace_dir(), args.run_id)
     handler: Callable[[argparse.Namespace], int] | None = getattr(args, "handler", None)
     if handler is not None:
         return handler(args)

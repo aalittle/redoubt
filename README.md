@@ -6,11 +6,12 @@ The harness is the product. It shows how an agent's memory, identity, model rout
 
 ## Status
 
-Early development. The pieces below exist and are tested, but nothing answers a question end to end yet.
+Early development. One question works end to end on a fictional household: `redoubt ask`. Everything else below is tested but not yet joined up.
 
 | Works today | Not yet |
 |---|---|
-| The agent loop: tools, limits, the one-repair rule, a trace for every run | `redoubt ask`, the first end-to-end question (#9) |
+| `redoubt ask` and `redoubt trace`: a question, the answer from the database, a trace | Identity and `--as <member>`: every run is a placeholder owner for now |
+| The agent loop: tools, limits, the one-repair rule, a trace for every run | |
 | Database setup: roles, grants, migrations, an audit after each migration | CSV import of real or synthetic exports (#13) |
 | Query isolation: the only path for model-written SQL | Identity, capability tokens, approvals, memory |
 | `sanitize()`: one path for every string bound for the model | Routing, budgets, the eval suite, the web UI |
@@ -58,7 +59,19 @@ You need an Apple Silicon Mac, [uv](https://docs.astral.sh/uv/), and a Docker ru
    uv run redoubt generate --out data/synthetic
    ```
 
-6. **Run the checks.**
+6. **Load the fictional household and ask a question.** Needs the local model (below). `demo-load` only runs on an empty database, and the household it creates is marked synthetic.
+
+   ```bash
+   uv run redoubt demo-load
+   ```
+
+   ```bash
+   uv run redoubt ask "What did I spend on groceries in Q3?"
+   ```
+
+   The answer is printed from the database rows, then the SQL, then the model's own summary, labelled as unchecked. `redoubt trace <run_id>` shows every step. Traces go to `~/.redoubt/traces/`.
+
+7. **Run the checks.**
 
    ```bash
    uv run pytest

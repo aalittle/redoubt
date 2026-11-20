@@ -47,11 +47,21 @@ class ToolContext:
 
 
 @dataclass(frozen=True)
+class Table:
+    """Rows to show the person as they came from the source, so an answer never rests on the
+    model's retelling. Values are text, as query isolation returns them."""
+
+    columns: tuple[str, ...]
+    rows: tuple[tuple[str | None, ...], ...]
+
+
+@dataclass(frozen=True)
 class ToolResult:
-    data: dict[str, Any]
+    data: dict[str, Any]  # what the model sees
     summary: str = ""
     row_count: int | None = None
     truncated: bool = False
+    table: Table | None = None  # what the person sees; never sent to the model
 
 
 @dataclass(frozen=True)
