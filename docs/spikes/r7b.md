@@ -253,6 +253,52 @@ Command A can't serve real data under the PRD. So real local accuracy is R7B's u
 
 These change a PRD decision, so they are the owner's call.
 
+## Fifth measurement: simpler views and an SQL checker (issue #26)
+
+**Result: no-go.** On 36 new questions, the new setup gave 12 confident wrong answers against the baseline's 14, and one fewer correct answer. The bar needed wrong answers halved.
+
+**What changed.** Two fixes that add no model calls on the normal path:
+- **Views that do the hard steps** (`money.transactions`, `money.monthly_spend`): a cleaned `merchant` column, `income`, `weekday`, `Uncategorized` in place of null categories, and a zero-filled row for every month and spending category. They live in their own schema, so the frozen #18 view and every gold answer are unchanged.
+- **A checker** (`spikes/r7b/sql_checker.py`, sqlglot 30.41.0) that reads the SQL before it runs. It flags an `ILIKE` with no `%` on merchant text, a badly formatted `month` or `quarter`, one column required to equal two values, two columns with the same name, and the same expression computed twice. On a flag, the model gets the checker's message for its one repair. If the repair is flagged too, it declines.
+
+**How it was run.**
+- An agent that had not seen the views, checker or prompt wrote 36 questions and tagged each `everyday` or `hard` before any run. Every gold answer matched an independent Python calculation. The questions were committed (9e37368) before the setup existed.
+- The setup was tuned only on the 42 questions already seen, then frozen (5dbb0ee) before one final run.
+- Both setups use the same runner as #18: R7B 4-bit, greedy decoding, no thinking, one repair. Results: `r7b-results-4-views-checker.json`.
+- Scoring ignores the sign, as before, except Q327, whose right answer is negative.
+
+| 36 new questions | Correct | Declined | Wrong but confident |
+|---|---|---|---|
+| Baseline (frozen #18) | 21 | 1 | 14 |
+| New views and checker | 20 | 4 | 12 |
+| Baseline, everyday (17) | 13 | 0 | 4 |
+| New, everyday (17) | 13 | 0 | 4 |
+| Baseline, hard (19) | 8 | 1 | 10 |
+| New, hard (19) | 7 | 4 | 8 |
+
+**Against the bar** (confirmed on #26 before the run):
+
+| Condition | Needed | Result | Met |
+|---|---|---|---|
+| Wrong but confident at least halves | 7 or fewer | 12 | No |
+| Wrong but confident at most 1 in 4 | 9 or fewer | 12 | No |
+| Correct does not fall | 21 or more | 20 | No |
+| Checker flags at most 1 in 10 correct R7B queries, and 1 in 10 gold | 2 and 8 | 0 of 20, 0 of 78 | Yes |
+
+**The checker.**
+- It raised no false alarms: none of R7B's 20 correct first queries, and none of the 78 gold queries.
+- It caught almost nothing: 1 of the 16 first queries that were not correct (Q324, the same sum computed twice), and the repair did not fix it. In tuning it caught 1 of 19. The hand estimate in #26, 6 of 8, was far too high: R7B's wrong queries on these questions are mostly sensible SQL that answers a different question, which is what the issue warned a checker cannot see.
+- So the 3 extra declines came from SQL errors on the new views that the one repair did not fix, not from the checker.
+
+**The views.** They moved answers both ways: 3 questions went from wrong to correct (Q305, Q328, Q336), and 4 went from correct to wrong (Q316, Q330, Q331, Q333). Q331 defines a merchant as the exact bank text, so the cleaned `merchant` column groups stores the question keeps apart. That is the risk #26 named: cleaning merchant names changes what a question means. On everyday questions the two setups tie. The hard questions are where both fail.
+
+**What it means.** Neither fix reduces confident wrong answers enough to matter. The baseline here (21/36, 58%) is higher than on the #21 set (4/12), so this set may be easier, but the comparison between setups is on the same questions and holds. The next levers are the ones #26 left out: examples matched to each question, or asking twice and declining when the answers differ. Each would need its own issue. Changing PRD metric 2 remains the owner's call.
+
+**Limits.**
+- 36 questions, one sample each at temperature 0. A difference of one or two answers is noise.
+- The question author was a separate agent, but the same model family wrote the setup.
+- Tuning was two passes on the 42 known questions. More tuning might move the numbers, but on questions already seen.
+
 ## Limits of this measurement
 
 - 20 questions is small, and one person wrote the questions, the data, and the prompt.
