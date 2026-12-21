@@ -91,3 +91,16 @@ def test_distinct_columns_are_fine() -> None:
 
 def test_sql_that_does_not_parse_is_left_to_postgres() -> None:
     assert rules("SELEC nonsense FROM (") == []
+
+
+def test_same_expression_twice_is_flagged() -> None:
+    sql = f"SELECT SUM(spend) AS tim, SUM(spend) AS starbucks FROM {T} WHERE year = 2026"
+    assert rules(sql) == ["same_expression_twice"]
+
+
+def test_different_expressions_are_fine() -> None:
+    sql = (
+        f"SELECT month, SUM(CASE WHEN merchant = 'A' THEN spend ELSE 0 END) AS a,"
+        f" SUM(CASE WHEN merchant = 'B' THEN spend ELSE 0 END) AS b FROM {T} GROUP BY month"
+    )
+    assert rules(sql) == []

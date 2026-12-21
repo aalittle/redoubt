@@ -147,11 +147,38 @@ def duplicate_columns(tree: exp.Expression) -> list[Flag]:
     ]
 
 
+def same_expression_twice(tree: exp.Expression) -> list[Flag]:
+    """Flag `SUM(spend) AS tim, SUM(spend) AS starbucks`: two columns computed the same way give
+    the same number, so a comparison between them is meaningless."""
+    if not isinstance(tree, exp.Select):
+        return []
+    seen: dict[str, str] = {}
+    flags: list[Flag] = []
+    for column in tree.expressions:
+        body = column.this if isinstance(column, exp.Alias) else column
+        if isinstance(body, exp.Column | exp.Literal):
+            continue
+        key = body.sql(dialect="postgres")
+        if key in seen:
+            flags.append(
+                Flag(
+                    "same_expression_twice",
+                    f"Columns {seen[key]} and {column.alias_or_name} are both {key}, so they "
+                    "are always equal. To compare groups, return one row per group with "
+                    "GROUP BY, or filter each column with CASE WHEN.",
+                )
+            )
+        else:
+            seen[key] = column.alias_or_name
+    return flags
+
+
 RULES: list[Rule] = [
     ilike_without_wildcard,
     bad_period_format,
     impossible_condition,
     duplicate_columns,
+    same_expression_twice,
 ]
 
 

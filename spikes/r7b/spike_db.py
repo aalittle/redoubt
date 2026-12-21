@@ -100,8 +100,61 @@ def rebuild(rows: list[Row] | None = None) -> str:
         )
         admin.execute(f"grant usage on schema ask to {READER}")
         admin.execute(f"grant select on ask.transactions to {READER}")
+        _create_money_views(admin)
         admin.execute(f"alter role {READER} set default_transaction_read_only = on")
     return f"host=127.0.0.1 dbname={DB_NAME} user={READER} password={password}"
+
+
+def _create_money_views(admin: psycopg.Connection) -> None:
+    """Issue #26: a read surface that does the hard steps, in its own schema.
+
+    Kept apart from ask.transactions so the frozen #18 baseline and every gold answer are
+    unchanged: gold runs against base.txn or ask.transactions, never these views.
+    """
+    admin.execute("create schema money")
+    admin.execute(
+        r"""create view money.transactions as
+           select posted_on,
+                  extract(year from posted_on)::int as year,
+                  to_char(posted_on, 'YYYY-MM') as month,
+                  to_char(posted_on, 'YYYY') || '-Q' || to_char(posted_on, 'Q') as quarter,
+                  trim(to_char(posted_on, 'Day')) as weekday,
+                  case when is_transfer or category is not distinct from 'Income' then 0
+                       else -amount end as spend,
+                  case when category is not distinct from 'Income' then amount
+                       else 0 end as income,
+                  amount, status,
+                  description,
+                  regexp_replace(regexp_replace(description, ' REFUND$', ''),
+                                 '\s+\S*[0-9]\S*$', '') as merchant,
+                  coalesce(category, 'Uncategorized') as category,
+                  account, account_kind, is_transfer
+           from base.txn"""
+    )
+    # Every month and spending category, zero-filled, so "months with no X" and averages over
+    # months need no generate_series in the model's SQL.
+    admin.execute(
+        """create view money.monthly_spend as
+           with months as (
+             select to_char(m, 'YYYY-MM') as month
+             from generate_series(
+               (select date_trunc('month', min(posted_on)) from base.txn),
+               (select date_trunc('month', max(posted_on)) from base.txn),
+               interval '1 month') as m
+           ), categories as (
+             select distinct category from money.transactions
+             where category not in ('Income', 'Transfer')
+           )
+           select months.month, categories.category,
+                  coalesce(sum(t.spend), 0) as spend,
+                  count(t.posted_on) filter (where t.spend > 0) as purchases
+           from months cross join categories
+           left join money.transactions t
+             on t.month = months.month and t.category = categories.category
+           group by months.month, categories.category"""
+    )
+    admin.execute(f"grant usage on schema money to {READER}")
+    admin.execute(f"grant select on money.transactions, money.monthly_spend to {READER}")
 
 
 def run_query(
