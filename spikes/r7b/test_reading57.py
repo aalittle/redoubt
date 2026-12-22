@@ -132,6 +132,11 @@ def test_kind_rules(question: str, kind: str) -> None:
     assert kind_from_words(question) == kind
 
 
+@pytest.mark.parametrize("question", ["Show me Netflix", "Groceries in September 2026?"])
+def test_kind_rules_stay_silent_without_a_cue(question: str) -> None:
+    assert kind_from_words(question) is None
+
+
 def reading(**fields: object) -> Reading:
     r = Reading(months=["2026-08"], kind="total")
     for name, value in fields.items():
@@ -210,6 +215,11 @@ def test_meaning_check_passes_sql_that_matches_the_reading() -> None:
             f"SELECT SUM(spend) FROM {T} WHERE month = '2026-08'",
             {"kind": "count"},
             "does not count",
+        ),
+        (
+            f"SELECT SUM(spend) FROM {T} WHERE month = '2026-08'",
+            {"kind": "per_period"},
+            "no GROUP BY",
         ),
         (
             f"SELECT SUM(spend) FROM {T} WHERE month = '2026-08'",
