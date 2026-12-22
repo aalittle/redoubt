@@ -850,7 +850,7 @@ The harness listens on localhost, but any website you visit runs code in the sam
 - **Content Security Policy** on every reply: `default-src 'none'`, then `'self'` for scripts, styles, images, fonts and connections, with the page's own inline scripts named by hash. Even if rendering slips, the browser refuses to load anything from elsewhere.
 - **No framing**, so another page can't put this one in an invisible frame and borrow a click.
 
-**Built so far** (`src/redoubt/api/`, ADR 0015): the server, its guard and the JSON API. The guard is one ASGI class around the whole app. It also refuses API requests the browser marks as coming from another site, bodies that aren't JSON or have no length, repeated headers, and WebSockets. Refusals are traced. The Host check is our own, because `TrustedHostMiddleware` ignores the port. The screens are in `web/`: Review, Ask, Import and Inspector. They use React's own text rendering only, and `tests/test_web_source.py` fails if raw HTML, a markdown library or an unpinned package appears. Not built: memory screens, and anything that uses the model.
+**Built so far** (`src/redoubt/api/`, ADR 0015): the server, its guard and the JSON API. The guard is one ASGI class around the whole app. It also refuses API requests the browser marks as coming from another site, bodies that aren't JSON or have no length, repeated headers, and WebSockets. Refusals are traced. The Host check is our own, because `TrustedHostMiddleware` ignores the port. The screens are in `web/`: Review, Ask, Import and Inspector. They use React's own text rendering only, and `tests/test_web_source.py` fails if raw HTML, a markdown library or an unpinned package appears. `GET /api/promises` gives the facts for the page's three promises: changes waiting and decided, runs by how they were answered, and everything blocked today. It counts what it could not check, and a page must not show a promise as kept unless that count is 0 (ADR 0017). Not built: the strip that shows them, memory screens, and anything that uses the model.
 
 ## 8. Memory
 
@@ -892,7 +892,7 @@ Common fields on every event:
 | `tool_call` | `call_id`, `tool`, `arguments`, `effect` |
 | `tool_result` | `call_id`, `ok`, `summary`, `row_count`, `truncated`, `duration_ms`, `error` |
 | `injection_check` | `call_id` (a tool call, `member_notes`, `user_input`, or `model_history`), `fields_checked`, `neutralized` (fields `sanitize()` changed), `flagged` (list of `{field, pattern, original}`; `original` is a hash for private data) |
-| `blocked` | `what` (capability/injection/sandbox/limit/budget/proposal/correction/web), `detail` |
+| `blocked` | `what` (capability/injection/sandbox/limit/budget/proposal/correction/web), `detail`, and for one outside a run `by` (the member refused) and `private` (about one member's own data) |
 | `memory_read` | `entry_ids` |
 | `memory_write` | `proposal_id`, `memory_type`, `content_sha256` |
 | `proposal` | `proposal_id`, `kind`, `payload`, `reason` |

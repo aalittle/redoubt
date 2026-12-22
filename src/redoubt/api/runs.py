@@ -21,7 +21,7 @@ LISTED = 50
 SCANNED = 20_000  # newest files looked at, so an old, full trace folder can't slow every request
 
 
-def _may_see(start: RunStart, member: Member) -> bool:
+def may_see(start: RunStart, member: Member) -> bool:
     if start.membership_id == member.id:
         return True
     return start.membership_id == WEEK1_MEMBERSHIP and member.role == "owner"
@@ -52,7 +52,7 @@ def list_runs(root: Path, member: Member) -> list[dict[str, Any]]:
         if not _starts_a_run(path, member):
             continue
         events = _read(path)
-        if not events or not isinstance(events[0], RunStart) or not _may_see(events[0], member):
+        if not events or not isinstance(events[0], RunStart) or not may_see(events[0], member):
             continue
         start, last = events[0], events[-1]
         summary = {
@@ -80,7 +80,7 @@ def show_run(
     path = find_trace(root, str(run_id))
     if path is not None:
         events = _read(path)
-        if not events or not isinstance(events[0], RunStart) or not _may_see(events[0], member):
+        if not events or not isinstance(events[0], RunStart) or not may_see(events[0], member):
             return None
         sections.append(_section("Run", events))
         proposals = [event.proposal_id for event in events if isinstance(event, ProposalEvent)]

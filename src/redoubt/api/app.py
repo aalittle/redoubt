@@ -11,7 +11,7 @@ import binascii
 import threading
 from collections import Counter
 from collections.abc import Callable, Generator, Mapping
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -27,6 +27,7 @@ from starlette.exceptions import HTTPException
 
 from redoubt.agents import AgentSpec
 from redoubt.api.guard import COOKIE, Guard, csrf_token, policy, read_cookies
+from redoubt.api.promises import NO_MORE, report, start_of_today
 from redoubt.api.runs import list_runs, show_run
 from redoubt.api.session import LIFETIME, Session, new_cookie, read_session
 from redoubt.api.static import StaticFile
@@ -131,6 +132,17 @@ class ServerLog:
         self._lock = threading.Lock()
         self._writer: TraceWriter | None = None
         self._counts: Counter[str] = Counter()
+        self._last_lost: datetime | None = None
+
+    def lost_since(self, since: datetime) -> bool:
+        """Was anything refused since then that is not in the trace?"""
+        with self._lock:
+            return self._last_lost is not None and self._last_lost >= since
+
+    def lost(self) -> None:
+        """Something was refused or failed, and the trace of it could not be written."""
+        with self._lock:
+            self._last_lost = datetime.now(UTC)
 
     def blocked(self, why: str) -> None:
         """Counted per reason, so that a page sending one kind of junk can't hide the others."""
@@ -138,17 +150,25 @@ class ServerLog:
             self._counts[why] += 1
             count = self._counts[why]
             if count > MAX_BLOCKS_TRACED:
+                self._last_lost = datetime.now(UTC)
                 return
-            last = " (no more of these are recorded)" if count == MAX_BLOCKS_TRACED else ""
+            last = NO_MORE if count == MAX_BLOCKS_TRACED else ""
             # The request is refused either way, so a failed trace is no reason to let it through.
-            with suppress(TraceError):
+            try:
                 self._open().emit(Blocked, what="web", detail=f"{why}{last}")
+            except TraceError:
+                self._last_lost = datetime.now(UTC)
 
     def switched(self, member: Member) -> None:
         with self._lock:
             self._open().emit(Notice, text=f"this browser is now {member.id} ({member.role})")
 
     def _open(self) -> TraceWriter:
+        if self._writer is not None and not self._writer.path.exists():
+            # Deleted while open. Writes to it would still succeed, and nobody could read them.
+            self._last_lost = datetime.now(UTC)
+            self._writer.close()
+            self._writer = None
         if self._writer is None:
             path = trace_path(self._root, self.id, datetime.now(UTC).date())
             self._writer = TraceWriter(path, self.id)
@@ -388,6 +408,15 @@ def create_app(services: Services) -> Guard:
             raise HTTPException(404, "no such run")
         return {"sections": sections}
 
+    @app.get("/api/promises")
+    def promises(request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        since = start_of_today()
+        with database() as conn:
+            member = member_of(conn, request)
+            facts = report(conn, services.kinds, services.trace_root, member, since)
+        facts["blocks"]["more"] |= log.lost_since(since)
+        return facts
+
     # --- the page itself ---
 
     @app.get("/{path:path}")
@@ -418,6 +447,7 @@ def create_app(services: Services) -> Guard:
 
     @app.exception_handler(TraceError)
     def no_trace(_: Request, error: TraceError) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+        log.lost()
         return _error(500, f"the trace can't be written ({error.strerror}), so nothing was done")
 
     @app.exception_handler(psycopg.OperationalError)

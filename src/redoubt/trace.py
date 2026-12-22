@@ -135,6 +135,9 @@ class Blocked(_Event):
         "capability", "injection", "sandbox", "limit", "budget", "proposal", "correction", "web"
     ]
     detail: str
+    # For a block outside a run, which has no run_start to say whose it is.
+    by: UUID | None = None  # the member who was refused
+    private: bool = False  # it is about one member's own data, so nobody else may be told of it
 
 
 class MemoryRead(_Event):
@@ -277,6 +280,9 @@ class TraceWriter:
         exc: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
+        self.close()
+
+    def close(self) -> None:
         self._file.close()
 
     def emit[E: _Event](self, event_type: type[E], **fields: Any) -> E:

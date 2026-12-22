@@ -121,6 +121,19 @@ class PendingProposal:
 
 
 @dataclass(frozen=True)
+class DecidedProposal:
+    """A proposal someone approved or rejected. `changes` is how many rows the write log holds."""
+
+    id: UUID
+    kind: str
+    source: str
+    decision: Decision
+    decided_by: str
+    decided_at: datetime
+    changes: int
+
+
+@dataclass(frozen=True)
 class Outcome:
     """What one decision did.
 
@@ -184,18 +197,18 @@ def create_proposal(
     different number of rows is undone.
     """
     _require_idle(conn)
+    known = kinds.get(kind)
+    private = known is None or known.scope != "household"
 
     def refuse(why: str, traced: str | None = None) -> ProposalError:
         detail = f"create {kind} by {proposed_by}: {traced or why}"
-        trace.emit(Blocked, what="proposal", detail=detail)
+        trace.emit(Blocked, what="proposal", detail=detail, by=proposed_by, private=private)
         return ProposalError(why)
 
-    known = kinds.get(kind)
     if known is None:
         raise refuse(f"no installed pack declares the proposal kind {kind!r}")
     if not _may_decide(known, _role(conn, proposed_by), proposed_by, proposed_by):
         raise refuse("only an owner may propose a change to household data")
-    private = known.scope == "membership"
     # Strip before storing, so the text a person approves is the text that is applied.
     try:
         checked = known.payload_model.model_validate(strip_controls_value(dict(payload)))
@@ -262,6 +275,29 @@ def list_pending(conn: Connection, kinds: Kinds, member: UUID) -> list[PendingPr
         if row[10] == member or (kind is not None and kind.scope == "household"):
             summary = _summary(conn, kind, row[2])
             visible.append(PendingProposal(*row[:10], summary=summary))
+    return visible
+
+
+def list_decided(
+    conn: Connection, kinds: Kinds, member: UUID, since: datetime
+) -> list[DecidedProposal]:
+    """Decisions since a time that this member may see, newest first. The same rule as
+    `list_pending`. An apply that failed is not here: it changed nothing, and undid its approval."""
+    if _role(conn, member) is None:
+        return []
+    rows = conn.execute(
+        "select p.id, p.kind, p.agent, a.decision, u.display_name, a.decided_at,"
+        " (select count(*) from write_log w where w.proposal_id = p.id), p.proposed_by"
+        " from approval a join proposal p on p.id = a.proposal_id"
+        " join membership m on m.id = a.decided_by join app_user u on u.id = m.user_id"
+        " where a.decided_at >= %s order by a.decided_at desc, a.id",
+        (since,),
+    ).fetchall()
+    visible: list[DecidedProposal] = []
+    for row in rows:
+        kind = kinds.get(row[1])
+        if row[7] == member or (kind is not None and kind.scope == "household"):
+            visible.append(DecidedProposal(*row[:7]))
     return visible
 
 
@@ -346,10 +382,11 @@ def _decide_locked(
     trace: TraceWriter,
 ) -> Outcome:
     """Runs inside one transaction. Returning commits it; raising undoes all of it."""
+    private = True  # until the proposal is found and known to be the household's
 
     def refuse(why: str, shown: str | None = None) -> Outcome:
         detail = f"{decision} {proposal_id} by {decided_by}: {why}"
-        trace.emit(Blocked, what="proposal", detail=detail)
+        trace.emit(Blocked, what="proposal", detail=detail, by=decided_by, private=private)
         return Outcome("refused", shown or why)
 
     # FOR UPDATE makes a second decision on this proposal wait here until the first has finished,
@@ -370,6 +407,7 @@ def _decide_locked(
         why = f"no installed pack declares the proposal kind {row.kind!r}"
         # It may be someone's own data, so only its proposer learns that it exists.
         return refuse(why, shown=None if decided_by == row.proposed_by else "no such proposal")
+    private = kind.scope != "household"
     # The role as it is now, not as it was when the proposal was made or the session began.
     if not _may_decide(kind, _role(conn, decided_by), decided_by, row.proposed_by):
         if kind.scope == "membership":  # don't confirm that another member's proposal exists
@@ -378,7 +416,8 @@ def _decide_locked(
 
     finished_as = "applied" if decision == "approved" else "rejected"
     if row.status == finished_as:
-        trace.emit(Blocked, what="proposal", detail=f"{proposal_id} is already {row.status}")
+        detail = f"{proposal_id} is already {row.status}"
+        trace.emit(Blocked, what="proposal", detail=detail, by=decided_by, private=private)
         return Outcome("already", f"already {row.status}; nothing to do")
     if row.status != "pending":
         return refuse(f"the proposal is {row.status}, not pending")
