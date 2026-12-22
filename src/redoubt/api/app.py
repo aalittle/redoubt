@@ -124,6 +124,10 @@ class AskBody(_Body):
     corrections: dict[Text, Text] = Field(default_factory=dict[str, str])
 
 
+class _NoDatabase(Exception):
+    """Internal: a request could not connect to the database, so it did nothing."""
+
+
 class ServerLog:
     """One trace file for what happened outside a run: refusals, profile switches, and requests
     that failed because of the database."""
@@ -167,14 +171,14 @@ class ServerLog:
         the limit and every later one would leave nothing."""
         with self._lock:
             today = datetime.now(UTC).date()
-            self._errors[today, where, why] += 1
-            count = self._errors[today, where, why]
+            count = self._errors[today, where, why] + 1
             if count > MAX_ERRORS_TRACED:
                 return
             last = " (no more of these are recorded today)" if count == MAX_ERRORS_TRACED else ""
             # The person gets the message about the database either way.
             with suppress(TraceError):
                 self._open().emit(ErrorEvent, where=where, message=f"{why}{last}", recoverable=True)
+                self._errors[today, where, why] = count  # only what was really written counts
 
     def switched(self, member: Member) -> None:
         with self._lock:
@@ -207,7 +211,11 @@ def create_app(services: Services) -> Guard:
 
     @contextmanager
     def database() -> Generator[Connection]:
-        with services.settings.connect(APP_ROLE, autocommit=True) as conn:
+        try:
+            conn = services.settings.connect(APP_ROLE, autocommit=True)
+        except psycopg.OperationalError as error:
+            raise _NoDatabase from error  # nothing was done yet, unlike an error further on
+        with conn:
             yield conn
 
     def session_of(request: Request) -> tuple[str | None, Session | None]:
@@ -467,16 +475,29 @@ def create_app(services: Services) -> Guard:
         log.lost()
         return _error(500, f"the trace can't be written ({error.strerror}), so nothing was done")
 
+    # What is traced is the endpoint as we wrote it, without the ids in the address. Not the
+    # question, or the database's own words, which can quote data: nobody has checked who is asking.
+    def endpoint(request: Request) -> str:
+        return f"{request.method} {request.scope['route'].path}"
+
+    @app.exception_handler(_NoDatabase)
+    def no_database(request: Request, _: _NoDatabase) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+        log.failed(endpoint(request), "could not connect to the database")
+        return _error(503, "could not connect to the database. Is `docker compose up -d` running?")
+
     @app.exception_handler(psycopg.OperationalError)
-    def no_database(request: Request, error: psycopg.OperationalError) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
-        # The endpoint as we wrote it, without the ids in the address. Not the question either, or
-        # the database's own words, which can quote data: nobody has checked who is asking.
-        where = f"{request.method} {request.scope['route'].path}"
-        if error.sqlstate is not None:  # it answered, for example to end a deadlock
-            log.failed(where, f"the database could not finish: {error.sqlstate}")
+    def database_failed(request: Request, error: psycopg.OperationalError) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+        state = error.sqlstate
+        if state is not None and not state.startswith("57P"):  # it answered, e.g. a deadlock
+            log.failed(endpoint(request), f"the database could not finish: {state}")
             return _error(503, "the database could not finish that. Try again.")
-        log.failed(where, "the database can't be reached")
-        return _error(503, "the database can't be reached. Is `docker compose up -d` running?")
+        # Lost partway. If it went during the commit, the change was saved. Don't guess.
+        if request.method == "GET":
+            why = "the database connection was lost"
+        else:
+            why = "the database connection was lost, so this may or may not have been saved"
+        log.failed(endpoint(request), why)
+        return _error(503, f"{why}. Check before you try again.")
 
     @app.exception_handler(Exception)
     def unexpected(_: Request, error: Exception) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]

@@ -6,6 +6,7 @@ Every request goes through `create_app`, the whole production server, as raw HTT
 import base64
 import json
 import os
+import socket
 import time
 from collections.abc import Iterator, Mapping
 from dataclasses import replace
@@ -19,6 +20,7 @@ import pytest
 from fakes import FakeProvider, answer, calls
 from fastapi.testclient import TestClient
 from household_finance.categorize import propose
+from household_finance.importer import import_rows
 from household_finance.kinds import KINDS
 from household_finance.screens import SURFACE
 from household_finance.spend import build_pack
@@ -38,7 +40,7 @@ from redoubt.approvals import ProposalError, ProposalKind, create_proposal, list
 from redoubt.ask import WEEK1_MEMBERSHIP, Caller, run_question, run_reading
 from redoubt.cli import main
 from redoubt.db.bootstrap import APP_ROLE
-from redoubt.db.settings import DbSettings
+from redoubt.db.settings import SUPERUSER, DbSettings
 from redoubt.reading import Reader, Reading, ReadingField
 from redoubt.signing import derive_key
 from redoubt.surface import SurfaceError
@@ -1217,10 +1219,10 @@ def test_the_promises_are_unknown_without_the_database(world: World, owner: Brow
 def test_a_question_with_the_database_down_leaves_a_trace(world: World, owner: Browser) -> None:
     down = without_database(world, owner)
     reply = down.post("/api/ask", {"question": "SECRET question"})
-    assert reply.status_code == 503 and "can't be reached" in reply.json()["error"]
+    assert reply.status_code == 503 and "could not connect" in reply.json()["error"]
     down.post(f"/api/proposals/{uuid4()}/approve")
     ask, approve = errors(world)
-    assert (ask.where, ask.message) == ("POST /api/ask", "the database can't be reached")
+    assert (ask.where, ask.message) == ("POST /api/ask", "could not connect to the database")
     assert approve.where == "POST /api/proposals/{proposal_id}/{action}"  # no id
     assert "SECRET" not in "".join(p.read_text() for p in world.traces.glob("*/*.jsonl"))
 
@@ -1269,7 +1271,61 @@ def test_an_outage_with_nowhere_to_trace_still_gets_its_message(
     world.traces.rename(world.traces.with_name("gone"))
     world.traces.write_text("a file where the folder should be")
     reply = down.http.get("/api/runs")
-    assert reply.status_code == 503 and "can't be reached" in reply.json()["error"]
+    assert reply.status_code == 503 and "could not connect" in reply.json()["error"]
+
+
+def test_a_database_lost_during_a_commit_is_not_called_undone(
+    world: World, owner: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The import is saved, then the connection goes before the answer comes back."""
+    real = import_rows
+
+    def cut_after(conn: psycopg.Connection[TupleRow], *args: Any, **kwargs: Any) -> Any:
+        real(conn, *args, **kwargs)
+        kill = "select pg_terminate_backend(%s)"
+        with world.settings.connect(SUPERUSER, autocommit=True) as other:
+            other.execute(kill, (conn.info.backend_pid,))
+        conn.execute("select pg_sleep(5)")  # so the kill always lands first
+
+    monkeypatch.setattr("household_finance.importer.import_rows", cut_after)
+    more = FILE + b"2026-12-09\tNEW SHOP\t1.00\t\t4500********0000\n"
+    values = {**IMPORT["values"], "kind": "credit"}
+    body = {"data": base64.b64encode(more).decode(), "values": values}
+    reply = owner.post("/api/import", body)
+    assert world.value("select count(*) from import_batch") == 2
+    assert reply.status_code == 503
+    assert "may or may not have been saved" in reply.json()["error"]
+    (error,) = errors(world)
+    assert "may or may not have been saved" in error.message
+
+
+def test_a_database_that_never_answers_is_given_up_on(
+    world: World, owner: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("redoubt.db.settings.CONNECT_SECONDS", 2)
+    with socket.create_server(("127.0.0.1", 0)) as silent:
+        settings = replace(world.settings, port=silent.getsockname()[1])
+        down = create_app(replace(world.services, settings=settings))
+        http = TestClient(down, base_url=HERE, raise_server_exceptions=False)
+        started = time.monotonic()
+        assert http.get("/api/session").status_code == 503
+    assert time.monotonic() - started < 8
+    assert [e.where for e in errors(world)] == ["GET /api/session"]
+
+
+def test_an_error_that_could_not_be_written_does_not_use_up_the_limit(
+    world: World, owner: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(app_module, "MAX_ERRORS_TRACED", 1)
+    down = without_database(world, owner)
+    aside = world.traces.with_name("aside")
+    world.traces.rename(aside)
+    world.traces.write_text("a file where the folder should be")
+    down.http.get("/api/runs")
+    world.traces.unlink()
+    aside.rename(world.traces)
+    down.http.get("/api/runs")
+    assert len(errors(world)) == 1
 
 
 def test_an_outage_does_not_count_as_a_refusal(
