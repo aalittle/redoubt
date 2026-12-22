@@ -11,7 +11,7 @@ Every task goes **issue → branch → pull request → review → merge**. Noth
 1. **One issue per task.** Before starting work, open a GitHub issue using the template in `.github/ISSUE_TEMPLATE/task.md`. A well-written issue says why the work matters, what changes, what is out of scope, and has a "Done when" checklist someone else could verify. Link the design section or ADR it implements. Use a `week-N` label for planned work.
 2. **One branch per issue**, named `<type>/<issue>-<short-slug>`, e.g. `feat/7-query-isolation`, `docs/1-issue-pr-workflow`. Types: `feat`, `fix`, `docs`, `test`, `chore`, `spike`.
 3. **One pull request per issue**, using `.github/pull_request_template.md`. The body says `Closes #<issue>` so merging closes the issue. Keep PRs small enough to review in one sitting; split the issue if not.
-4. **Review before merge.** Andrew reviews and merges every PR. Before asking for review, Claude runs an adversarial self-review (fresh reviewer for security boundaries or published metrics) and lists in the PR what was and was not verified. All checks (`ruff`, `pyright`, `pytest`) pass.
+4. **Review before merge.** Andrew reviews and merges every PR. Before asking for review, Claude runs an adversarial self-review (fresh reviewer for security boundaries or published metrics) and lists in the PR what was and was not verified. All checks pass (`scripts/check.sh`).
 5. **Close the loop.** Merging closes the issue. Work found along the way becomes a new issue, not scope creep in the current PR.
 
 ## Documentation layout
@@ -70,9 +70,10 @@ uv run redoubt web          # the web UI, on http://127.0.0.1:8321
 uv run redoubt proposals                # changes waiting for a decision
 uv run redoubt approve <id>... [--as MEMBER]   # or: redoubt reject <id>...
 uv run pytest               # database tests skip without Postgres; REDOUBT_REQUIRE_DB=1 makes that a failure
-uv run ruff check . && uv run ruff format --check .
-uv run pyright
+scripts/check.sh            # every check CI runs; --fast is lint, format and types only
 ```
+
+A Stop hook (`.claude/settings.json`) runs `scripts/check.sh --fast` when Claude finishes a turn, and sends a failure back once. It does not run tests, so run `scripts/check.sh` before asking for review.
 
 ## Conventions
 

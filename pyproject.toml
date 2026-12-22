@@ -53,6 +53,11 @@ extend-exclude = ["docs"]   # don't rewrite code samples in design docs
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
 
+[tool.ruff.lint.isort]
+# The spikes import a sibling file, data.py. With a data/ folder here (real exports, never in git)
+# ruff takes it for that folder and sorts the imports differently, so lint failed only on the Mac.
+known-third-party = ["data"]
+
 [tool.pyright]
 pythonVersion = "3.12"
 include = ["src", "examples", "tests"]
