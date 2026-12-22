@@ -27,10 +27,10 @@ All documentation lives in `docs/`. `docs/README.md` is the index; update it whe
 
 ## Rules that must never break
 
-Some pieces named below are not built yet: `approvals.apply()`, the cloud API route, `web/`, `runner/`, and the FastAPI and httpx dependencies in the Stack section (`docs/architecture.md` shows where each fits). Every rule applies now. Where a rule names one of these pieces, it also says how that piece must work when it is built; until then nothing does that job, so do not rely on it.
+Some pieces named below are not built yet: the cloud API route, `web/`, `runner/`, and the FastAPI and httpx dependencies in the Stack section (`docs/architecture.md` shows where each fits). Every rule applies now. Where a rule names one of these pieces, it also says how that piece must work when it is built; until then nothing does that job, so do not rely on it.
 
 1. **Nothing in `src/redoubt/` imports from `examples/`, and packs don't import each other.** No domain knowledge in the harness. Agents are `AgentSpec`s on top of one pack (ADR 0005). `tests/test_harness_boundary.py` enforces the import rules.
-2. **No implicit writes.** Tools have effect `read`, `propose_write`, or `exec`. A `propose_write` tool returns a proposal; only `approvals.apply()` writes, after a human approves.
+2. **No implicit writes.** Tools have effect `read`, `propose_write`, or `exec`. A `propose_write` tool returns a proposal; only `approvals.approve()` writes, after a human approves.
 3. **Generated SQL runs only as its pack's read role** (`redoubt_ask` for finance), through `query_isolation.py`. Never run model-written SQL on the app connection.
 4. **No row-level security keyed on session variables for anything model SQL can reach.** Generated SQL can call `set_config`.
 5. **Tool results and memory enter the prompt as data**, sanitized by `injection.py` (special tokens stripped). Never paste them into a system or user message.
@@ -59,7 +59,9 @@ uv run redoubt db setup     # roles, database, migrations; safe to repeat
 uv run redoubt demo-load    # fictional household into an empty database
 uv run redoubt import FILE --account NAME --profile PROFILE [--kind credit]   # one bank CSV into one account
 uv run redoubt ask "..."    # needs the model in ~/.redoubt/models/
-uv run redoubt trace <run_id>
+uv run redoubt trace <run_id>           # a proposal's id works too
+uv run redoubt proposals                # changes waiting for a decision
+uv run redoubt approve <id>... [--as MEMBER]   # or: redoubt reject <id>...
 uv run pytest               # database tests skip without Postgres; REDOUBT_REQUIRE_DB=1 makes that a failure
 uv run ruff check . && uv run ruff format --check .
 uv run pyright

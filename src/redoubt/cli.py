@@ -23,6 +23,7 @@ from redoubt.db.bootstrap import BootstrapError, bootstrap
 from redoubt.db.migrate import MigrationError, run_migrations
 from redoubt.db.packs import discover_packs
 from redoubt.db.settings import SettingsError, load_settings
+from redoubt.review import add_review_commands
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -56,6 +57,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     trace = commands.add_parser("trace", help="show a run's trace as plain text")
     trace.add_argument("run_id")
+
+    add_review_commands(commands)
 
     # The harness may not import a pack, so packs add commands through installed entry points.
     # A pack command named like a built-in one makes argparse raise, rather than silently win.
@@ -134,7 +137,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "ask":
         return run_ask_command(args.question, args.agent, args.corrections, args.model_sql)
     if args.command == "trace":
-        return show_trace(trace_dir(), args.run_id)
+        return show_trace(trace_dir(), args.run_id, sys.stdout, sys.stderr)
     handler: Callable[[argparse.Namespace], int] | None = getattr(args, "handler", None)
     if handler is not None:
         return handler(args)

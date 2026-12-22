@@ -9,7 +9,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from types import TracebackType
 from typing import Annotated, Any, Literal, Self
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
@@ -235,6 +235,11 @@ _EVENT = TypeAdapter[TraceEvent](TraceEvent)
 
 def trace_path(root: Path, run_id: UUID, day: date) -> Path:
     return root / day.isoformat() / f"{run_id}.jsonl"
+
+
+def approval_trace_path(root: Path, proposal_id: UUID, day: date) -> Path:
+    """One file per attempt, so a refused attempt can't block or overwrite a later one."""
+    return root / day.isoformat() / f"approval-{proposal_id}-{uuid4().hex[:12]}.jsonl"
 
 
 class TraceWriter:

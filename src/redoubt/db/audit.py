@@ -27,8 +27,9 @@ from redoubt.db.settings import DbSettings
 
 PUBLIC = "public"  # the pseudo-role meaning "every role"
 APP_WRITES = {"SELECT", "INSERT", "UPDATE", "DELETE"}
-APP_MAY_NOT_UPDATE = {"write_log", "memory_change"}
-APP_MAY_NOT_DELETE = {"write_log", "memory_change", "household"}
+APP_MAY_NOT_UPDATE = {"write_log", "memory_change", "approval"}
+APP_MAY_NOT_DELETE = {"write_log", "memory_change", "household", "proposal", "approval"}
+APP_PROPOSAL_UPDATE_COLUMNS = {"status"}  # what was shown is what gets applied (ADR 0014)
 
 # Exactly as Postgres prints them back. A Postgres upgrade could change the printing. That would
 # fail here loudly, which is the safe direction.
@@ -299,11 +300,12 @@ def _relation_problems(conn: psycopg.Connection[TupleRow], packs: Sequence[PackD
 
 
 def _column_problems(conn: psycopg.Connection[TupleRow]) -> list[str]:
-    """The table-level check above says redoubt_maint may update memory_entry. Which columns?"""
+    """The table-level check above says a role may update a table. Which columns?"""
     problems: list[str] = []
-    for table, privilege, wanted in (
-        ("memory_entry", "UPDATE", MAINT_UPDATE_COLUMNS),
-        ("memory_change", "INSERT", MAINT_INSERT_COLUMNS),
+    for role, table, privilege, wanted in (
+        (MAINT_ROLE, "memory_entry", "UPDATE", MAINT_UPDATE_COLUMNS),
+        (MAINT_ROLE, "memory_change", "INSERT", MAINT_INSERT_COLUMNS),
+        (APP_ROLE, "proposal", "UPDATE", APP_PROPOSAL_UPDATE_COLUMNS),
     ):
         rows = conn.execute(
             """
@@ -311,11 +313,11 @@ def _column_problems(conn: psycopg.Connection[TupleRow]) -> list[str]:
             where a.attrelid = to_regclass(%s) and a.attnum > 0 and not a.attisdropped
               and has_column_privilege(%s, a.attrelid, a.attnum, %s)
             """,
-            (f"public.{table}", MAINT_ROLE, privilege),
+            (f"public.{table}", role, privilege),
         ).fetchall()
         found = {row[0] for row in rows}
         if found != wanted:
-            problems.append(f"{MAINT_ROLE} has {privilege} on {table} columns {sorted(found)}")
+            problems.append(f"{role} has {privilege} on {table} columns {sorted(found)}")
     return problems
 
 
