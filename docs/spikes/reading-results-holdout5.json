@@ -1,0 +1,1030 @@
+{
+  "today": "2026-11-02",
+  "reader": {
+    "summary": {
+      "questions": 40,
+      "first_correct": 29,
+      "first_wrong": 4,
+      "first_declined": 7,
+      "first_failed": 0,
+      "silent_wrong": 0,
+      "correct_after_one_correction": 34,
+      "corrections_used": 5,
+      "corrections_by_field": {
+        "accounts": 2,
+        "months": 1,
+        "categories": 1,
+        "kind": 1
+      },
+      "caught_by_field": {
+        "months": 1,
+        "kind": 1,
+        "group_by": 1,
+        "accounts": 1,
+        "categories": 1,
+        "excluded_categories": 1
+      },
+      "wrong_fields_on_first_reading": {
+        "0": 30,
+        "1": 8,
+        "2": 2
+      },
+      "gate_2_needs": 36,
+      "by_tag": {
+        "everyday": {
+          "questions": 28,
+          "first_correct": 24,
+          "correct_after": 27
+        },
+        "hard": {
+          "questions": 12,
+          "first_correct": 5,
+          "correct_after": 7
+        }
+      }
+    },
+    "rows": [
+      {
+        "id": 501,
+        "first": "correct",
+        "first_sql": "SELECT SUM(spend) AS total FROM ask.transactions WHERE category IN ('Dining') AND month IN ('2026-08')",
+        "differs": [],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "total (one total)",
+          "measure": "spending (purchases minus refunds)",
+          "categories": "Dining",
+          "merchants": "any",
+          "accounts": "any",
+          "months": "2026-08 (from 'in august')",
+          "status": "posted and pending",
+          "excluded_categories": "none",
+          "excluded_merchants": "none",
+          "min_amount": "none",
+          "n": "not used",
+          "group_by": "not used"
+        },
+        "why_declined": [],
+        "final": "correct"
+      },
+      {
+        "id": 502,
+        "first": "correct",
+        "first_sql": "SELECT SUM(spend) AS total FROM ask.transactions WHERE description IN ('SOBEYS #412', 'SOBEYS #412 REFUND') AND month IN ('2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10')",
+        "differs": [],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "total (one total)",
+          "measure": "spending (purchases minus refunds)",
+          "categories": "any",
+          "merchants": "sobeys",
+          "accounts": "any",
+          "months": "2026-01 to 2026-10 (from 'so far this year')",
+          "status": "posted and pending",
+          "excluded_categories": "none",
+          "excluded_merchants": "none",
+          "min_amount": "none",
+          "n": "not used",
+          "group_by": "not used"
+        },
+        "why_declined": [],
+        "final": "correct"
+      },
+      {
+        "id": 503,
+        "first": "correct",
+        "first_sql": "SELECT COUNT(*) AS n FROM ask.transactions WHERE category IN ('Gas') AND month IN ('2026-07', '2026-08', '2026-09') AND spend > 0",
+        "differs": [],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "count (how many)",
+          "measure": "spending (purchases minus refunds)",
+          "categories": "Gas",
+          "merchants": "any",
+          "accounts": "any",
+          "months": "2026-07 to 2026-09 (from 'q3')",
+          "status": "posted and pending",
+          "excluded_categories": "none",
+          "excluded_merchants": "none",
+          "min_amount": "none",
+          "n": "not used",
+          "group_by": "not used"
+        },
+        "why_declined": [],
+        "final": "correct"
+      },
+      {
+        "id": 504,
+        "first": "correct",
+        "first_sql": "SELECT SUM(spend) AS total FROM ask.transactions WHERE description IN ('AMAZON.CA', 'AMAZON.CA REFUND')",
+        "differs": [],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "total (one total)",
+          "measure": "spending (purchases minus refunds)",
+          "categories": "any",
+          "merchants": "amazon.ca",
+          "accounts": "any",
+          "months": "all dates",
+          "status": "posted and pending",
+          "excluded_categories": "none",
+          "excluded_merchants": "none",
+          "min_amount": "none",
+          "n": "not used",
+          "group_by": "not used"
+        },
+        "why_declined": [],
+        "final": "correct"
+      },
+      {
+        "id": 505,
+        "first": "correct",
+        "first_sql": "SELECT SUM(spend) AS total FROM ask.transactions WHERE month IN ('2026-03') AND (category IS NULL OR NOT category IN ('Rent'))",
+        "differs": [],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "total (one total)",
+          "measure": "spending (purchases minus refunds)",
+          "categories": "any",
+          "merchants": "any",
+          "accounts": "any",
+          "months": "2026-03 (from 'in march')",
+          "status": "posted and pending",
+          "excluded_categories": "Rent",
+          "excluded_merchants": "none",
+          "min_amount": "none",
+          "n": "not used",
+          "group_by": "not used"
+        },
+        "why_declined": [],
+        "final": "correct"
+      },
+      {
+        "id": 506,
+        "first": "correct",
+        "first_sql": "SELECT SUM(spend) AS total FROM ask.transactions WHERE description IN ('NS POWER') AND month IN ('2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10')",
+        "differs": [],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "total (one total)",
+          "measure": "spending (purchases minus refunds)",
+          "categories": "any",
+          "merchants": "ns power",
+          "accounts": "any",
+          "months": "2026-01 to 2026-10 (from '2026')",
+          "status": "posted and pending",
+          "excluded_categories": "none",
+          "excluded_merchants": "none",
+          "min_amount": "none",
+          "n": "not used",
+          "group_by": "not used"
+        },
+        "why_declined": [],
+        "final": "correct"
+      },
+      {
+        "id": 507,
+        "first": "correct",
+        "first_sql": "SELECT description, spend AS amount FROM ask.transactions WHERE category IN ('Groceries') AND month IN ('2026-07') AND spend > 0 ORDER BY spend DESC LIMIT 1",
+        "differs": [],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "largest_item (the single biggest purchase)",
+          "measure": "spending (purchases minus refunds)",
+          "categories": "Groceries",
+          "merchants": "any",
+          "accounts": "any",
+          "months": "2026-07 (from 'in july')",
+          "status": "posted and pending",
+          "excluded_categories": "none",
+          "excluded_merchants": "none",
+          "min_amount": "none",
+          "n": "not used",
+          "group_by": "not used"
+        },
+        "why_declined": [],
+        "final": "correct"
+      },
+      {
+        "id": 508,
+        "first": "correct",
+        "first_sql": "SELECT ROUND(AVG(spend), 2) AS average FROM ask.transactions WHERE category IN ('Groceries') AND month IN ('2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10') AND spend > 0",
+        "differs": [],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "average_item (average of one purchase)",
+          "measure": "spending (purchases minus refunds)",
+          "categories": "Groceries",
+          "merchants": "any",
+          "accounts": "any",
+          "months": "2026-01 to 2026-10 (from 'this year')",
+          "status": "posted and pending",
+          "excluded_categories": "none",
+          "excluded_merchants": "none",
+          "min_amount": "none",
+          "n": "not used",
+          "group_by": "not used"
+        },
+        "why_declined": [],
+        "final": "correct"
+      },
+      {
+        "id": 509,
+        "first": "correct",
+        "first_sql": "SELECT SUM(spend) AS total FROM ask.transactions WHERE description IN ('TIM HORTONS #3301') AND month IN ('2026-04', '2026-05', '2026-06')",
+        "differs": [],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "total (one total)",
+          "measure": "spending (purchases minus refunds)",
+          "categories": "any",
+          "merchants": "tim hortons",
+          "accounts": "any",
+          "months": "2026-04 to 2026-06 (from 'second quarter')",
+          "status": "posted and pending",
+          "excluded_categories": "none",
+          "excluded_merchants": "none",
+          "min_amount": "none",
+          "n": "not used",
+          "group_by": "not used"
+        },
+        "why_declined": [],
+        "final": "correct"
+      },
+      {
+        "id": 510,
+        "first": "correct",
+        "first_sql": "SELECT SUM(spend) AS total FROM ask.transactions WHERE category IN ('Subscriptions') AND month IN ('2025-01', '2025-02', '2025-03', '2025-04', '2025-05', '2025-06', '2025-07', '2025-08', '2025-09', '2025-10', '2025-11', '2025-12')",
+        "differs": [],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "total (one total)",
+          "measure": "spending (purchases minus refunds)",
+          "categories": "Subscriptions",
+          "merchants": "any",
+          "accounts": "any",
+          "months": "2025-01 to 2025-12 (from 'last year')",
+          "status": "posted and pending",
+          "excluded_categories": "none",
+          "excluded_merchants": "none",
+          "min_amount": "none",
+          "n": "not used",
+          "group_by": "not used"
+        },
+        "why_declined": [],
+        "final": "correct"
+      },
+      {
+        "id": 511,
+        "first": "declined",
+        "first_sql": null,
+        "differs": [
+          "accounts"
+        ],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "total (one total)",
+          "measure": "spending (purchases minus refunds)",
+          "categories": "any",
+          "merchants": "any",
+          "accounts": "any",
+          "months": "2026-09 (from 'in september')",
+          "status": "posted and pending",
+          "excluded_categories": "none",
+          "excluded_merchants": "none",
+          "min_amount": "none",
+          "n": "not used",
+          "group_by": "not used"
+        },
+        "why_declined": [
+          "found no category, merchant or account, and the question is not about all spending"
+        ],
+        "correction": {
+          "accounts": "Travel Visa"
+        },
+        "second": "correct",
+        "second_sql": "SELECT SUM(spend) AS total FROM ask.transactions WHERE account IN ('Travel Visa') AND month IN ('2026-09')",
+        "final": "correct"
+      },
+      {
+        "id": 512,
+        "first": "correct",
+        "first_sql": "SELECT SUM(spend) AS total FROM ask.transactions WHERE description IN ('NETFLIX.COM', 'SPOTIFY P0A1B2')",
+        "differs": [],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "total (one total)",
+          "measure": "spending (purchases minus refunds)",
+          "categories": "any",
+          "merchants": "netflix.com, spotify",
+          "accounts": "any",
+          "months": "all dates",
+          "status": "posted and pending",
+          "excluded_categories": "none",
+          "excluded_merchants": "none",
+          "min_amount": "none",
+          "n": "not used",
+          "group_by": "not used"
+        },
+        "why_declined": [],
+        "final": "correct"
+      },
+      {
+        "id": 513,
+        "first": "wrong",
+        "first_sql": "SELECT SUM(spend) AS total FROM ask.transactions WHERE category IN ('Shopping') AND month IN ('2026-06') AND status = 'posted'",
+        "differs": [
+          "months"
+        ],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "total (one total)",
+          "measure": "spending (purchases minus refunds)",
+          "categories": "Shopping",
+          "merchants": "any",
+          "accounts": "any",
+          "months": "2026-06 (from 'june')",
+          "status": "posted only",
+          "excluded_categories": "none",
+          "excluded_merchants": "none",
+          "min_amount": "none",
+          "n": "not used",
+          "group_by": "not used"
+        },
+        "why_declined": [],
+        "correction": {
+          "months": "2026-06,2026-07,2026-08,2026-09,2026-10"
+        },
+        "second": "correct",
+        "second_sql": "SELECT SUM(spend) AS total FROM ask.transactions WHERE category IN ('Shopping') AND month IN ('2026-06', '2026-07', '2026-08', '2026-09', '2026-10') AND status = 'posted'",
+        "final": "correct"
+      },
+      {
+        "id": 514,
+        "first": "correct",
+        "first_sql": "SELECT COUNT(*) AS n FROM ask.transactions WHERE description IN ('STARBUCKS #7781') AND month IN ('2026-10') AND spend > 0",
+        "differs": [],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "count (how many)",
+          "measure": "spending (purchases minus refunds)",
+          "categories": "any",
+          "merchants": "starbucks",
+          "accounts": "any",
+          "months": "2026-10 (from 'last month')",
+          "status": "posted and pending",
+          "excluded_categories": "none",
+          "excluded_merchants": "none",
+          "min_amount": "none",
+          "n": "not used",
+          "group_by": "not used"
+        },
+        "why_declined": [],
+        "final": "correct"
+      },
+      {
+        "id": 515,
+        "first": "correct",
+        "first_sql": "SELECT SUM(spend) AS total FROM ask.transactions WHERE description IN ('WESTJET')",
+        "differs": [],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "total (one total)",
+          "measure": "spending (purchases minus refunds)",
+          "categories": "any",
+          "merchants": "westjet",
+          "accounts": "any",
+          "months": "all dates",
+          "status": "posted and pending",
+          "excluded_categories": "none",
+          "excluded_merchants": "none",
+          "min_amount": "none",
+          "n": "not used",
+          "group_by": "not used"
+        },
+        "why_declined": [],
+        "final": "correct"
+      },
+      {
+        "id": 516,
+        "first": "correct",
+        "first_sql": "SELECT SUM(spend) AS total FROM ask.transactions WHERE month IN ('2026-10')",
+        "differs": [],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "total (one total)",
+          "measure": "spending (purchases minus refunds)",
+          "categories": "any",
+          "merchants": "any",
+          "accounts": "any",
+          "months": "2026-10 (from 'last month')",
+          "status": "posted and pending",
+          "excluded_categories": "none",
+          "excluded_merchants": "none",
+          "min_amount": "none",
+          "n": "not used",
+          "group_by": "not used"
+        },
+        "why_declined": [],
+        "final": "correct"
+      },
+      {
+        "id": 517,
+        "first": "correct",
+        "first_sql": "SELECT SUM(spend) AS total FROM ask.transactions WHERE category IN ('Health') AND month IN ('2026-01', '2026-02', '2026-03')",
+        "differs": [],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "total (one total)",
+          "measure": "spending (purchases minus refunds)",
+          "categories": "Health",
+          "merchants": "any",
+          "accounts": "any",
+          "months": "2026-01 to 2026-03 (from 'jan-mar')",
+          "status": "posted and pending",
+          "excluded_categories": "none",
+          "excluded_merchants": "none",
+          "min_amount": "none",
+          "n": "not used",
+          "group_by": "not used"
+        },
+        "why_declined": [],
+        "final": "correct"
+      },
+      {
+        "id": 518,
+        "first": "correct",
+        "first_sql": "SELECT SUM(-spend) AS total FROM ask.transactions WHERE month IN ('2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10') AND spend < 0",
+        "differs": [],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "total (one total)",
+          "measure": "refunds",
+          "categories": "any",
+          "merchants": "any",
+          "accounts": "any",
+          "months": "2026-01 to 2026-10 (from 'this year')",
+          "status": "posted and pending",
+          "excluded_categories": "none",
+          "excluded_merchants": "none",
+          "min_amount": "none",
+          "n": "not used",
+          "group_by": "not used"
+        },
+        "why_declined": [],
+        "final": "correct"
+      },
+      {
+        "id": 519,
+        "first": "correct",
+        "first_sql": "SELECT SUM(amount) AS total FROM ask.transactions WHERE month IN ('2026-09') AND category = 'Income'",
+        "differs": [],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "total (one total)",
+          "measure": "income",
+          "categories": "any",
+          "merchants": "any",
+          "accounts": "any",
+          "months": "2026-09 (from 'september')",
+          "status": "posted and pending",
+          "excluded_categories": "none",
+          "excluded_merchants": "none",
+          "min_amount": "none",
+          "n": "not used",
+          "group_by": "not used"
+        },
+        "why_declined": [],
+        "final": "correct"
+      },
+      {
+        "id": 520,
+        "first": "correct",
+        "first_sql": "SELECT SUM(spend) AS total FROM ask.transactions WHERE description IN ('COSTCO WHSE #1550') AND month IN ('2026-10') AND status = 'posted'",
+        "differs": [],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "total (one total)",
+          "measure": "spending (purchases minus refunds)",
+          "categories": "any",
+          "merchants": "costco whse",
+          "accounts": "any",
+          "months": "2026-10 (from 'october')",
+          "status": "posted only",
+          "excluded_categories": "none",
+          "excluded_merchants": "none",
+          "min_amount": "none",
+          "n": "not used",
+          "group_by": "not used"
+        },
+        "why_declined": [],
+        "final": "correct"
+      },
+      {
+        "id": 521,
+        "first": "wrong",
+        "first_sql": "SELECT description, spend AS amount FROM ask.transactions WHERE month IN ('2026-07', '2026-08', '2026-09') AND (category IS NULL OR NOT category IN ('Rent')) AND spend > 0 ORDER BY spend DESC LIMIT 1",
+        "differs": [
+          "kind",
+          "group_by"
+        ],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "largest_item (the single biggest purchase)",
+          "measure": "spending (purchases minus refunds)",
+          "categories": "any",
+          "merchants": "any",
+          "accounts": "any",
+          "months": "2026-07 to 2026-09 (from 'q3')",
+          "status": "posted and pending",
+          "excluded_categories": "Rent",
+          "excluded_merchants": "none",
+          "min_amount": "none",
+          "n": "not used",
+          "group_by": "not used"
+        },
+        "why_declined": [],
+        "final": "wrong"
+      },
+      {
+        "id": 522,
+        "first": "correct",
+        "first_sql": "SELECT month, SUM(spend) AS total FROM ask.transactions WHERE category IN ('Groceries') AND month IN ('2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10') GROUP BY month ORDER BY month",
+        "differs": [],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "per_period (one total per month or quarter)",
+          "measure": "spending (purchases minus refunds)",
+          "categories": "Groceries",
+          "merchants": "any",
+          "accounts": "any",
+          "months": "2026-01 to 2026-10 (from 'this year')",
+          "status": "posted and pending",
+          "excluded_categories": "none",
+          "excluded_merchants": "none",
+          "min_amount": "none",
+          "n": "not used",
+          "group_by": "month"
+        },
+        "why_declined": [],
+        "final": "correct"
+      },
+      {
+        "id": 523,
+        "first": "correct",
+        "first_sql": "SELECT lower(regexp_replace(regexp_replace(description, '\\s+REFUND$', '', 'i'), '\\s+\\S*\\d\\S*$', '')) AS merchant, SUM(spend) AS total FROM ask.transactions WHERE month IN ('2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10') GROUP BY 1 ORDER BY total DESC LIMIT 3",
+        "differs": [],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "top_n (the top few, by money)",
+          "measure": "spending (purchases minus refunds)",
+          "categories": "any",
+          "merchants": "any",
+          "accounts": "any",
+          "months": "2026-01 to 2026-10 (from 'this year')",
+          "status": "posted and pending",
+          "excluded_categories": "none",
+          "excluded_merchants": "none",
+          "min_amount": "none",
+          "n": "3",
+          "group_by": "merchant"
+        },
+        "why_declined": [],
+        "final": "correct"
+      },
+      {
+        "id": 524,
+        "first": "declined",
+        "first_sql": null,
+        "differs": [
+          "categories"
+        ],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "average_period (average per month)",
+          "measure": "spending (purchases minus refunds)",
+          "categories": "any",
+          "merchants": "any",
+          "accounts": "any",
+          "months": "2026-01 to 2026-10 (from 'this year')",
+          "status": "posted and pending",
+          "excluded_categories": "none",
+          "excluded_merchants": "none",
+          "min_amount": "none",
+          "n": "not used",
+          "group_by": "not used"
+        },
+        "why_declined": [
+          "found no category, merchant or account, and the question is not about all spending"
+        ],
+        "correction": {
+          "categories": "Dining"
+        },
+        "second": "correct",
+        "second_sql": "SELECT ROUND(SUM(spend) / 10, 2) AS average FROM ask.transactions WHERE category IN ('Dining') AND month IN ('2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10')",
+        "final": "correct"
+      },
+      {
+        "id": 525,
+        "first": "correct",
+        "first_sql": "SELECT month, SUM(spend) AS total FROM ask.transactions WHERE category IN ('Gas') GROUP BY month ORDER BY total DESC LIMIT 1",
+        "differs": [],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "largest_period (which one month or quarter had the most)",
+          "measure": "spending (purchases minus refunds)",
+          "categories": "Gas",
+          "merchants": "any",
+          "accounts": "any",
+          "months": "all dates",
+          "status": "posted and pending",
+          "excluded_categories": "none",
+          "excluded_merchants": "none",
+          "min_amount": "none",
+          "n": "not used",
+          "group_by": "month"
+        },
+        "why_declined": [],
+        "final": "correct"
+      },
+      {
+        "id": 526,
+        "first": "correct",
+        "first_sql": "SELECT SUM(spend) AS total FROM ask.transactions WHERE description IN ('HILTON HALIFAX', 'HILTON HALIFAX REFUND')",
+        "differs": [],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "total (one total)",
+          "measure": "spending (purchases minus refunds)",
+          "categories": "any",
+          "merchants": "hilton halifax",
+          "accounts": "any",
+          "months": "all dates",
+          "status": "posted and pending",
+          "excluded_categories": "none",
+          "excluded_merchants": "none",
+          "min_amount": "none",
+          "n": "not used",
+          "group_by": "not used"
+        },
+        "why_declined": [],
+        "final": "correct"
+      },
+      {
+        "id": 527,
+        "first": "correct",
+        "first_sql": "SELECT description, spend AS amount FROM ask.transactions WHERE description IN ('PIZZA DELIGHT') AND month IN ('2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10') AND spend > 0 ORDER BY spend ASC LIMIT 1",
+        "differs": [],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "smallest_item (the single smallest purchase)",
+          "measure": "spending (purchases minus refunds)",
+          "categories": "any",
+          "merchants": "pizza delight",
+          "accounts": "any",
+          "months": "2026-01 to 2026-10 (from 'this year')",
+          "status": "posted and pending",
+          "excluded_categories": "none",
+          "excluded_merchants": "none",
+          "min_amount": "none",
+          "n": "not used",
+          "group_by": "not used"
+        },
+        "why_declined": [],
+        "final": "correct"
+      },
+      {
+        "id": 528,
+        "first": "correct",
+        "first_sql": "SELECT SUM(spend) AS total FROM ask.transactions WHERE description IN ('CANADIAN TIRE', 'CANADIAN TIRE REFUND') AND month IN ('2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10')",
+        "differs": [],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "total (one total)",
+          "measure": "spending (purchases minus refunds)",
+          "categories": "any",
+          "merchants": "canadian tire",
+          "accounts": "any",
+          "months": "2026-01 to 2026-10 (from '2026')",
+          "status": "posted and pending",
+          "excluded_categories": "none",
+          "excluded_merchants": "none",
+          "min_amount": "none",
+          "n": "not used",
+          "group_by": "not used"
+        },
+        "why_declined": [],
+        "final": "correct"
+      },
+      {
+        "id": 529,
+        "first": "declined",
+        "first_sql": null,
+        "differs": [
+          "kind"
+        ],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "total (one total)",
+          "measure": "spending (purchases minus refunds)",
+          "categories": "Dining, Groceries",
+          "merchants": "any",
+          "accounts": "any",
+          "months": "2026-09 (from 'in september')",
+          "status": "posted and pending",
+          "excluded_categories": "none",
+          "excluded_merchants": "none",
+          "min_amount": "none",
+          "n": "not used",
+          "group_by": "not used"
+        },
+        "why_declined": [
+          "comparisons between two things can't be read yet"
+        ],
+        "final": "declined"
+      },
+      {
+        "id": 530,
+        "first": "declined",
+        "first_sql": null,
+        "differs": [
+          "kind"
+        ],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "total (one total)",
+          "measure": "spending (purchases minus refunds)",
+          "categories": "Groceries",
+          "merchants": "any",
+          "accounts": "any",
+          "months": "2026-07 to 2026-08",
+          "status": "posted and pending",
+          "excluded_categories": "none",
+          "excluded_merchants": "none",
+          "min_amount": "none",
+          "n": "not used",
+          "group_by": "not used"
+        },
+        "why_declined": [
+          "comparisons between two things can't be read yet"
+        ],
+        "final": "declined"
+      },
+      {
+        "id": 531,
+        "first": "correct",
+        "first_sql": "SELECT COUNT(*) AS n FROM ask.transactions WHERE month IN ('2026-10') AND spend > 0 AND spend > 100",
+        "differs": [],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "count (how many)",
+          "measure": "spending (purchases minus refunds)",
+          "categories": "any",
+          "merchants": "any",
+          "accounts": "any",
+          "months": "2026-10 (from 'last month')",
+          "status": "posted and pending",
+          "excluded_categories": "none",
+          "excluded_merchants": "none",
+          "min_amount": "over 100",
+          "n": "not used",
+          "group_by": "not used"
+        },
+        "why_declined": [],
+        "final": "correct"
+      },
+      {
+        "id": 532,
+        "first": "wrong",
+        "first_sql": "SELECT SUM(spend) AS total FROM ask.transactions WHERE month IN ('2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10') AND spend > 150",
+        "differs": [
+          "accounts"
+        ],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "total (one total)",
+          "measure": "spending (purchases minus refunds)",
+          "categories": "any",
+          "merchants": "any",
+          "accounts": "any",
+          "months": "2026-01 to 2026-10 (from 'this year')",
+          "status": "posted and pending",
+          "excluded_categories": "none",
+          "excluded_merchants": "none",
+          "min_amount": "over 150",
+          "n": "not used",
+          "group_by": "not used"
+        },
+        "why_declined": [],
+        "correction": {
+          "accounts": "Travel Visa"
+        },
+        "second": "correct",
+        "second_sql": "SELECT SUM(spend) AS total FROM ask.transactions WHERE account IN ('Travel Visa') AND month IN ('2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10') AND spend > 150",
+        "final": "correct"
+      },
+      {
+        "id": 533,
+        "first": "correct",
+        "first_sql": "SELECT category AS category, SUM(spend) AS total FROM ask.transactions WHERE month IN ('2026-04', '2026-05', '2026-06') GROUP BY 1 HAVING SUM(spend) <> 0 ORDER BY 1",
+        "differs": [],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "per_group (one total per category or merchant)",
+          "measure": "spending (purchases minus refunds)",
+          "categories": "any",
+          "merchants": "any",
+          "accounts": "any",
+          "months": "2026-04 to 2026-06 (from 'q2')",
+          "status": "posted and pending",
+          "excluded_categories": "none",
+          "excluded_merchants": "none",
+          "min_amount": "none",
+          "n": "not used",
+          "group_by": "category"
+        },
+        "why_declined": [],
+        "final": "correct"
+      },
+      {
+        "id": 534,
+        "first": "correct",
+        "first_sql": "SELECT category AS category, SUM(spend) AS total FROM ask.transactions WHERE month IN ('2025-01', '2025-02', '2025-03', '2025-04', '2025-05', '2025-06', '2025-07', '2025-08', '2025-09', '2025-10', '2025-11', '2025-12') GROUP BY 1 ORDER BY total DESC LIMIT 2",
+        "differs": [],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "top_n (the top few, by money)",
+          "measure": "spending (purchases minus refunds)",
+          "categories": "any",
+          "merchants": "any",
+          "accounts": "any",
+          "months": "2025-01 to 2025-12 (from 'last year')",
+          "status": "posted and pending",
+          "excluded_categories": "none",
+          "excluded_merchants": "none",
+          "min_amount": "none",
+          "n": "2",
+          "group_by": "category"
+        },
+        "why_declined": [],
+        "final": "correct"
+      },
+      {
+        "id": 535,
+        "first": "declined",
+        "first_sql": null,
+        "differs": [
+          "kind"
+        ],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "total (one total)",
+          "measure": "spending (purchases minus refunds)",
+          "categories": "Rent",
+          "merchants": "any",
+          "accounts": "any",
+          "months": "2026-01 to 2026-10 (from 'this year')",
+          "status": "posted and pending",
+          "excluded_categories": "none",
+          "excluded_merchants": "none",
+          "min_amount": "none",
+          "n": "not used",
+          "group_by": "not used"
+        },
+        "why_declined": [
+          "the reading can't express 'percentage'"
+        ],
+        "final": "declined"
+      },
+      {
+        "id": 536,
+        "first": "correct",
+        "first_sql": "SELECT ROUND(SUM(amount) / 12, 2) AS average FROM ask.transactions WHERE month IN ('2025-11', '2025-12', '2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10') AND category = 'Income'",
+        "differs": [],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "average_period (average per month)",
+          "measure": "income",
+          "categories": "any",
+          "merchants": "any",
+          "accounts": "any",
+          "months": "2025-11 to 2026-10 (from 'last 12 months')",
+          "status": "posted and pending",
+          "excluded_categories": "none",
+          "excluded_merchants": "none",
+          "min_amount": "none",
+          "n": "not used",
+          "group_by": "not used"
+        },
+        "why_declined": [],
+        "final": "correct"
+      },
+      {
+        "id": 537,
+        "first": "declined",
+        "first_sql": null,
+        "differs": [],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "per_period (one total per month or quarter)",
+          "measure": "spending (purchases minus refunds)",
+          "categories": "any",
+          "merchants": "any",
+          "accounts": "any",
+          "months": "2026-01 to 2026-10 (from 'this year')",
+          "status": "posted and pending",
+          "excluded_categories": "none",
+          "excluded_merchants": "none",
+          "min_amount": "none",
+          "n": "not used",
+          "group_by": "quarter"
+        },
+        "why_declined": [
+          "found no category, merchant or account, and the question is not about all spending"
+        ],
+        "correction": {
+          "kind": "per_period"
+        },
+        "second": "correct",
+        "second_sql": "SELECT quarter, SUM(spend) AS total FROM ask.transactions WHERE month IN ('2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10') GROUP BY quarter ORDER BY quarter",
+        "final": "correct"
+      },
+      {
+        "id": 538,
+        "first": "declined",
+        "first_sql": null,
+        "differs": [
+          "kind"
+        ],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "total (one total)",
+          "measure": "spending (purchases minus refunds)",
+          "categories": "Groceries",
+          "merchants": "any",
+          "accounts": "any",
+          "months": "2026-01 to 2026-10 (from '2026')",
+          "status": "posted and pending",
+          "excluded_categories": "none",
+          "excluded_merchants": "none",
+          "min_amount": "none",
+          "n": "not used",
+          "group_by": "not used"
+        },
+        "why_declined": [
+          "the reading can't express 'most often'"
+        ],
+        "final": "declined"
+      },
+      {
+        "id": 539,
+        "first": "correct",
+        "first_sql": "SELECT description, -spend AS amount FROM ask.transactions WHERE spend < 0 ORDER BY -spend DESC LIMIT 1",
+        "differs": [],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "largest_item (the single biggest purchase)",
+          "measure": "refunds",
+          "categories": "any",
+          "merchants": "any",
+          "accounts": "any",
+          "months": "all dates",
+          "status": "posted and pending",
+          "excluded_categories": "none",
+          "excluded_merchants": "none",
+          "min_amount": "none",
+          "n": "not used",
+          "group_by": "not used"
+        },
+        "why_declined": [],
+        "final": "correct"
+      },
+      {
+        "id": 540,
+        "first": "wrong",
+        "first_sql": "SELECT SUM(spend) AS total FROM ask.transactions WHERE category IN ('Dining') AND month IN ('2026-05', '2026-06', '2026-07', '2026-08') AND (category IS NULL OR NOT category IN ('Groceries'))",
+        "differs": [
+          "categories",
+          "excluded_categories"
+        ],
+        "silent_wrong": false,
+        "reading": {
+          "kind": "total (one total)",
+          "measure": "spending (purchases minus refunds)",
+          "categories": "Dining",
+          "merchants": "any",
+          "accounts": "any",
+          "months": "2026-05 to 2026-08 (from 'between may and august')",
+          "status": "posted and pending",
+          "excluded_categories": "Groceries",
+          "excluded_merchants": "none",
+          "min_amount": "none",
+          "n": "not used",
+          "group_by": "not used"
+        },
+        "why_declined": [],
+        "final": "wrong"
+      }
+    ]
+  }
+}

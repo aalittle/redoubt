@@ -28,3 +28,4 @@ Start with the PRD, then the architecture, then the technical design.
 | [0009](adr/0009-query-isolation-text-values-two-steps.md) | Generated SQL runs in two steps and returns every value as text |
 | [0010](adr/0010-trace-maps-to-opentelemetry.md) | The trace maps onto OpenTelemetry spans, without the OpenTelemetry SDK (proposed) |
 | [0011](adr/0011-memory-as-a-document.md) | Memory enters the prompt as a document, not in the system message |
+| [0012](adr/0012-show-the-reading.md) | Ask shows its reading of the question and builds the SQL from it (proposed) |
