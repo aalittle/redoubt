@@ -15,6 +15,7 @@ from redoubt.trace import (
     ProposalEvent,
     RouteEvent,
     RunEnd,
+    TraceError,
     TraceWriter,
     read_trace,
     trace_path,
@@ -72,7 +73,7 @@ def test_an_existing_trace_is_never_overwritten(tmp_path: Path) -> None:
     path = trace_path(tmp_path, run_id, date(2026, 11, 2))
     with TraceWriter(path, run_id) as trace:
         trace.emit(Notice, text="first")
-    with pytest.raises(FileExistsError):
+    with pytest.raises(TraceError, match="exists"):
         TraceWriter(path, run_id)
 
 

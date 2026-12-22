@@ -66,6 +66,22 @@ def test_a_clean_database_passes(built_settings: DbSettings, packs: list[PackDb]
             "redoubt_app has DELETE on public.household",
         ),
         (OWNER_ROLE, "grant truncate on txn to redoubt_app", "redoubt_app has TRUNCATE"),
+        # What was shown is what gets applied (ADR 0014).
+        (
+            OWNER_ROLE,
+            "grant update (payload) on proposal to redoubt_app",
+            "redoubt_app has UPDATE on proposal columns ['payload', 'status']",
+        ),
+        (
+            OWNER_ROLE,
+            "grant delete on proposal to redoubt_app",
+            "redoubt_app has DELETE on public.proposal",
+        ),
+        (
+            OWNER_ROLE,
+            "grant update (decision) on approval to redoubt_app",
+            "redoubt_app has UPDATE on public.approval",
+        ),
         (OWNER_ROLE, "grant select on ask.transactions to redoubt_app", "redoubt_app has SELECT"),
         (OWNER_ROLE, "grant select on txn to redoubt_maint", "redoubt_maint has SELECT"),
         (

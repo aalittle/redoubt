@@ -31,3 +31,4 @@ Start with the PRD, then the architecture, then the technical design.
 | [0011](adr/0011-memory-as-a-document.md) | Memory enters the prompt as a document, not in the system message |
 | [0012](adr/0012-show-the-reading.md) | Ask shows its reading of the question and builds the SQL from it |
 | [0013](adr/0013-import-transfers-and-origin.md) | Import pairs only transfers that say so, and never mixes real and synthetic data (proposed) |
+| [0014](adr/0014-stored-proposals-are-fixed.md) | A stored proposal can't be edited, and every decision has its own trace (proposed) |

@@ -71,7 +71,7 @@ class PackSpec:
     migrations_dir: Path
     read_schema: str                   # the only schema its generated SQL can see
     tools: list[Tool]
-    apply_functions: dict[str, ApplyFn]   # proposal kind -> function that applies it
+    proposal_kinds: list[ProposalKind]    # each: payload model, who may approve, apply function
     memory_types: dict[str, MemoryType]   # incl. which are shareable across agents
     agents: list[AgentSpec]
 ```
@@ -462,6 +462,10 @@ alter default privileges for role redoubt_owner in schema public
 -- after the harness tables exist:
 revoke update, delete on write_log, memory_change from redoubt_app;   -- the audit logs are append-only
 revoke delete on household from redoubt_app;   -- delete and reinsert would get past the data_origin trigger
+-- 0002: what was shown is what gets applied (ADR 0014)
+revoke update, delete on proposal from redoubt_app;
+grant update (status) on proposal to redoubt_app;
+revoke update, delete on approval from redoubt_app;
 grant select on memory_entry to redoubt_maint;
 grant update (status, content, deleted_at) on memory_entry to redoubt_maint;
 grant insert (memory_id, membership_id, action, content_sha256) on memory_change to redoubt_maint;
@@ -562,7 +566,7 @@ Arguments are a pydantic model rather than a hand-written JSON Schema. The schem
 
 Rules the code enforces (`src/redoubt/tools.py`, `src/redoubt/loop.py`):
 
-- There is **no `write` effect available to tools**, checked at run time too, because Python doesn't check type hints when it runs. A `propose_write` handler must return a `Proposal` and any other handler must not. A handler that breaks this ends the run. Only `approvals.apply()` writes, after an approval. This is how "no implicit writes" is made structural rather than a promise. (`ToolContext` carries no write handle, so the rule also holds in practice once the database arrives; #7 and week 2 must keep it that way.)
+- There is **no `write` effect available to tools**, checked at run time too, because Python doesn't check type hints when it runs. A `propose_write` handler must return a `Proposal` and any other handler must not. A handler that breaks this ends the run. Only `approvals.approve()` writes, after an approval. This is how "no implicit writes" is made structural rather than a promise. (`ToolContext` carries no write handle, so the rule also holds in practice once the database arrives; #7 and week 2 must keep it that way.)
 - Arguments are validated before the handler runs. Invalid arguments never reach the handler.
 - The authorizer runs before the handler. The loop takes it as a required argument, so a caller can't forget it.
 - `ToolContext` carries the run, session, membership, role, and agent. The handler cannot choose a different membership.
@@ -765,9 +769,12 @@ Approval rules:
 - **The target is never read from the payload.** For memory, the apply function writes to `proposal.proposed_by`, taken from the proposal row the harness created. A hijacked viewer run cannot aim a memory write at the owner by putting the owner's id in the payload.
 - The approver's role is re-checked at approval time, from the database, not from the session that made the proposal.
 - The card shows the payload, `affected_rows` (for example "changes 412 transactions"), and the reason under a "written by the model" label. A persuasive reason is part of the attack surface.
-- Apply runs in one database transaction. If anything fails, nothing changes, status becomes `failed`, and the trace says why.
-- Apply is idempotent: approving an already-applied proposal does nothing.
-- Each proposal `kind` has one apply function in the example (e.g. `apply_set_category`). The harness calls it by kind; it does not know what a category is.
+- Apply runs in one database transaction, which also writes the `approval` row, one `write_log` row per changed row, and the trace event. If the apply step can't work, nothing changes, status becomes `failed`, and the trace says why. Any other error, such as a deadlock, leaves the proposal pending (ADR 0014).
+- Apply is idempotent: approving an already-applied proposal does nothing. Two approvals at once take turns on a row lock, so the second sees the first's result.
+- A stored proposal can't be edited, only given a new status (ADR 0014). It must read back exactly as stored, and change exactly the number of rows the card showed, or it is not applied.
+- Each proposal `kind` is a `ProposalKind` the pack declares: a payload model that forbids unknown fields, a scope (`household`: any owner approves; `membership`: only the proposer), and one apply function. The harness calls it by kind; it does not know what a category is. A proposal whose kind no installed pack declares can't be approved, and only its proposer sees it.
+
+**Built so far** (`src/redoubt/approvals.py`, `redoubt proposals`, `approve`, `reject`): proposals raised by a person's command or a job, which have no `run_id`. Proposals from an agent run need a capability token and are not stored yet; the loop returns them, and `redoubt ask` refuses tools that propose writes. The memory kinds are not built.
 
 ## 6. Query isolation
 
@@ -881,7 +888,7 @@ Common fields on every event:
 | `error` | `where`, `message`, `recoverable`, `raw` (truncated; the model's text when its reply could not be parsed) |
 | `run_end` | `stop_reason`, `error`, `answer`, `steps`, `tool_calls`, `tokens_in`, `tokens_out`, `latency_ms` |
 
-A run's trace file is written by one process only, and `run_end` is always its last line. Approvals usually happen later, in another process, so they **do not** append to the run's file (that would race on `seq` and break readers that stop at `run_end`). Each approval writes its own small trace, `traces/YYYY-MM-DD/approval-<proposal_id>.jsonl`, whose events carry the original `run_id` and `proposal_id`. The inspector joins them. The database's `approval` and `write_log` tables remain the record of what was applied. Run ids are generated in Python, so a trace can start even when Postgres is down.
+A run's trace file is written by one process only, and `run_end` is always its last line. Approvals usually happen later, in another process, so they **do not** append to the run's file (that would race on `seq` and break readers that stop at `run_end`). Each attempt to approve or reject writes its own small trace, `traces/YYYY-MM-DD/approval-<proposal_id>-<random>.jsonl`, refused attempts included (ADR 0014). Its events carry the original `run_id`, or the proposal's id when no run made it. `redoubt trace` joins them to the run. The database's `approval` and `write_log` tables remain the record of what was applied. Run ids are generated in Python, so a trace can start even when Postgres is down.
 
 Memory text never appears in trace events: `proposal` and `memory_write` events carry the memory entry id and a content hash. A tool declared `sensitive=True` has its arguments, proposal payload, and reason hashed, and the model's plan and raw text for that step dropped. Errors from that tool record only fixed text or the exception type. If an agent has any sensitive tool, arguments to an unrecognised tool name, the plan and raw text of that reply, and the raw text of an unparseable reply are also left out, because a near-miss name or a cut-off reply may hold the private text. **Known limit:** if the model repeats private text in a later, separate reply, that reply's raw text and the run's answer reach the trace. The same goes for a memory note read into a run: if the model quotes it, the quote reaches the trace through the plan, a tool's arguments, or the answer (#31). Nothing passes memory into a run until that is settled. Filtering arbitrary model text isn't possible, so memory delete (section 8) must not promise more than the structured fields.
 

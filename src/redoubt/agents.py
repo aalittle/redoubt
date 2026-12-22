@@ -5,11 +5,12 @@ pack's tools. Packs register at startup, and bad declarations stop the harness f
 See docs/adr/0005-agents-over-domain-packs.md.
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, get_args
 
+from redoubt.approvals import ProposalKind
 from redoubt.providers.base import Route
 from redoubt.reading import Reader
 from redoubt.tools import Tool
@@ -66,7 +67,7 @@ class PackSpec:
     read_schema: str  # the only schema this pack's generated SQL can see
     migrations_dir: Path | None = None
     tools: Sequence[AnyTool] = ()
-    apply_functions: dict[str, Callable[..., None]] = field(default_factory=lambda: {})
+    proposal_kinds: Sequence[ProposalKind[Any]] = ()  # every write this pack can propose
     memory_types: Sequence[MemoryType] = ()
     agents: Sequence[AgentSpec] = ()
     supports_synthetic: bool = False  # may its agents use the API route at all?
@@ -79,6 +80,7 @@ class Registry:
         self._builtin = {tool.name: tool for tool in builtin_tools}
         self._packs: dict[str, PackSpec] = {}
         self._agents: dict[str, AgentSpec] = {}
+        self._kinds: dict[str, ProposalKind[Any]] = {}
 
     def add_pack(self, pack: PackSpec) -> None:
         if pack.name in self._packs:
@@ -90,6 +92,13 @@ class Registry:
         if clash := set(pack_tools) & set(self._builtin):
             raise RegistryError(f"pack {pack.name} redefines built-in tools: {sorted(clash)}")
 
+        # A proposal is stored with its kind's name only, so two packs can't share one.
+        kinds = [kind.name for kind in pack.proposal_kinds]
+        if len(kinds) != len(set(kinds)):
+            raise RegistryError(f"pack {pack.name} declares a proposal kind twice")
+        if clash := set(kinds) & set(self._kinds):
+            raise RegistryError(f"pack {pack.name} redefines proposal kinds: {sorted(clash)}")
+
         memory_types = {memory.name for memory in pack.memory_types}
         names = [agent.name for agent in pack.agents]
         if len(names) != len(set(names)):
@@ -100,6 +109,7 @@ class Registry:
         # Only store anything once every check has passed.
         self._packs[pack.name] = pack
         self._agents.update({agent.name: agent for agent in pack.agents})
+        self._kinds.update({kind.name: kind for kind in pack.proposal_kinds})
 
     def _check_agent(
         self, agent: AgentSpec, pack: PackSpec, pack_tools: set[str], memory_types: set[str]
@@ -132,6 +142,10 @@ class Registry:
             return self._packs[name]
         except KeyError:
             raise RegistryError(f"unknown pack {name}") from None
+
+    @property
+    def proposal_kinds(self) -> dict[str, ProposalKind[Any]]:
+        return dict(self._kinds)
 
     def tools_for(self, agent: AgentSpec) -> dict[str, AnyTool]:
         """Exactly the tools this agent may call. Anything else does not exist for its run."""

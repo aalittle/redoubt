@@ -152,7 +152,7 @@ The harness migrations hold only harness tables (identity, control, observabilit
 7. The model writes the answer. The loop stops (model returned text, no tool calls).
 8. Output: the number, the SQL, the rows. The trace file has every step.
 
-A write follows the same path until step 4, where the tool's effect is `write`. The tool does not write. It creates a **proposal** and the loop ends with "waiting for approval". `redoubt approve <id>` (or the UI card) applies it, logging who, what, why, and the approval.
+A write follows the same path until step 4, where the tool's effect is `propose_write`. The tool does not write. It creates a **proposal** and the loop ends with "waiting for approval". `redoubt approve <id>` (or the UI card) applies it, logging who, what, why, and the approval.
 
 ## Where each PRD requirement lives
 
@@ -160,7 +160,7 @@ A write follows the same path until step 4, where the tool's effect is `write`. 
 |---|---|
 | Import (Must) | `examples/household_finance/importers/csv.py` |
 | Ask (Must) | `query_isolation.py` + example tool `ask_spending` |
-| Sign-off (Must) | `approvals.py`, `tools.py` (effect = write forces a proposal) |
+| Sign-off (Must) | `approvals.py`, `tools.py` (effect = propose_write forces a proposal) |
 | Identity (Must) | `identity.py`, `capabilities.py` |
 | Memory (Must) | `memory.py` (memory writes are proposals too) |
 | Routing / Budget (Must) | `routing.py`, `budget.py` |
