@@ -4,7 +4,7 @@ Scored against PRD metric 2 as drafted in #65. Raw results: `reading-results-hol
 
 ## Result
 
-**Two of three gates pass. Gate 2 misses by 2.**
+**Two of three gates pass on the scoring rules as written. Gate 2 misses by 2.** Read strictly (below), gate 1 fails too and gate 2 drops to 33.
 
 | Gate | Needs | Got | Pass |
 |---|---|---|---|
@@ -33,6 +33,16 @@ Six questions were not correct after one correction:
 ## The corrections that worked
 
 Five questions needed one correction: two "the Visa" (the account is "Travel Visa", and the reader matches account names whole), one misspelled "restaraunts", one "since June" read as June only, and one "each quarter this year" that declined because it named nothing to filter on, which a confirming correction answered. Each is a field a person can see is wrong or empty.
+
+## The fresh review of these numbers
+
+A separate reviewer reran every recorded query, the gold SQL and the R7B baseline's SQL, and reproduced every number above, from a clean copy of the frozen commit too. It also found that the numbers flatter the approach in three ways:
+
+- **Gate 1 counts "the reading differs", not "a person would notice".** Of the 4 wrong answers, 2 are weak catches. "visa purchases over $150" showed accounts "any": the mistake is a missing filter, and a default is easy to read past. "Shopping since June" showed months "2026-06 (from 'june')": the note dropped "since", so the reading looks right. A stricter reading of gate 1 counts these 2 as silent, and gate 1 fails.
+- **The scorer corrects like an expert.** It types canonical names ("Travel Visa", "Dining"). The reader refused "visa" and "restaurants", and its refusal did not list the valid names (it does now). Two of the five rescues depend on this; a realistic user might get about 32.
+- **One rescue uses a rule the PRD text doesn't have.** "each quarter this year" declined with a reading that already matched gold; the scorer sent one confirming correction (allowed by the scoring rules written before the run, not by the PRD wording, which corrects only a field that differs). Under the PRD wording the result is 33 of 40. The decline message now says how to confirm.
+
+The reviewer also judged one "outside" label arguable (a dining-or-groceries question is expressible as the largest of two categories); relabelling would still leave two wrong fields, so no gate changes. And with 4 outside questions, 36 was the maximum possible score.
 
 ## How it was run
 

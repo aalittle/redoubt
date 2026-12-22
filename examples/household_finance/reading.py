@@ -650,7 +650,8 @@ def _canonical(value: str, choices: tuple[str, ...], what: str) -> str:
     for choice in choices:
         if choice.lower() == value.lower():
             return choice
-    raise CorrectionError(f"no {what} named '{value}'")
+    listed = ", ".join(choices[:40]) + (" ..." if len(choices) > 40 else "")
+    raise CorrectionError(f"no {what} named '{value}'; known: {listed}")
 
 
 def _month(value: str) -> str:

@@ -258,6 +258,11 @@ def report_reading(
         for why in outcome.reading.missing:
             print(f"  {one_line(why)}", file=out)
         print(f"\n{hint}\nFields: {', '.join(fields)}", file=out)
+        print(
+            "If the reading above is what you meant, confirm it by setting any field to the value"
+            " shown, for example --set kind=total.",
+            file=out,
+        )
         print(f"Trace: {outcome.run_id}", file=out)
         return 2
     if outcome.result is None or outcome.result.table is None:
