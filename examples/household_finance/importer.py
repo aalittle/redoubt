@@ -47,7 +47,7 @@ from household_finance.generator.profiles import (
 from redoubt.ask import trace_dir
 from redoubt.db.settings import SettingsError, load_settings
 from redoubt.signing import load_or_create_key
-from redoubt.trace import ErrorEvent, Notice, TraceError, TraceWriter, trace_path
+from redoubt.trace import Blocked, Notice, TraceError, TraceWriter, trace_path
 
 APP_ROLE = "redoubt_app"
 MAX_CENTS = 10**12  # numeric(12,2) holds up to 9,999,999,999.99
@@ -722,7 +722,8 @@ def import_data(
                 conn, data, digest, profile_name, account, kind, imported_by, must_be_first
             )
         except ImportFileError:  # its message can quote the file, so it stays out of the trace
-            trace.emit(ErrorEvent, where="import", message=f"refused {digest}", recoverable=True)
+            by = None if imported_by is None else uuid.UUID(imported_by)
+            trace.emit(Blocked, what="import", detail=f"import refused, file {digest}", by=by)
             raise
         who = imported_by or "the household's first owner"
         added = f"{summary.rows_added} of {summary.rows_seen} rows"
@@ -741,7 +742,7 @@ def _import_data(
     must_be_first: bool,
 ) -> tuple[ImportSummary, list[str]]:
     if len(data) > MAX_FILE_BYTES:
-        raise ImportFileError(f"the file is {len(data)} bytes; the limit is {MAX_FILE_BYTES}")
+        raise ImportFileError(f"the file is too large; the limit is {MAX_FILE_BYTES} bytes")
     profile = PROFILES[profile_name]
     body, origin, notes = read_file(data, profile, load_or_create_key())
     rows, decode_notes = parse_file(body, profile)
@@ -778,10 +779,8 @@ def configure(parser: argparse.ArgumentParser) -> None:
 def run(args: argparse.Namespace) -> int:
     path: Path = args.file
     try:
-        size = path.stat().st_size
-        if size > MAX_FILE_BYTES:
-            raise ImportFileError(f"the file is {size} bytes; the limit is {MAX_FILE_BYTES}")
-        data = path.read_bytes()
+        with path.open("rb") as file:
+            data = file.read(MAX_FILE_BYTES + 1)  # one over, so import_data sees it and refuses
         with load_settings().connect(APP_ROLE) as conn:
             summary, notes = import_data(
                 conn,

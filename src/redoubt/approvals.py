@@ -28,6 +28,7 @@ from redoubt.trace import (
     ApprovalEvent,
     Blocked,
     ErrorEvent,
+    Notice,
     ProposalEvent,
     TraceWriter,
     approval_trace_path,
@@ -416,8 +417,8 @@ def _decide_locked(
 
     finished_as = "applied" if decision == "approved" else "rejected"
     if row.status == finished_as:
-        detail = f"{proposal_id} is already {row.status}"
-        trace.emit(Blocked, what="proposal", detail=detail, by=decided_by, private=private)
+        # A second click, not a refusal: what this person asked for has already happened.
+        trace.emit(Notice, text=f"{proposal_id} is already {row.status}; asked by {decided_by}")
         return Outcome("already", f"already {row.status}; nothing to do")
     if row.status != "pending":
         return refuse(f"the proposal is {row.status}, not pending")
@@ -522,7 +523,13 @@ def _record_failure(
     # OperationalError covers deadlocks, lock timeouts and cancelled queries: trouble with the
     # server at that moment, not with the change.
     final = isinstance(exc, _ApplyFailed) and not isinstance(cause, psycopg.OperationalError)
-    trace.emit(ErrorEvent, where=where, message=detail, recoverable=not final)
+    if isinstance(exc, _ApplyFailed) and isinstance(cause, ApplyError):
+        # The pack or the harness said no. That is a refusal, not a fault.
+        why = str(cause) if household else "the change can't be applied"
+        text = f"{decision} {proposal_id} by {decided_by}: {why}"
+        trace.emit(Blocked, what="proposal", detail=text, by=decided_by, private=not household)
+    else:
+        trace.emit(ErrorEvent, where=where, message=detail, recoverable=not final)
     why = str(cause) if isinstance(cause, ApplyError) else f"internal error: {type(cause).__name__}"
     if not final:
         return Outcome("failed", f"{why}. Nothing was changed; the proposal is still pending.")

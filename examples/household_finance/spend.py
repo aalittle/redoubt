@@ -126,7 +126,7 @@ def make_ask_spending(run_sql: Callable[[str], QueryResult], description: str) -
             result = run_sql(arguments.sql)
         except QueryError as error:
             # The model sees the message once and may fix its SQL (the one-repair rule).
-            raise ToolError(str(error)) from None
+            raise ToolError(str(error), blocked=error.blocked) from None
         return to_tool_result(arguments.sql, result)
 
     return Tool(
@@ -201,6 +201,6 @@ def make_reading_runner(run_sql: Callable[[str], QueryResult]) -> Callable[[str]
         try:
             return to_tool_result(sql, run_sql(sql))
         except QueryError as error:
-            raise ToolError(str(error)) from None
+            raise ToolError(str(error), blocked=error.blocked) from None
 
     return run

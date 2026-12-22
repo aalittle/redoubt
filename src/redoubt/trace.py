@@ -132,7 +132,17 @@ class InjectionCheck(_Event):
 class Blocked(_Event):
     type: Literal["blocked"] = "blocked"
     what: Literal[
-        "capability", "injection", "sandbox", "limit", "budget", "proposal", "correction", "web"
+        "capability",
+        "injection",
+        "sandbox",
+        "limit",
+        "budget",
+        "proposal",
+        "correction",
+        "web",
+        "query",
+        "import",
+        "role",
     ]
     detail: str
     # For a block outside a run, which has no run_start to say whose it is.

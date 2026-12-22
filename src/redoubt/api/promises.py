@@ -24,6 +24,10 @@ LISTED = 50  # of each list; the totals count everything
 MAX_FILES = 2_000  # trace files read for one report; the rest are counted as not checked
 NO_MORE = " (no more of these are recorded)"  # ends the last refusal the server log keeps
 
+# Blocks that may name nobody: the server's own refusals, and an import from the terminal, which
+# does not say who ran it.
+UNOWNED = ("web", "import")
+
 # Said for every refusal about private data or an unknown id. The real reason tells the two apart,
 # and the person refused was not told which it was.
 PRIVATE_DETAIL = "a change was refused: there is no such change, or it is one member's own"
@@ -68,7 +72,7 @@ def report(
         for event in events:
             if not isinstance(event, Blocked) or event.ts < since:
                 continue
-            if start is None and event.by is None and event.what != "web":
+            if start is None and event.by is None and event.what not in UNOWNED:
                 not_checked += 1  # written before `by` existed, so we can't tell whose it is
                 continue
             if start is None and event.private and event.by != member.id:

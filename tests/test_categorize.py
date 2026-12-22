@@ -14,6 +14,7 @@ from household_finance.categorize import (
     first_match,
     pending_suggestions,
     propose,
+    reject_suggestions,
     run_job,
     set_categories,
 )
@@ -26,6 +27,7 @@ from redoubt.cli import main
 from redoubt.db.bootstrap import APP_ROLE
 from redoubt.db.settings import DbSettings
 from redoubt.members import Member, find_member
+from redoubt.trace import Blocked, read_trace
 
 LINES = """\
 2026-12-01\tFRESH MART #1 TORONTO\t40.00\t\t4500********0000
@@ -188,6 +190,12 @@ def test_a_viewer_can_change_nothing(world: World) -> None:
         correct(world.conn, world.viewer, world.traces, world.txn("MYSTERY SHOP"), "A")
     assert world.categories() == {}
     assert main(["categorize", "--as", "vic"]) == 1
+    with pytest.raises(CategorizeError, match="only an owner"):
+        reject_suggestions(world.conn, world.viewer, world.traces, [])
+    events = [e for path in world.traces.glob("*/*.jsonl") for e in read_trace(path)]
+    refused = [e for e in events if isinstance(e, Blocked) and e.what == "role"]
+    assert len(refused) == 3  # the job, the command and the rejection
+    assert all(e.by == world.viewer.id and not e.private for e in refused)
 
 
 # --- applying ---

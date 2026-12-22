@@ -23,7 +23,16 @@ from redoubt.approvals import Outcome, ProposalError, approve, create_proposal
 from redoubt.ask import WEEK1_SESSION, one_line, trace_dir
 from redoubt.db.settings import SettingsError, load_settings
 from redoubt.members import Member, MemberError, find_member
-from redoubt.trace import Notice, RouteEvent, RunEnd, RunStart, TraceError, TraceWriter, trace_path
+from redoubt.trace import (
+    Blocked,
+    Notice,
+    RouteEvent,
+    RunEnd,
+    RunStart,
+    TraceError,
+    TraceWriter,
+    trace_path,
+)
 
 APP_ROLE = "redoubt_app"
 Connection = psycopg.Connection[TupleRow]
@@ -60,6 +69,14 @@ class JobResult:
     rejected: int = 0  # every rule that matches was rejected for that transaction earlier
 
 
+def _refused(member: Member, trace_root: Path, why: str) -> CategorizeError:
+    """Trace a refusal, and return the error for the caller to raise."""
+    trace_id = uuid4()
+    with TraceWriter(trace_path(trace_root, trace_id, datetime.now(UTC).date()), trace_id) as trace:
+        trace.emit(Blocked, what="role", detail=why, by=member.id)
+    return CategorizeError(why)
+
+
 def first_match(description: str, rules: Sequence[Rule]) -> Rule | None:
     """`rules` are already in order, so the first hit wins."""
     return next((r for r in rules if matches(description, r.pattern, r.match)), None)
@@ -69,7 +86,7 @@ def run_job(conn: Connection, member: Member, trace_root: Path, surface: str = "
     """Suggest a category for every shown transaction that has none. Safe to repeat: suggestions
     still waiting from an earlier job are replaced, and decided ones are kept."""
     if member.role != "owner":
-        raise CategorizeError("only an owner may categorize household data")
+        raise _refused(member, trace_root, "only an owner may categorize household data")
     job_id = uuid4()
     started = datetime.now(UTC)
     with TraceWriter(trace_path(trace_root, job_id, started.date()), job_id) as trace:
@@ -273,7 +290,7 @@ def reject_suggestions(
 ) -> int:
     """Drop these transactions' waiting suggestions. Changes no transaction."""
     if member.role != "owner":
-        raise CategorizeError("only an owner may reject suggestions")
+        raise _refused(member, trace_root, "only an owner may reject suggestions")
     trace_id = uuid4()
     path = trace_path(trace_root, trace_id, datetime.now(UTC).date())
     with TraceWriter(path, trace_id) as trace, conn.transaction():

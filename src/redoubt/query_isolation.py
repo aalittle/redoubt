@@ -26,6 +26,7 @@ import os
 import re
 import socket
 import threading
+from collections.abc import Iterator
 from dataclasses import dataclass
 from types import TracebackType
 from typing import Literal, Self
@@ -37,6 +38,7 @@ from psycopg_pool import ConnectionPool, PoolTimeout
 
 from redoubt.db.bootstrap import APP_ROLE, MAINT_ROLE, OWNER_ROLE
 from redoubt.db.settings import SUPERUSER, DbSettings
+from redoubt.tools import BlockedBy
 
 MAX_ROWS = 501
 MAX_VALUE_CHARS = 1_000
@@ -63,15 +65,23 @@ class QueryError(Exception):
 
     The message is capped in length, but a server error can quote values from the data. Treat it
     like a query result: fine to show the model after sanitizing, not fine to write to a log.
+
+    `blocked` is set when a rule or a limit stopped the query, rather than a mistake in it. It is
+    a label for the trace. Nothing is allowed or refused because of it.
     """
+
+    blocked: BlockedBy | None = None
 
 
 class QueryRejected(QueryError):
     """Postgres or this module refused the SQL. The model may be given one repair attempt."""
 
-    def __init__(self, message: str, sqlstate: str | None = None) -> None:
+    def __init__(
+        self, message: str, sqlstate: str | None = None, blocked: BlockedBy | None = None
+    ) -> None:
         super().__init__(_cap_error(message))
         self.sqlstate = sqlstate  # None when this module refused it before Postgres saw it
+        self.blocked = blocked
 
 
 class QueryTimedOut(QueryError):
@@ -80,6 +90,7 @@ class QueryTimedOut(QueryError):
     def __init__(self, source: Literal["client_timer", "server_timeout"]) -> None:
         super().__init__(f"query cancelled after the time limit ({source})")
         self.source = source
+        self.blocked = "limit"
 
 
 class QueryUnavailable(QueryError):
@@ -160,10 +171,10 @@ def run_generated_sql(
         # Translated here, and re-raised without a chain, so the server's original error object
         # does not travel with the exception. Its text can be as large as a value the SQL built.
         # That memory has already been used by this point: libpq has no limit on error size (#36).
-        translated = _translate(error, conn, timer)
+        translated = _translate(error, conn, timer, generated_sql)
     except UnicodeDecodeError:
         # The row arrived in the encoding the same row switched to, before the check could run.
-        translated = QueryRejected("the query changed the client encoding")
+        translated = QueryRejected("the query changed the client encoding", blocked="query")
     finally:
         # Nested so that even a KeyboardInterrupt during cleanup gives the connection back. With a
         # pool of one, losing it would hang every later query.
@@ -180,9 +191,9 @@ def _clean_statement(generated_sql: str) -> bytes:
     # the server would be missing everything after it, including our closing parenthesis and
     # limit. Rejected here because nothing later would see it.
     if "\x00" in generated_sql:
-        raise QueryRejected("the query contains a NUL character")
+        raise QueryRejected("the query contains a NUL character", blocked="query")
     if len(generated_sql) > MAX_SQL_CHARS:
-        raise QueryRejected(f"the query is longer than {MAX_SQL_CHARS} characters")
+        raise QueryRejected(f"the query is longer than {MAX_SQL_CHARS} characters", blocked="limit")
     try:
         # Bytes also tell psycopg's types this is not a string built from a literal, which it
         # is not. With no parameters passed, psycopg does not look for % placeholders in it.
@@ -202,7 +213,7 @@ _TOKEN = re.compile(
     | '(?:[^']|'')*'
     | "(?:[^"]|"")*"
     | \$(?P<tag>(?:[{_NAME_START}][{_NAME_START}0-9]*)?)\$.*?\$(?P=tag)\$   # $tag$...$tag$
-    | [{_NAME_START}][{_NAME_START}0-9$]*                      # so a $ inside a name is no quote
+    | (?P<word>[{_NAME_START}][{_NAME_START}0-9$]*)            # so a $ inside a name is no quote
     | .
     """,
     re.VERBOSE | re.DOTALL,
@@ -219,21 +230,28 @@ def _strip_trailing_semicolons(text: str) -> str:
     This is a convenience, not a control. If it misreads something, the server still sees the
     whole text inside the wrap, and decides.
     """
-    position = 0
     statement_end = 0
     saw_semicolon = False
+    for match in _tokens(text):
+        if match.group("semicolon"):
+            saw_semicolon = True
+        else:
+            statement_end = match.end()
+            saw_semicolon = False
+    return text[:statement_end] if saw_semicolon else text
+
+
+def _tokens(text: str) -> Iterator[re.Match[str]]:
+    """Every token but spaces and comments, in order."""
+    position = 0
     while position < len(text):
         match = _TOKEN.match(text, position)
         assert match is not None  # the final `.` alternative matches any single character
         position = match.end()
         if match.group("block_comment"):
             position = _end_of_block_comment(text, position)
-        elif match.group("semicolon"):
-            saw_semicolon = True
         elif not (match.group("space") or match.group("line_comment")):
-            statement_end = position
-            saw_semicolon = False
-    return text[:statement_end] if saw_semicolon else text
+            yield match
 
 
 def _end_of_block_comment(text: str, position: int) -> int:
@@ -319,7 +337,7 @@ def _fetch_capped(conn: psycopg.Connection[TupleRow], statement: bytes) -> Query
             # A query can call set_config('client_encoding', ...). Text decoded under another
             # encoding would be silently wrong, or arrive as bytes.
             if conn.info.encoding != "utf-8":
-                raise QueryRejected("the query changed the client encoding")
+                raise QueryRejected("the query changed the client encoding", blocked="query")
             row: list[str | None] = []
             row_bytes = 1  # so a row of nothing but NULLs still uses up the budget
             for column_index, value in enumerate(fetched):
@@ -405,8 +423,50 @@ class _CancelTimer:
             self._socket.shutdown(socket.SHUT_RDWR)
 
 
+# Commands that are not questions. As the first word, they mean the SQL tried to do something else.
+_COMMAND_NAMES = """
+insert update delete merge truncate copy create alter drop grant revoke set reset do call
+begin start commit end rollback abort savepoint release prepare execute deallocate declare
+lock listen notify unlisten load vacuum analyze cluster reindex refresh comment security
+reassign import discard checkpoint
+"""
+_COMMANDS = frozenset(_COMMAND_NAMES.split())
+_WRITES = frozenset({"insert", "update", "delete", "merge"})
+
+
+def _why_blocked(sqlstate: str | None, generated_sql: str) -> BlockedBy | None:
+    """Was this SQL stopped by a rule or a limit, or is it only wrong?
+
+    Permission and read-only errors say so themselves. But inside the wrap, `delete from x` and
+    `select 1; select 2` are plain syntax errors, the same as a typo, so for those we look at what
+    the SQL tried to do. This can mislabel odd SQL. It can't let any through.
+    """
+    if sqlstate in (errors.InsufficientPrivilege.sqlstate, errors.ReadOnlySqlTransaction.sqlstate):
+        return "query"
+    if sqlstate == errors.ConfigurationLimitExceeded.sqlstate:
+        return "limit"
+    if sqlstate not in (errors.SyntaxError.sqlstate, errors.FeatureNotSupported.sqlstate):
+        return None
+    words: list[str] = []
+    ended = several = False
+    for match in _tokens(generated_sql):
+        if match.group("semicolon"):
+            ended = True
+            continue
+        several = several or ended
+        if match.group("word"):
+            words.append(match.group().lower())
+    tried_to_write = sqlstate == errors.FeatureNotSupported.sqlstate and _WRITES & set(words)
+    if several or tried_to_write or "into" in words or (words and words[0] in _COMMANDS):
+        return "query"
+    return None
+
+
 def _translate(
-    error: psycopg.Error, conn: psycopg.Connection[TupleRow], timer: _CancelTimer
+    error: psycopg.Error,
+    conn: psycopg.Connection[TupleRow],
+    timer: _CancelTimer,
+    generated_sql: str,
 ) -> QueryError:
     if timer.fired:
         return QueryTimedOut("client_timer")
@@ -414,7 +474,8 @@ def _translate(
         return QueryTimedOut("server_timeout")
     if conn.broken or conn.closed:
         return QueryUnavailable("the database connection was lost")
-    return QueryRejected(error.diag.message_primary or str(error), error.sqlstate)
+    blocked = _why_blocked(error.sqlstate, generated_sql)
+    return QueryRejected(error.diag.message_primary or str(error), error.sqlstate, blocked)
 
 
 def _cap_error(message: str) -> str:

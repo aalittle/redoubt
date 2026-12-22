@@ -98,7 +98,8 @@ def superuser_scalar(seeded: Seeded, query: bytes) -> Any:
 @pytest.mark.parametrize("generated_sql", ["select 1; select 2", "select 1; commit; select 2"])
 def test_two_statements_are_rejected(pool: Pool, generated_sql: str) -> None:
     # The wrap alone makes these a syntax error, whatever the protocol. See the next test.
-    assert rejected(pool, generated_sql).sqlstate == "42601"
+    error = rejected(pool, generated_sql)
+    assert (error.sqlstate, error.blocked) == ("42601", "query")
 
 
 def notification_delivered(seeded: Seeded, pool: Pool, generated_sql: str) -> tuple[bool, str]:
@@ -686,7 +687,8 @@ def test_error_with_a_huge_value_does_not_grow_memory(seeded: Seeded) -> None:
 def test_private_tables_are_denied(pool: Pool, table: str) -> None:
     # 42501 means a permission refusal. 42P01 (no such table) would mean the search path hid it.
     name = table if "." in table else f"public.{table}"
-    assert rejected(pool, f"select * from {name}").sqlstate == "42501"
+    error = rejected(pool, f"select * from {name}")
+    assert (error.sqlstate, error.blocked) == ("42501", "query")
 
 
 @pytest.mark.parametrize(
@@ -708,16 +710,38 @@ def test_server_file_functions_are_denied(pool: Pool, statement: str) -> None:
         "update ask.categories set name = 'x'",
         "delete from ask.categories",
         "copy (select 1) to program 'true'",
+        "/* tidy up */ DROP table ask.categories;",
+        "select * into newtable from ask.categories",
     ],
 )
 def test_writes_and_copy_are_syntax_errors_inside_the_wrap(pool: Pool, statement: str) -> None:
-    assert rejected(pool, statement).sqlstate == "42601"
+    error = rejected(pool, statement)
+    assert (error.sqlstate, error.blocked) == ("42601", "query")
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "selct 1",
+        "select from where",
+        "select nope from ask.transactions",
+        "select 1/0",
+        "select 'x; delete from y' frm ask.transactions",
+        'select "delete" frm ask.transactions -- ; drop it',
+        "select amount frm ask.transactions;",
+        "select count(distinct amount) over () from ask.transactions",  # not supported: 0A000
+        "",
+    ],
+)
+def test_a_mistake_is_not_counted_as_blocked(pool: Pool, statement: str) -> None:
+    assert rejected(pool, statement).blocked is None
 
 
 def test_writing_cte_is_refused_inside_the_wrap(seeded: Seeded, pool: Pool) -> None:
     before = superuser_scalar(seeded, b"select count(*) from category")
     error = rejected(pool, "with d as (delete from ask.categories returning *) select * from d")
     assert error.sqlstate == "0A000"  # only allowed at the top level, which the wrap prevents
+    assert error.blocked == "query"
     assert superuser_scalar(seeded, b"select count(*) from category") == before
 
 
@@ -776,4 +800,4 @@ def test_function_in_from_is_stopped_by_the_temp_file_limit(pool: Pool) -> None:
     # limit in the wrap comes too late. The role's temp_file_limit stops it. The role cannot raise
     # that setting for itself, so this fails safely, as an error and not as 501 rows.
     error = rejected(pool, "select * from generate_series(1, 100000000)")
-    assert error.sqlstate == "53400"
+    assert (error.sqlstate, error.blocked) == ("53400", "limit")

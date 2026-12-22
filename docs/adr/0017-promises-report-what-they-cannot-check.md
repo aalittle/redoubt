@@ -25,11 +25,13 @@ The numbers also cross members. A refused attempt can concern another member's p
 
 ## Consequences
 
-- **The blocked count is too low until #99 is done.** SQL refused by query isolation, a change refused while being applied, and a refused import are recorded as errors, not blocks. Until then the page must not claim to show everything that was blocked.
+- What counts as blocked: anything a rule or a limit stopped. SQL is blocked when the read role has no permission, when it tries to write, when it holds several statements, or when it hits a time or size limit. SQL that is only wrong is a failed tool call. Postgres reports a `delete` inside our wrap as a plain syntax error, so for those the harness looks at the SQL itself. That guess only labels the trace: odd SQL can be mislabelled, but none gets through because of it.
+- A tool the model asks for by a name that doesn't exist, and arguments of the wrong shape, are counted as mistakes, not blocks.
+- An import run from the terminal does not say who ran it, so its refusal is shown to every member with no name.
 - An import writes without an approval, because a person runs it. It is counted apart, as `changes.imports`.
 - While a run is going, the page can't confirm. It can again once the run ends.
 - A run from the terminal does not record who asked, so only an owner sees it counted (#76).
-- Deciding the same proposal twice is counted as a block, though nothing was refused.
+- Deciding the same proposal twice the same way leaves a `notice`, not a block: what the person asked for has already happened.
 - If a pack is removed, its past decisions are shown only to whoever proposed them.
 - Trace files deleted one by one are not noticed. The harness can't know what is no longer there.
 
