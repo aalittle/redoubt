@@ -640,6 +640,11 @@ def household(*extra: str) -> Vocabulary:
         ("How much on groceries, broken down by month in 2026?", [], "Groceries", "any"),
         ("Show me groceries and tell me the total for 2026", [], "Groceries", "any"),
         ("How much on rent in 2026, with refunds taken off?", [], "Rent", "any"),
+        ("How much did my wife and kids spend on groceries in 2026?", [], "Groceries", "any"),
+        ("How much on groceries, year to date?", [], "Groceries", "any"),
+        ("How much on groceries, overall, in 2026?", [], "Groceries", "any"),
+        ("How much on groceries, net of refunds, in 2026?", [], "Groceries", "any"),
+        ("How much was my last Costco trip in 2026?", ["Trips"], "any", "costco whse"),
         ("In Q3, groceries cost me how much?", [], "Groceries", "any"),
         ("How much did my wife and I spend on groceries in 2026?", [], "Groceries", "any"),
     ],
@@ -667,6 +672,15 @@ def test_names_in_ordinary_wording(
         ("How much on car payments and groceries in 2026?", [], "'car'"),
         ("How much on groceries as well as books in 2026?", [], "'books'"),
         ("How much on groceries, books in 2026?", [], "'books'"),
+        ("How much on groceries and on books in 2026?", [], "'books'"),
+        ("How much on groceries, gas, books in 2026?", [], "'books'"),
+        ("How much on groceries and taxes in 2026?", [], "'taxes'"),
+        ("How much on groceries and just books in 2026?", [], "'books'"),
+        ("How much on groceries and show tickets in 2026?", [], "'show tickets'"),
+        ("How much on groceries and a 401k in 2026?", [], "'401k'"),
+        ("How much on groceries and books using my Visa in 2026?", [], "'books'"),
+        ("Excluding rent, groceries in 2026?", [], "where the list"),
+        ("In 2026, excluding rent, groceries and gas cost how much?", [], "where the list"),
         ("How much on groceries with books in 2026?", [], "'books'"),
         ("How much on groceries / books in 2026?", [], "'books'"),
         ('How much on groceries and "books" in 2026?', [], "'books'"),
@@ -693,7 +707,10 @@ def test_correcting_the_category_settles_two_names_side_by_side() -> None:
         ("How much in 2026 excluding groceries and gas?", "any", "Gas, Groceries"),
         ("How much in 2026 excluding rent, groceries and gas?", "any", "Gas, Groceries, Rent"),
         ("How much in 2026 if you leave groceries and gas out?", "any", "Gas, Groceries"),
-        ("Excluding rent, groceries in 2026?", "Groceries", "Rent"),
+        ("How much in 2026 excluding rent, gas, groceries?", "any", "Gas, Groceries, Rent"),
+        ("Excluding rent, gas and pets, how much in 2026?", "any", "Gas, Pets, Rent"),
+        ("How much, excluding rent, on groceries and gas in 2026?", "Gas, Groceries", "Rent"),
+        ("Excluding rent, how much on groceries in 2026?", "Groceries", "Rent"),
         ("How much in 2026 excluding my rent and my groceries?", "any", "Groceries, Rent"),
     ],
 )
@@ -703,7 +720,15 @@ def test_a_list_is_left_out_whole(question: str, included: str, excluded: str) -
 
 
 @pytest.mark.parametrize(
-    "text", ["a" * 2000, "a-" * 1000, "groceries and " * 140, "and a " * 330, "groceries " * 200]
+    "text",
+    [
+        "a" * 2000,
+        "a-" * 1000,
+        "groceries and " * 140,
+        "and a " * 330,
+        "groceries " * 200,
+        "groceries, " * 180,
+    ],
 )
 def test_a_long_question_is_read_quickly(text: str) -> None:
     started = time.monotonic()
@@ -715,3 +740,13 @@ def test_not_knowing_what_is_left_out_declines_instead_of_hiding_it() -> None:
     unknown = replace(LEFT_OUT, left_out=None)
     reading = FinanceReader(unknown, TODAY, FakeRun()).read("How much on groceries in 2026?", {})
     assert reading.sql is None and "left out of totals" in " ".join(reading.missing)
+
+
+def test_a_store_called_transfer_does_not_make_a_transfer_question_answerable() -> None:
+    vocab = Vocabulary.from_names(["TRANSFER TO SAVINGS"], ["Groceries"], ["Visa"])
+    reading = FinanceReader(vocab, TODAY, FakeRun()).read("How much did I transfer to savings?", {})
+    assert reading.sql is None and "'transfer'" in " ".join(reading.missing)
+
+
+def test_typing_a_placeholder_is_harmless() -> None:
+    assert read("How much on qxzaqxz qxzbqxz groceries in 2026?").sql is not None
