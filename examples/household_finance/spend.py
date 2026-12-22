@@ -161,6 +161,7 @@ def build_pack(
     categories: list[str] = []
     accounts: list[str] = []
     descriptions: list[str] = []
+    left_out: list[str] | None = None  # unknown until read: an answer must not hide it
     try:  # one failure skips the rest: each lookup would wait for the database again
         categories = _names(settings, "select name from ask.categories order by name")
         accounts = _names(
@@ -169,6 +170,7 @@ def build_pack(
         descriptions = _names(
             settings, "select distinct description from ask.transactions order by 1"
         )
+        left_out = _names(settings, "select name from ask.categories where not in_totals")
     except QueryError:
         pass
 
@@ -179,7 +181,7 @@ def build_pack(
         finally:
             pool.close()
 
-    vocab = Vocabulary.from_names(descriptions, categories, accounts)
+    vocab = Vocabulary.from_names(descriptions, categories, accounts, left_out)
     reader = FinanceReader(vocab, today(), make_reading_runner(run_sql))
     return PackSpec(
         name="household_finance",

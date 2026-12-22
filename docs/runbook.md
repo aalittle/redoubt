@@ -32,6 +32,8 @@ uv run redoubt web
 
 Open the address it prints, http://127.0.0.1:8321. Ctrl-C stops it. Only this Mac can reach it. The profile switcher says who you are; it is not a login.
 
+After an update (`git pull`), run `uv sync`, `uv run redoubt db setup` and `uv run python web/build.py` again, then restart `redoubt web`. If you skip `db setup`, the Review and Import screens can fail to load, and spending questions are declined.
+
 ## Import
 
 1. Download a CSV from your bank.
@@ -55,6 +57,8 @@ A new household has no categories. On **Review**:
 4. Choose **Look for suggestions**. Your rules suggest categories for the rest. A suggestion changes nothing yet.
 5. Open a group to see its rows. **Reject** the wrong ones: they won't be suggested by that rule again. Then approve all that are left at or above the confidence shown.
 
+Some categories are money moving, not spending: a payment to your card, or a move to savings. Open **Leave a category out of totals**, choose the category, choose **Propose**, then approve it. The card shows how much your spending total will change. Do this for card payments: when they are counted, they look like refunds and make spending too low. Transfers with both sides imported, and `Income`, are left out already.
+
 A rule's suggestion always has confidence 1, because the rule is yours. The number will matter once a model makes suggestions too.
 
 After each import, do steps 4 and 5 again.
@@ -64,6 +68,8 @@ After each import, do steps 4 and 5 again.
 Type a question in plain words, such as "How much did I spend on groceries in October 2026?" **How it was read** shows each part of the question as it was understood, and whether that came from your words or was assumed. Check it before trusting the number. If a part is wrong, choose **Change**, type the right value, and ask again.
 
 Use your own category names. Singular or plural both work, and so does "and" for "&". If a list has a name it doesn't know, it says so instead of answering for the rest.
+
+The **measure** line names any categories left out of totals. Ask about one by name and you still get its amount.
 
 Rows without a category are in no category total. If a total looks low, check **Categories to set** first.
 
@@ -86,4 +92,4 @@ Traces are in `~/.redoubt/traces/`. They hold your questions and the SQL, so tre
 
 ## The same from the terminal
 
-`redoubt import`, `category add`, `rule add`, `categorize`, `suggestions`, `correct`, `proposals`, `approve`, `reject`, `ask`, `trace`. Each explains itself with `--help`.
+`redoubt import`, `category add`, `category leave-out`, `category count`, `rule add`, `categorize`, `suggestions`, `correct`, `proposals`, `approve`, `reject`, `ask`, `trace`. Each explains itself with `--help`.

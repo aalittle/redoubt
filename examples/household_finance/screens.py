@@ -1,4 +1,4 @@
-"""What this pack adds to the web UI: the category queue, two forms, and CSV import.
+"""What this pack adds to the web UI: the category queue, three forms, and CSV import.
 
 These only translate between the harness's shapes and the functions the commands already use, so
 the browser and the terminal follow the same rules.
@@ -21,7 +21,7 @@ from household_finance.categorize import (
 )
 from household_finance.generator.profiles import format_cents
 from household_finance.importer import ACCOUNT_KINDS, PROFILES, ImportFileError, import_data
-from household_finance.kinds import MatchKind, category_ids
+from household_finance.kinds import INCOME, MatchKind, category_ids
 from redoubt.approvals import Outcome
 from redoubt.members import Member
 from redoubt.surface import (
@@ -120,6 +120,31 @@ class CategoryForm:
         return Draft("add_category", {"names": names}, len(names))
 
 
+LEAVE_OUT, COUNT = "Leave it out", "Count it"
+
+
+class TotalsForm:
+    name = "totals"
+    title = "Leave a category out of totals"
+
+    def fields(self, conn: Connection) -> Sequence[FormField]:
+        out = conn.execute("select name from category where not in_totals order by name").fetchall()
+        now = f"Left out now: {', '.join(str(row[0]) for row in out)}." if out else ""
+        names = tuple(name for name in sorted(category_ids(conn)) if name != INCOME)
+        help_text = f"For card payments and moves to savings, not real spending. {now}".strip()
+        return [
+            FormField("category", "Category", help_text, options=names),
+            FormField("totals", "In totals", options=(LEAVE_OUT, COUNT), default=LEAVE_OUT),
+        ]
+
+    def draft(self, values: Mapping[str, str]) -> Draft:
+        choice = values.get("totals", "")
+        if choice not in (LEAVE_OUT, COUNT):
+            raise SurfaceError(f"choose {LEAVE_OUT!r} or {COUNT!r}")
+        payload = {"category": values.get("category", ""), "in_totals": choice == COUNT}
+        return Draft("set_category_totals", payload, 1)
+
+
 class RuleForm:
     name = "rule"
     title = "Add a rule"
@@ -191,5 +216,5 @@ class CsvImporter:
 
 
 SURFACE = PackSurface(
-    queue=CategoryQueue(), forms=(CategoryForm(), RuleForm()), importer=CsvImporter()
+    queue=CategoryQueue(), forms=(CategoryForm(), TotalsForm(), RuleForm()), importer=CsvImporter()
 )

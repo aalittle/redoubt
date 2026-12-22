@@ -4,6 +4,7 @@ Postgres. See docs/adr/0012-show-the-reading.md."""
 import io
 import time
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
@@ -553,6 +554,48 @@ def test_not_a_name_is_declined_when_it_is_unclear_what_is_left_out() -> None:
     assert reading.sql is None and "'not'" in " ".join(reading.missing)
 
 
+# ---- categories left out of totals (#89) --------------------------------------------------------
+
+LEFT_OUT = Vocabulary.from_names(
+    descriptions=["SOBEYS #412"],
+    categories=["Card payments", "Groceries", "Income", "Savings"],
+    accounts=["Visa"],
+    left_out=["Card payments", "Savings"],
+)
+
+
+def left_out(question: str) -> tuple[str, str]:
+    reading = FinanceReader(LEFT_OUT, TODAY, FakeRun()).read(question, {})
+    assert reading.sql is not None, reading.missing
+    return shown(reading)["measure"], reading.sql
+
+
+def test_a_total_says_which_categories_it_leaves_out() -> None:
+    for question in (
+        "What was my total spending in 2026?",
+        "How much did I spend at Sobeys in 2026?",
+        "How much did I get in refunds in 2026?",
+        "What are my top 3 categories in 2026?",
+    ):
+        measure, sql = left_out(question)
+        assert measure.endswith("left out of totals: Card payments, Savings"), question
+        assert "CASE" not in sql
+
+
+def test_naming_a_left_out_category_counts_it_and_says_so() -> None:
+    measure, sql = left_out("How much did I spend on savings and groceries in 2026?")
+    assert measure.endswith("counted here because you named it: Savings")
+    # Only the named one: income and every other category keep the view's own rule.
+    assert (
+        "CASE WHEN category IN ('Savings') AND NOT is_transfer THEN -amount ELSE spend END" in sql
+    )
+
+
+def test_nothing_is_said_when_it_makes_no_difference() -> None:
+    for question in ("How much on groceries in 2026?", "What did I earn in 2026?"):
+        assert "totals" not in left_out(question)[0]
+
+
 def household(*extra: str) -> Vocabulary:
     return Vocabulary.from_names(
         descriptions=["LOBLAWS", "COSTCO WHSE #1", "PET VALU CANADA", "WHOLE FOODS MARKET"],
@@ -691,6 +734,12 @@ def test_a_long_question_is_read_quickly(text: str) -> None:
     started = time.monotonic()
     read(text + "!")
     assert time.monotonic() - started < 2
+
+
+def test_not_knowing_what_is_left_out_declines_instead_of_hiding_it() -> None:
+    unknown = replace(LEFT_OUT, left_out=None)
+    reading = FinanceReader(unknown, TODAY, FakeRun()).read("How much on groceries in 2026?", {})
+    assert reading.sql is None and "left out of totals" in " ".join(reading.missing)
 
 
 def test_a_store_called_transfer_does_not_make_a_transfer_question_answerable() -> None:

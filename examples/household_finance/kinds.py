@@ -69,6 +69,20 @@ class AddCategory(BaseModel):
         return self
 
 
+class SetCategoryTotals(BaseModel):
+    """Leave a category out of spending totals, or count it again."""
+
+    model_config = ConfigDict(extra="forbid")
+    category: CategoryName
+    in_totals: bool
+
+    @model_validator(mode="after")
+    def not_income(self) -> "SetCategoryTotals":
+        if self.category == INCOME:
+            raise ValueError(f"{INCOME} is never part of spending, so there is nothing to set")
+        return self
+
+
 class AddRule(BaseModel):
     model_config = ConfigDict(extra="forbid")
     pattern: Annotated[str, AfterValidator(rule_pattern)]
@@ -132,6 +146,21 @@ def apply_add_category(
         assert row is not None
         changes.append(Change("category", str(row[0]), None, {"name": name}))
     return changes
+
+
+def apply_set_category_totals(
+    conn: Connection, context: ApplyContext, payload: SetCategoryTotals
+) -> Sequence[Change]:
+    row = conn.execute(
+        "update category set in_totals = %s where name = %s and in_totals <> %s returning id",
+        (payload.in_totals, payload.category, payload.in_totals),
+    ).fetchone()
+    if row is None:
+        _category_id(conn, payload.category)  # says so if there is no such category
+        state = "counted in" if payload.in_totals else "left out of"
+        raise ApplyError(f"{payload.category!r} is already {state} totals")
+    before, after = {"in_totals": not payload.in_totals}, {"in_totals": payload.in_totals}
+    return [Change("category", str(row[0]), before, after)]
 
 
 def apply_add_rule(conn: Connection, context: ApplyContext, payload: AddRule) -> Sequence[Change]:
@@ -225,6 +254,44 @@ def describe_add_rule(conn: Connection, payload: AddRule) -> list[tuple[str, str
     ]
 
 
+def describe_set_category_totals(
+    conn: Connection, payload: SetCategoryTotals
+) -> list[tuple[str, str]]:
+    now = conn.execute(
+        "select in_totals from category where name = %s", (payload.category,)
+    ).fetchone()
+    if now is None:
+        return [("Effect", "none: there is no category with this exact name")]
+    if now[0] == payload.in_totals:
+        state = "counted in" if payload.in_totals else "left out of"
+        return [("Effect", f"none: it is already {state} totals")]
+    row = conn.execute(
+        "select count(*), coalesce(sum(t.amount_cents) filter (where t.amount_cents < 0), 0),"
+        " coalesce(sum(t.amount_cents) filter (where t.amount_cents > 0), 0)"
+        " from txn t join category c on c.id = t.category_id where c.name = %s"
+        " and t.superseded_by is null and t.transfer_pair_id is null",
+        (payload.category,),
+    ).fetchone()
+    assert row is not None
+    count, money_out, money_in = int(row[0]), int(row[1]), int(row[2])
+    # Money out counts as spending and money in takes away from it, so leaving out a category of
+    # payments received makes the total go up.
+    counted = -(money_out + money_in)
+    change = counted if payload.in_totals else -counted
+    moves = f"goes {'up' if change > 0 else 'down'} by {format_cents(abs(change))}"
+    if change == 0:
+        moves = "stays the same"
+    return [
+        ("Effect", "counted in totals" if payload.in_totals else "left out of totals"),
+        (
+            "Transactions today",
+            f"{count}, {format_cents(money_out)} out, {format_cents(money_in)} in",
+        ),
+        ("Spending, all dates", moves),
+        ("Later", "transactions given this category are treated the same way"),
+    ]
+
+
 def describe_set_category(conn: Connection, payload: SetCategory) -> list[tuple[str, str]]:
     found = {
         row[0]: (str(row[1]), int(row[2]))
@@ -249,6 +316,13 @@ KINDS: dict[str, ProposalKind[Any]] = {
     kind.name: kind
     for kind in (
         ProposalKind("add_category", AddCategory, "household", apply_add_category),
+        ProposalKind(
+            "set_category_totals",
+            SetCategoryTotals,
+            "household",
+            apply_set_category_totals,
+            describe_set_category_totals,
+        ),
         ProposalKind("add_rule", AddRule, "household", apply_add_rule, describe_add_rule),
         ProposalKind(
             "set_category", SetCategory, "household", apply_set_category, describe_set_category
