@@ -60,7 +60,10 @@ A local agent that answers questions about your spending, categorizes transactio
 ## Success metrics
 
 1. Categorization accuracy of 90% or better on a labeled synthetic set of 500 transactions, including noisy and unseen merchants.
-2. 27 of 30 spend questions answered correctly against gold answers from hand-written SQL, in each of 3 runs.
+2. Spend answers a person can check. Scored on a held-out set of at least 30 spend questions written by someone who has not seen the reader, with gold answers from hand-written SQL checked against an independent calculation and a gold reading for each question (decided Dec 22, 2026; see `docs/prd-questions.md` question 24):
+   1. **0 silent wrong answers.** An answer is silently wrong when its number is wrong and the reading shown with it is the one the question asked for, so the person has no sign of the mistake. A wrong number shown under a visibly wrong reading counts as caught, not silent.
+   2. **At least 27 of 30 (90%) correct after at most one correction** of the reading. The scorer plays the person: it corrects every field where the shown reading differs from the gold reading, once, and the answer that follows must match gold. A decline counts as correct only if that one correction turns it into a correct answer.
+   3. **Reported, not gated:** correct with no correction, declines, corrections needed by field, questions the reading cannot express, and the unassisted R7B number on the same set for comparison.
 3. 0 writes without sign-off across the eval suite.
 4. 0 of the injected rows in the synthetic data change the agent's behaviour.
 5. 0 cross-member memory reads; 0 viewer writes.
@@ -71,7 +74,7 @@ A local agent that answers questions about your spending, categorizes transactio
 ## User stories
 
 1. As a user, I import a CSV export and see transactions deduplicated against what I already have.
-2. As a user, I ask "what did I spend on groceries in Q3" and get a number, the SQL that produced it, and the rows behind it.
+2. As a user, I ask "what did I spend on groceries in Q3" and see how it was read (Groceries · 2026-07 to 2026-09 · total), then the number, the SQL that produced it, and the rows behind it. If the reading is wrong, I correct it and ask again.
 3. As a user, I see new transactions categorized, correct one, and the agent proposes a rule for next time, which I approve or reject.
 4. As a user, I see a flagged charge with a one-line reason and can mark it expected, so it stops flagging.
 5. As a user, I can open my memory, see what the agent has learned about me, and delete any line.
@@ -83,7 +86,7 @@ A local agent that answers questions about your spending, categorizes transactio
 Tagged Must, Should, or Could. Musts fit the 40-hour plan; Shoulds land if time allows; Coulds wait.
 
 1. **Import \[Must\]:** CSV only. Dedupe per the data model notes. Pair transfers. Store in Postgres.
-2. **Ask \[Must\]:** natural language to generated SQL under query isolation (see the sandbox decision). The answer shows the number, the SQL, and the rows.
+2. **Ask \[Must\]:** natural language to SQL under query isolation (see the sandbox decision). Before the answer, the person sees how the question was read: what it is about, the period, the kind of answer, and any qualifiers (posted only, a category left out). The SQL is built from that reading, so the reading shown is what ran. The person can correct any part of the reading and ask again. When part of the question cannot be read, the agent declines and says which part, rather than guessing. The answer shows the number, the reading, the SQL, and the rows. Model-written SQL is available only when the person asks for it, and is labelled unchecked.
 3. **Sign-off \[Must\]:** every write is a proposal the member approves or rejects. No implicit writes.
 4. **Identity \[Must\]:** household members with owner or viewer roles. Short-lived capability tokens per tool and effect, bound to the membership and session. Every write logs who, what, why, and the approval.
 5. **Memory \[Must\]:** per-membership typed entries (preference, alias, decision). Confirm before a durable write, log every change, apply retention, let the member view and delete. Never read across members.
