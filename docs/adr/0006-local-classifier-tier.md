@@ -41,6 +41,8 @@ Laya (Convai Innovations, Sept 2026, Apache 2.0) is a 421M-parameter ModernBERT 
 
 **Experiment, after v1:** if tiers 1 to 3 miss 90% on held-out merchants, fine-tune Laya as a tier 2 `Classifier` and publish before-and-after accuracy and latency, like the 32B model experiment.
 
+**Tested for a different task, Dec 21, 2026 (#59).** Laya's typed-decisions checkpoint, zero-shot, was tried for reading the question in the question-answering path (kind of answer and qualifiers), not for categorization. It labelled the kind of answer right on 17 of 40 held-out questions, against 26 for word rules with an R7B fallback and 22 for always answering "total", and made 5 false qualifier readings. Results in `docs/spikes/r7b.md`, seventh measurement. This does not change the categorization decision above; the fine-tuning experiment still stands.
+
 ## Cost
 
 scikit-learn brings numpy (already present via MLX) and scipy (large). The alternative, a hand-written naive Bayes classifier in about 60 lines, was rejected: likely less accurate, and scikit-learn is the standard tool worth learning. About 2 hours in week 2.
