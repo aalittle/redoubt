@@ -57,6 +57,7 @@ uv sync
 docker compose up -d
 uv run redoubt db setup     # roles, database, migrations; safe to repeat
 uv run redoubt demo-load    # fictional household into an empty database
+uv run redoubt import FILE --account NAME --profile PROFILE [--kind credit]   # one bank CSV into one account
 uv run redoubt ask "..."    # needs the model in ~/.redoubt/models/
 uv run redoubt trace <run_id>
 uv run pytest               # database tests skip without Postgres; REDOUBT_REQUIRE_DB=1 makes that a failure
