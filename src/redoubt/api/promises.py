@@ -37,9 +37,16 @@ def start_of_today() -> datetime:
 def report(
     conn: Connection, kinds: Kinds, root: Path, member: Member, since: datetime
 ) -> dict[str, Any]:
-    decided = list_decided(conn, kinds, member.id, since)
-    waiting = list_pending(conn, kinds, member.id)
-    names = {m.id: m.name for m in list_members(conn)}
+    # One snapshot: a change approved between two of these queries would be in neither list.
+    with conn.transaction():
+        conn.execute("set transaction isolation level repeatable read, read only")
+        decided = list_decided(conn, kinds, member.id, since)
+        waiting = list_pending(conn, kinds, member.id)
+        names = {m.id: m.name for m in list_members(conn)}
+        imports = conn.execute(
+            "select count(*) from import_batch where imported_at >= %s", (since,)
+        ).fetchone()
+        assert imports is not None
 
     routes: Counter[str] = Counter()
     blocks: list[tuple[datetime, dict[str, Any]]] = []
@@ -54,7 +61,9 @@ def report(
         if start is not None:
             if not may_see(start, member):
                 continue
-            if start.ts >= since:
+            if not isinstance(events[-1], RunEnd):  # still going, or its end was lost
+                not_checked += 1
+            if events[-1].ts >= since:  # it may have started before midnight
                 routes[_route(events)] += 1
         for event in events:
             if not isinstance(event, Blocked) or event.ts < since:
@@ -83,6 +92,7 @@ def report(
                 for d in decided[:LISTED]
             ],
             "decided_total": len(decided),
+            "imports": imports[0],  # a person's own import needs no approval, but does write
         },
         "runs": {"total": routes.total(), "by_route": dict(routes)},
         # `more` means some refusals were not recorded, so the total is only "at least".
@@ -99,16 +109,20 @@ def report(
 def _route(events: Sequence[TraceEvent]) -> str:
     """How a run was answered: its route, or "none" if it ended without needing one, or "unknown".
 
-    One use of the cloud makes it a cloud run, whatever else it used.
+    One use of the cloud makes it a cloud run, whatever else it used. Without its end, or with a
+    model call that no route explains, it could have used the cloud and we would not know.
     """
     routes = {event.route for event in events if isinstance(event, RouteEvent)}
     if "api" in routes:
         return "api"
-    for route in ("local", "classifier", "rules"):
+    if not isinstance(events[-1], RunEnd):
+        return "unknown"
+    for route in ("local", "classifier"):
         if route in routes:
             return route
-    used_a_model = any(isinstance(event, ModelCall) for event in events)
-    return "none" if isinstance(events[-1], RunEnd) and not used_a_model else "unknown"
+    if any(isinstance(event, ModelCall) for event in events):
+        return "unknown"
+    return "rules" if "rules" in routes else "none"
 
 
 def _files_since(root: Path, since: datetime) -> tuple[list[Path], int]:
@@ -120,9 +134,7 @@ def _files_since(root: Path, since: datetime) -> tuple[list[Path], int]:
     try:
         with os.scandir(root) as entries:
             days = [Path(entry.path) for entry in entries if entry.is_dir()]
-    except FileNotFoundError:  # nothing has been traced yet
-        return [], 0
-    except OSError:
+    except OSError:  # missing counts too: a deleted folder looks the same as a new one
         return [], 1
     found: list[tuple[float, Path]] = []
     missed = 0

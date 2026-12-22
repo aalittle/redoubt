@@ -6,6 +6,7 @@ Every request goes through `create_app`, the whole production server, as raw HTT
 import base64
 import json
 import os
+import time
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -29,9 +30,10 @@ from redoubt.api import app as app_module
 from redoubt.api import command
 from redoubt.api.app import Services, create_app
 from redoubt.api.guard import COOKIE, Guard, csrf_token, read_cookies
+from redoubt.api.promises import PRIVATE_DETAIL, start_of_today
 from redoubt.api.session import new_cookie, read_session
 from redoubt.api.static import StaticFile, load_static, script_hashes
-from redoubt.approvals import ProposalKind, create_proposal
+from redoubt.approvals import ProposalError, ProposalKind, create_proposal, list_decided
 from redoubt.ask import WEEK1_MEMBERSHIP, Caller, run_reading
 from redoubt.cli import main
 from redoubt.db.bootstrap import APP_ROLE
@@ -855,6 +857,7 @@ def test_the_promises_count_what_happened(world: World, owner: Browser) -> None:
     refused = owner.post("/api/ask", bad).json()["run_id"]
     facts = promises(owner)
     assert facts["not_checked"] == 0
+    assert facts["changes"]["imports"] == 1
     assert facts["changes"]["waiting"] == 1 and facts["changes"]["decided_total"] == 2
     newest, oldest = facts["changes"]["decided"]
     assert (newest["decision"], newest["changes"]) == ("rejected", 0)
@@ -876,8 +879,35 @@ def test_a_cloud_run_is_never_counted_as_anything_else(world: World, owner: Brow
     write_run(world, me, MODEL, END)  # a model answered, and nothing says which
     write_run(world, me)  # cut off before it said
     write_run(world, me, END)  # ended without needing one
-    counted = promises(owner)["runs"]
-    assert counted == {"total": 5, "by_route": {"api": 1, "local": 1, "unknown": 2, "none": 1}}
+    write_run(world, me, route("rules"), MODEL, END)  # rules don't call a model
+    write_run(world, me, route("local"))  # the end is lost, and may have named the cloud
+    facts = promises(owner)
+    by_route = {"api": 1, "local": 1, "unknown": 4, "none": 1}
+    assert facts["runs"] == {"total": 7, "by_route": by_route}
+    assert facts["not_checked"] == 2
+
+
+def test_another_members_unfinished_run_says_nothing(world: World, owner: Browser) -> None:
+    write_run(world, UUID(world.add_viewer()))
+    assert promises(owner)["not_checked"] == 0
+
+
+def test_a_change_approved_meanwhile_is_not_lost(
+    world: World, owner: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    proposal = add_category(world, owner)
+
+    def slow(*args: Any) -> Any:
+        found = list_decided(*args)
+        assert owner.post(f"/api/proposals/{proposal}/approve").status_code == 200
+        return found
+
+    monkeypatch.setattr("redoubt.api.promises.list_decided", slow)
+    changes = promises(owner)["changes"]
+    assert (changes["waiting"], changes["decided_total"]) == (1, 0)  # as it was at the start
+    monkeypatch.undo()
+    changes = promises(owner)["changes"]
+    assert (changes["waiting"], changes["decided_total"]) == (0, 1)
 
 
 def test_a_trace_that_cannot_be_trusted_is_counted(world: World, owner: Browser) -> None:
@@ -909,6 +939,46 @@ def test_a_trace_folder_that_cannot_be_opened_is_counted(world: World, owner: Br
         finally:
             folder.chmod(0o700)
     assert promises(owner)["not_checked"] == 0
+    world.traces.rename(world.traces.with_name("gone"))
+    assert promises(owner)["not_checked"] == 1
+
+
+def test_a_deleted_log_is_admitted_and_started_again(world: World, owner: Browser) -> None:
+    for _ in range(2):
+        owner.http.get("/", headers={"host": "evil.example"})
+        for path in world.traces.glob("*/*.jsonl"):
+            path.unlink()
+    owner.http.get("/", headers={"host": "evil.example"})
+    facts = promises(owner)["blocks"]
+    assert facts["total"] == 1 and facts["more"] is True
+
+
+def test_an_attempt_with_no_room_for_its_trace_is_admitted(world: World, owner: Browser) -> None:
+    proposal = add_category(world, owner)
+    day = next(world.traces.iterdir())
+    day.chmod(0o500)
+    try:
+        assert owner.post(f"/api/proposals/{proposal}/approve").status_code == 500
+        assert promises(owner)["blocks"]["more"] is True
+    finally:
+        day.chmod(0o700)
+
+
+def test_today_starts_at_local_midnight(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TZ", "Asia/Kolkata")
+    time.tzset()
+    try:
+        start = start_of_today()
+        assert (start.hour, start.minute) == (0, 0)
+        assert start.utcoffset() == timedelta(hours=5, minutes=30)
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
+def test_the_promises_lose_control_characters(world: World, owner: Browser) -> None:
+    write_run(world, world.owner(), (Blocked, dict(what="limit", detail="a\x1b[31mb")), END)
+    assert "\x1b" not in details(owner)[0]
 
 
 def test_more_traces_than_are_read_is_not_a_clean_result(
@@ -937,12 +1007,21 @@ def test_only_today_counts_even_in_an_old_file(
     old.mkdir()
     log.rename(old / log.name)
     assert details(owner) == ["the Host header is not this server"]
+    owner.post(f"/api/proposals/{add_category(world, owner)}/approve")
+    owner.post("/api/ask", {"question": "total for 2026?"})
+    facts = promises(owner)
+    assert facts["runs"]["total"] == 1 and facts["changes"]["decided_total"] == 1
     tomorrow = datetime.now(UTC) + timedelta(days=1)
     monkeypatch.setattr("redoubt.api.app.start_of_today", lambda: tomorrow)
-    os.utime(old / log.name, (tomorrow.timestamp() + 60,) * 2)  # written later, holding old lines
+    later = tomorrow.timestamp() + 60
+    for path in world.traces.glob("*/*.jsonl"):
+        os.utime(path, (later, later))  # written to later, but these lines are from before
+    monkeypatch.setattr(app_module, "MAX_BLOCKS_TRACED", 1)
+    owner.http.get("/", headers={"host": "evil.example"})  # over the limit, but before then
     facts = promises(owner)
-    assert facts["blocks"]["total"] == 0 and facts["runs"]["total"] == 0
-    assert facts["changes"]["decided_total"] == 0
+    assert facts["blocks"] == {"items": [], "total": 0, "more": False}
+    assert facts["runs"]["total"] == 0
+    assert facts["changes"]["decided_total"] == 0 and facts["changes"]["imports"] == 0
 
 
 def test_refusals_that_were_not_recorded_are_admitted(
@@ -999,6 +1078,30 @@ def test_the_promises_keep_members_apart(world: World, owner: Browser) -> None:
             proposed_by=viewer,
             source="test",
         )
+    refused_path = trace_path(world.traces, uuid4(), datetime.now(UTC).date())
+    with TraceWriter(refused_path, uuid4()) as trace, pytest.raises(ProposalError):
+        create_proposal(
+            world.conn,
+            world.services.kinds,
+            trace,
+            kind="own_note",
+            payload={"wrong": "x"},
+            reason="r",
+            proposed_by=viewer,
+            source="test",
+        )
+    unknown_path = trace_path(world.traces, uuid4(), datetime.now(UTC).date())
+    with TraceWriter(unknown_path, uuid4()) as trace, pytest.raises(ProposalError):
+        create_proposal(  # a kind from a removed pack may well have been private
+            world.conn,
+            {},
+            trace,
+            kind="own_note",
+            payload={"text": "x"},
+            reason="r",
+            proposed_by=viewer,
+            source="test",
+        )
     limit = (Blocked, dict(what="limit", detail="the viewer's own run"))
     write_run(world, viewer, limit, END)
     before = promises(owner)
@@ -1014,11 +1117,15 @@ def test_the_promises_keep_members_apart(world: World, owner: Browser) -> None:
     assert seen[0] == seen[1] and str(private) not in json.dumps(seen)
 
     owner.become(str(viewer))
-    assert details(owner) == ["the viewer's own run"]  # not that the owner tried
+    # Their own run and their own refused notes, but not that the owner tried.
+    assert details(owner) == ["the viewer's own run", PRIVATE_DETAIL, PRIVATE_DETAIL]
     assert owner.post(f"/api/proposals/{private}/reject").status_code == 200
+    assert owner.post(f"/api/proposals/{private}/reject").json()["status"] == "already"
+    assert promises(owner)["blocks"]["items"][0]["by"] == "vic"
     assert promises(owner)["changes"]["decided_total"] == 1
     owner.become(str(world.owner()))
     assert promises(owner)["changes"]["decided_total"] == 0
+    assert promises(owner)["blocks"]["total"] == 2  # only the owner's own two tries
 
 
 def test_the_promises_are_unknown_without_the_database(world: World, owner: Browser) -> None:

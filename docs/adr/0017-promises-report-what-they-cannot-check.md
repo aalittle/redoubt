@@ -10,9 +10,9 @@ The numbers also cross members. A refused attempt can concern another member's p
 
 ## Decision
 
-1. One endpoint, `GET /api/promises`, returns all the facts at once, so the strip can't mix an old answer with a new one.
-2. Anything that could not be checked is counted in `not_checked`: a damaged, empty or incomplete trace, a folder that can't be opened, files past the limit of 2,000, and a refusal from before this change that names nobody. `blocks.more` is true when refusals happened that were never recorded, so the total means "at least". The page may show a tick only when `not_checked` is 0 and no run's route is `unknown`.
-3. A run is counted as a cloud run if any part of it used the cloud.
+1. One endpoint, `GET /api/promises`, returns all the facts at once, and reads the database in one snapshot, so a change approved meanwhile is never missing from both lists.
+2. Anything that could not be checked is counted in `not_checked`: a damaged or empty trace, a run with no end, a trace folder that is missing or can't be opened, files past the limit of 2,000, and a refusal from before this change that names nobody. `blocks.more` is true when refusals happened that were never recorded, so the total means "at least". The page may show a tick only when `not_checked` is 0 and no run's route is `unknown`.
+3. A run is counted as a cloud run if any part of it used the cloud. A run with no end is `unknown`, because its last lines may be the ones that say so. A run that crosses midnight counts on both days.
 4. A `blocked` event outside a run carries `by`, the member refused, and `private`, true when it concerns one member's own data or a proposal that can't be found.
 5. A member sees: blocks in the runs they may already open; every block that is not private; and private blocks of their own, with one fixed sentence in place of the reason. The recorded reason tells "no such proposal" apart from "someone else's", which the person refused was not told.
 6. Runs are counted for the member asking, by the same rule as the run list. The page must say whose they are.
@@ -24,6 +24,14 @@ The numbers also cross members. A refused attempt can concern another member's p
 - **Count every member's runs.** The promise is about the household, but the count would show how much the others ask. There is no cloud route today. If one is built, this must be looked at again, along with the promise's wording.
 
 ## Consequences
+
+- **The blocked count is too low until #99 is done.** SQL refused by query isolation, a change refused while being applied, and a refused import are recorded as errors, not blocks. Until then the page must not claim to show everything that was blocked.
+- An import writes without an approval, because a person runs it. It is counted apart, as `changes.imports`.
+- While a run is going, the page can't confirm. It can again once the run ends.
+- A run from the terminal does not record who asked, so only an owner sees it counted (#76).
+- Deciding the same proposal twice is counted as a block, though nothing was refused.
+- If a pack is removed, its past decisions are shown only to whoever proposed them.
+- Trace files deleted one by one are not noticed. The harness can't know what is no longer there.
 
 - One damaged trace today, whoever's it is, makes the page unable to confirm until midnight. That is deliberate.
 - Someone whose private proposal another member tried to decide is not told by the strip. The proposal's own trace shows it.

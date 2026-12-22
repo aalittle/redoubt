@@ -139,6 +139,11 @@ class ServerLog:
         with self._lock:
             return self._last_lost is not None and self._last_lost >= since
 
+    def lost(self) -> None:
+        """Something was refused or failed, and the trace of it could not be written."""
+        with self._lock:
+            self._last_lost = datetime.now(UTC)
+
     def blocked(self, why: str) -> None:
         """Counted per reason, so that a page sending one kind of junk can't hide the others."""
         with self._lock:
@@ -159,6 +164,11 @@ class ServerLog:
             self._open().emit(Notice, text=f"this browser is now {member.id} ({member.role})")
 
     def _open(self) -> TraceWriter:
+        if self._writer is not None and not self._writer.path.exists():
+            # Deleted while open. Writes to it would still succeed, and nobody could read them.
+            self._last_lost = datetime.now(UTC)
+            self._writer.close()
+            self._writer = None
         if self._writer is None:
             path = trace_path(self._root, self.id, datetime.now(UTC).date())
             self._writer = TraceWriter(path, self.id)
@@ -437,6 +447,7 @@ def create_app(services: Services) -> Guard:
 
     @app.exception_handler(TraceError)
     def no_trace(_: Request, error: TraceError) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+        log.lost()
         return _error(500, f"the trace can't be written ({error.strerror}), so nothing was done")
 
     @app.exception_handler(psycopg.OperationalError)

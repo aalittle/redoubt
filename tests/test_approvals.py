@@ -703,6 +703,7 @@ def test_a_repeat_decision_is_traced(world: World) -> None:
     world.approve(proposal, world.owner)
     blocked = [event for event in world.events(proposal) if isinstance(event, Blocked)]
     assert [event.detail for event in blocked] == [f"{proposal} is already applied"]
+    assert [(event.by, event.private) for event in blocked] == [(world.owner, False)]
 
 
 def test_creating_refuses_a_borrowed_transaction(world: World) -> None:
