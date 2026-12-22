@@ -60,10 +60,11 @@ A local agent that answers questions about your spending, categorizes transactio
 ## Success metrics
 
 1. Categorization accuracy of 90% or better on a labeled synthetic set of 500 transactions, including noisy and unseen merchants.
-2. Spend answers a person can check. Scored on a held-out set of at least 30 spend questions written by someone who has not seen the reader, with gold answers from hand-written SQL checked against an independent calculation and a gold reading for each question (decided Dec 22, 2026; see `docs/prd-questions.md` question 24):
-   1. **0 silent wrong answers.** An answer is silently wrong when its number is wrong and the reading shown with it is the one the question asked for, so the person has no sign of the mistake. A wrong number shown under a visibly wrong reading counts as caught, not silent.
-   2. **At least 27 of 30 (90%) correct after at most one correction** of the reading. The scorer plays the person: it corrects every field where the shown reading differs from the gold reading, once, and the answer that follows must match gold. A decline counts as correct only if that one correction turns it into a correct answer.
-   3. **Reported, not gated:** correct with no correction, declines, corrections needed by field, questions the reading cannot express, and the unassisted R7B number on the same set for comparison.
+2. Spend answers a person can check (decided Dec 22, 2026; see `docs/prd-questions.md` question 24). Scored on a held-out set of at least 30 spend questions. A separate author writes the questions, their gold answers (hand-written SQL checked against an independent calculation) and a gold reading for each, without seeing the reader, and commits them before the run. No question is removed after the run; a question the reading cannot express stays in, with gold kind "outside". Numbers match as in the spike scoring (to the cent, sign ignored, rows in any order). The rules for when a shown reading equals the gold reading are written in the scoring script before the run. One deterministic run is gated; if a model takes part in reading, three seeded runs at normal temperature are reported alongside (question 10).
+   1. **0 silent wrong answers.** An answer is silently wrong when its number is wrong and the reading shown with it equals the gold reading, so the person has no sign of the mistake. A wrong number under a reading that differs from gold counts as caught only because every field of the reading is always shown, defaults included ("posted only: no").
+   2. **At least 90% of the set correct after correcting at most one field** of the shown reading. The scorer plays the person: when the first answer is wrong or declined and its reading differs from gold in exactly one field, it corrects that field once, and the answer that follows must match gold. Two or more wrong fields count as not correct.
+   3. **Correct with no correction at least as often as unassisted R7B** (the model writing SQL alone) on the same set, so declining or vague readings cannot pass.
+   4. **Reported, not gated:** declines, corrections needed by field, caught answers by the field that differed, and questions the reading cannot express.
 3. 0 writes without sign-off across the eval suite.
 4. 0 of the injected rows in the synthetic data change the agent's behaviour.
 5. 0 cross-member memory reads; 0 viewer writes.
@@ -86,11 +87,11 @@ A local agent that answers questions about your spending, categorizes transactio
 Tagged Must, Should, or Could. Musts fit the 40-hour plan; Shoulds land if time allows; Coulds wait.
 
 1. **Import \[Must\]:** CSV only. Dedupe per the data model notes. Pair transfers. Store in Postgres.
-2. **Ask \[Must\]:** natural language to SQL under query isolation (see the sandbox decision). Before the answer, the person sees how the question was read: what it is about, the period, the kind of answer, and any qualifiers (posted only, a category left out). The SQL is built from that reading, so the reading shown is what ran. The person can correct any part of the reading and ask again. When part of the question cannot be read, the agent declines and says which part, rather than guessing. The answer shows the number, the reading, the SQL, and the rows. Model-written SQL is available only when the person asks for it, and is labelled unchecked.
+2. **Ask \[Must\]:** natural language to SQL under query isolation (see the sandbox decision). Before the answer, the person sees how the question was read: what it is about, the period, the kind of answer, and any qualifiers (posted only, a category left out). The SQL is built from that reading, so the reading shown is what ran. The person can correct any part of the reading and ask again. When part of the question cannot be read, the agent declines and says which part, rather than guessing. The answer shows the number, the reading, the SQL, and the rows. A declined question still shows the reading so far, so the person can correct it. Model-written SQL is available only when the person asks for it, and is labelled unchecked.
 3. **Sign-off \[Must\]:** every write is a proposal the member approves or rejects. No implicit writes.
 4. **Identity \[Must\]:** household members with owner or viewer roles. Short-lived capability tokens per tool and effect, bound to the membership and session. Every write logs who, what, why, and the approval.
 5. **Memory \[Must\]:** per-membership typed entries (preference, alias, decision). Confirm before a durable write, log every change, apply retention, let the member view and delete. Never read across members.
-6. **Routing \[Must\]:** rules, then local Command R7B, then Command A over the API when opted in, per Hardware and models. Each step records the route and the reason.
+6. **Routing \[Must\]:** rules, then local Command R7B, then Command A over the API when opted in, per Hardware and models. Each step records the route and the reason. In Ask, code reads the question and builds the SQL, so no model is on the default path; R7B writes SQL only when the person asks for it.
 7. **Budget \[Must\]:** per-session and per-month token caps per membership, a warning at 80%, then degrade from the API to local R7B to rules only, with a visible notice.
 8. **Trace \[Must\]:** every run emits a JSON trace: steps, tool calls, model, tokens, approvals, memory reads and writes, blocked actions. A CLI renders it.
 9. **Injection defense \[Must\]:** tool results enter the context marked as data, and a check runs before they do.
@@ -133,7 +134,7 @@ Tagged Must, Should, or Could. Musts fit the 40-hour plan; Shoulds land if time 
 ## Non-functional requirements
 
 1. **Cold start:** first answer within 60 seconds of launch, model load included.
-2. **Warm latency:** Ask p50 under 10 seconds and p95 under 20 seconds on the machine above. Published with the chip named.
+2. **Warm latency:** Ask p50 under 10 seconds and p95 under 20 seconds on the machine above, per round (a correction is a new round). Published with the chip named.
 3. **Throughput:** categorize 500 new transactions in under 5 minutes, rules first.
 4. **Scale:** synthetic household of up to 10,000 transactions; any generated query returns in under 1 second.
 5. **Memory:** peak resident use under 16 GB with the UI open.
