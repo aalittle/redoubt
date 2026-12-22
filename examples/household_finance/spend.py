@@ -11,6 +11,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from household_finance.kinds import KINDS
 from household_finance.reading import FinanceReader, Vocabulary
 from redoubt.agents import AgentSpec, PackSpec
 from redoubt.db.settings import DbSettings, load_settings
@@ -183,6 +184,7 @@ def build_pack(
         name="household_finance",
         read_schema="ask",
         tools=[make_ask_spending(run_sql, describe_tool(categories, accounts))],
+        proposal_kinds=tuple(KINDS.values()),
         agents=[spend_analyst(today(), reader)],
     )
 

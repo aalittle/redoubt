@@ -679,6 +679,15 @@ Conditions for Step 3, all required, each checked and traced:
 
 ### Categorization is a batch job, not an agent run
 
+**Built so far** (`examples/household_finance/categorize.py`, `kinds.py`): steps 1, 4, 5 and 6 with rules only. The classifier and R7B steps are not built, so what no rule matches is listed for the person instead. Details the steps below leave out:
+
+- Categories start empty. The owner adds their own with `redoubt category add`, through an `add_category` proposal. The name `Income` must be spelled exactly so, because `ask.transactions` leaves that category out of spending.
+- Rules match the normalized description, ignoring case: `exact`, `prefix` or `contains`. Lower priority numbers run first, then older rules. A rule made from a correction is `exact` with priority 50, so it beats a broad rule at the default 100.
+- The job looks only at transactions with no category that are shown and not a paired transfer. Running it again replaces the suggestions still waiting.
+- A `set_category` proposal lists each transaction, its category now, and the new one. If any transaction's category changed since, the whole batch is refused.
+- `redoubt suggestions --approve-above` and `redoubt correct` propose and approve in one command, because the person has just made the choice. They go through the same checks and leave the same records.
+- The approval card groups a batch by store and shows every group. The exact list of ids is behind `redoubt proposals --full`.
+
 The agent loop stops at the first proposal, so categorizing 500 transactions through it would mean 500 runs and 500 approvals. Instead, `redoubt categorize` is a plain job:
 
 1. Rules run first and produce suggestions with `source='rule'`.
@@ -772,7 +781,7 @@ Approval rules:
 - Apply runs in one database transaction, which also writes the `approval` row, one `write_log` row per changed row, and the trace event. If the apply step can't work, nothing changes, status becomes `failed`, and the trace says why. Any other error, such as a deadlock, leaves the proposal pending (ADR 0014).
 - Apply is idempotent: approving an already-applied proposal does nothing. Two approvals at once take turns on a row lock, so the second sees the first's result.
 - A stored proposal can't be edited, only given a new status (ADR 0014). It must read back exactly as stored, and change exactly the number of rows the card showed, or it is not applied.
-- Each proposal `kind` is a `ProposalKind` the pack declares: a payload model that forbids unknown fields, a scope (`household`: any owner approves; `membership`: only the proposer), and one apply function. The harness calls it by kind; it does not know what a category is. A proposal whose kind no installed pack declares can't be approved, and only its proposer sees it.
+- Each proposal `kind` is a `ProposalKind` the pack declares: a payload model that forbids unknown fields, a scope (`household`: any owner approves; `membership`: only the proposer), one apply function, and optionally a function that describes the payload in plain words for the card. The harness calls it by kind; it does not know what a category is. A proposal whose kind no installed pack declares can't be approved, and only its proposer sees it.
 
 **Built so far** (`src/redoubt/approvals.py`, `redoubt proposals`, `approve`, `reject`): proposals raised by a person's command or a job, which have no `run_id`. Proposals from an agent run need a capability token and are not stored yet; the loop returns them, and `redoubt ask` refuses tools that propose writes. The memory kinds are not built.
 

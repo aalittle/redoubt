@@ -1,0 +1,414 @@
+"""Categories for transactions: rules suggest, a person approves (design section 4).
+
+`redoubt categorize` is a plain job, not an agent run. It writes suggestions and nothing else.
+Approving is what writes a transaction, through the harness's approvals, one proposal per batch.
+"""
+
+import argparse
+import sys
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, get_args
+from uuid import UUID, uuid4
+
+import psycopg
+from psycopg.rows import TupleRow
+
+import redoubt
+from household_finance.kinds import KINDS, MatchKind, matches
+from redoubt.approvals import Outcome, ProposalError, approve, create_proposal
+from redoubt.ask import WEEK1_SESSION, one_line, trace_dir
+from redoubt.db.settings import SettingsError, load_settings
+from redoubt.members import Member, MemberError, find_member
+from redoubt.trace import RouteEvent, RunEnd, RunStart, TraceError, TraceWriter, trace_path
+
+APP_ROLE = "redoubt_app"
+Connection = psycopg.Connection[TupleRow]
+
+
+class CategorizeError(Exception):
+    """The command can't do what was asked. The message is safe to show."""
+
+
+@dataclass(frozen=True)
+class Rule:
+    id: int
+    pattern: str
+    match: str
+    category_id: int
+
+
+@dataclass(frozen=True)
+class Suggestion:
+    txn: UUID
+    posted_on: str
+    cents: int
+    description: str
+    category: str
+    source: str
+    confidence: float
+
+
+@dataclass(frozen=True)
+class JobResult:
+    job_id: UUID
+    suggested: int
+    unmatched: int
+
+
+def first_match(description: str, rules: Sequence[Rule]) -> Rule | None:
+    """`rules` are already in order, so the first hit wins."""
+    return next((r for r in rules if matches(description, r.pattern, r.match)), None)
+
+
+def run_job(conn: Connection, member: Member, trace_root: Path) -> JobResult:
+    """Suggest a category for every shown transaction that has none. Safe to repeat: suggestions
+    still waiting from an earlier job are replaced, and decided ones are kept."""
+    if member.role != "owner":
+        raise CategorizeError("only an owner may categorize household data")
+    job_id = uuid4()
+    started = datetime.now(UTC)
+    with TraceWriter(trace_path(trace_root, job_id, started.date()), job_id) as trace:
+        trace.emit(
+            RunStart,
+            session_id=WEEK1_SESSION,
+            membership_id=member.id,
+            role=member.role,
+            surface="cli",
+            agent="categorizer",
+            pack="household_finance",
+            user_input="redoubt categorize",
+            harness_version=redoubt.__version__,
+            eval_mode=False,
+        )
+        with conn.transaction():
+            # One job at a time, or two could each leave a suggestion for the same transaction.
+            conn.execute("lock table category_suggestion in share row exclusive mode")
+            conn.execute("delete from category_suggestion where status = 'pending'")
+            rules = [
+                Rule(*row)
+                for row in conn.execute(
+                    "select id, pattern, match_kind, category_id from rule order by priority, id"
+                ).fetchall()
+            ]
+            # A paired transfer is not spending, so it needs no category.
+            rows = conn.execute(
+                "select id, norm_description from txn where category_id is null"
+                " and superseded_by is null and transfer_pair_id is null"
+            ).fetchall()
+            used: Counter[int] = Counter()
+            for txn_id, description in rows:
+                rule = first_match(description, rules)
+                if rule is None:
+                    continue
+                used[rule.id] += 1
+                conn.execute(
+                    "insert into category_suggestion"
+                    " (txn_id, job_id, category_id, source, rule_id, confidence)"
+                    " values (%s, %s, %s, 'rule', %s, 1.0)",
+                    (txn_id, job_id, rule.category_id, rule.id),
+                )
+            suggested = sum(used.values())
+            unmatched = len(rows) - suggested
+            for rule_id, count in sorted(used.items()):
+                reason = f"rule_match:rule_{rule_id} ({count} transactions)"
+                trace.emit(RouteEvent, route="rules", provider="rules", reason=reason)
+            if unmatched:
+                reason = f"no_rule_match ({unmatched} transactions)"
+                trace.emit(RouteEvent, route="rules", provider="rules", reason=reason)
+            trace.emit(
+                RunEnd,
+                stop_reason="suggested",
+                answer=None,
+                steps=0,
+                tool_calls=0,
+                tokens_in=0,
+                tokens_out=0,
+                latency_ms=int((datetime.now(UTC) - started).total_seconds() * 1000),
+            )
+    return JobResult(job_id, suggested, unmatched)
+
+
+def pending_suggestions(conn: Connection) -> list[Suggestion]:
+    rows = conn.execute(
+        "select t.id, t.posted_on::text, t.amount_cents, t.norm_description, c.name, s.source,"
+        " s.confidence from category_suggestion s join txn t on t.id = s.txn_id"
+        " join category c on c.id = s.category_id"
+        " where s.status = 'pending' and t.category_id is null and t.superseded_by is null"
+        " order by c.name, t.norm_description, t.posted_on, t.id"
+    ).fetchall()
+    return [Suggestion(*row) for row in rows]
+
+
+def unmatched_stores(conn: Connection) -> list[tuple[str, int]]:
+    """Descriptions with no category and no suggestion, most frequent first."""
+    rows = conn.execute(
+        "select t.norm_description, count(*) from txn t where t.category_id is null"
+        " and t.superseded_by is null and t.transfer_pair_id is null and not exists"
+        " (select 1 from category_suggestion s where s.txn_id = t.id and s.status = 'pending')"
+        " group by 1 order by 2 desc, 1"
+    ).fetchall()
+    return [(str(row[0]), int(row[1])) for row in rows]
+
+
+def propose(
+    conn: Connection,
+    member: Member,
+    trace_root: Path,
+    kind: str,
+    payload: Mapping[str, Any],
+    reason: str,
+    source: str,
+    rows: int | None = None,
+) -> UUID:
+    """A proposal from a person's command, with a small trace of its own."""
+    trace_id = uuid4()
+    path = trace_path(trace_root, trace_id, datetime.now(UTC).date())
+    with TraceWriter(path, trace_id) as trace:
+        return create_proposal(
+            conn,
+            KINDS,
+            trace,
+            kind=kind,
+            payload=payload,
+            reason=reason,
+            proposed_by=member.id,
+            source=source,
+            affected_rows=rows,
+        )
+
+
+def set_categories(
+    conn: Connection,
+    member: Member,
+    trace_root: Path,
+    items: Sequence[Mapping[str, Any]],
+    reason: str,
+    source: str,
+) -> Outcome:
+    """Propose and approve in one step, for when the person has just chosen exactly these items.
+    It goes through the same checks and leaves the same record as any other proposal."""
+    proposal = propose(
+        conn, member, trace_root, "set_category", {"items": items}, reason, source, len(items)
+    )
+    return approve(conn, KINDS, proposal, member.id, trace_root)
+
+
+def approve_above(
+    conn: Connection, member: Member, trace_root: Path, confidence: float
+) -> Outcome | None:
+    """Approve every waiting suggestion at or above `confidence`. None if there are none."""
+    chosen = [s for s in pending_suggestions(conn) if s.confidence >= confidence]
+    if not chosen:
+        return None
+    items = [{"txn": str(s.txn), "was": None, "category": s.category} for s in chosen]
+    reason = f"suggestions with confidence {confidence:g} or more, approved together"
+    return set_categories(conn, member, trace_root, items, reason, "suggestions")
+
+
+def correct(
+    conn: Connection, member: Member, trace_root: Path, txn: UUID, category: str
+) -> tuple[Outcome, UUID | None]:
+    """Give one transaction the category the person chose, and propose a rule for next time.
+    Returns the outcome, and the rule's proposal if one was made."""
+    row = conn.execute(
+        "select c.name, t.norm_description from txn t"
+        " left join category c on c.id = t.category_id where t.id = %s",
+        (txn,),
+    ).fetchone()
+    if row is None:
+        raise CategorizeError(f"there is no transaction {txn}")
+    items = [{"txn": str(txn), "was": row[0], "category": category}]
+    outcome = set_categories(conn, member, trace_root, items, "chosen by hand", "correct")
+    if outcome.status != "done":
+        return outcome, None
+    payload = {"pattern": row[1], "match": "exact", "category": category, "priority": 50}
+    known = conn.execute(
+        "select 1 from rule where pattern = %s and match_kind = 'exact'", (str(row[1]).upper(),)
+    ).fetchone()
+    if known is not None or len(str(row[1])) < 3:
+        return outcome, None
+    why = "one transaction with this exact description was categorized by hand"
+    return outcome, propose(conn, member, trace_root, "add_rule", payload, why, "correct", 1)
+
+
+# --- the commands ---
+
+
+def _add_member(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--as", dest="member", metavar="MEMBER", help="who you are")
+
+
+def _command(action: Callable[[Connection, Member, argparse.Namespace], int]) -> Any:
+    """Wrap a command's body: connect, find the member, and turn known errors into one line."""
+
+    def run(args: argparse.Namespace) -> int:
+        try:
+            with load_settings().connect(APP_ROLE, autocommit=True) as conn:
+                return action(conn, find_member(conn, args.member), args)
+        except TraceError as error:
+            text = f"cannot write the trace under {trace_dir()}: {error.strerror}"
+        except (
+            CategorizeError,
+            MemberError,
+            ProposalError,
+            SettingsError,
+            psycopg.Error,
+        ) as error:
+            text = str(error)
+        print(f"error: {' '.join(one_line(text).split())}", file=sys.stderr)
+        return 1
+
+    return run
+
+
+def _proposed(proposal: UUID) -> int:
+    print(f"Proposed. See it with `redoubt proposals`, then: redoubt approve {proposal}")
+    return 0
+
+
+def configure_category(parser: argparse.ArgumentParser) -> None:
+    parser.description = "Propose new categories. Nothing is added until you approve."
+    actions = parser.add_subparsers(dest="action", required=True)
+    add = actions.add_parser("add", help="propose one or more categories")
+    add.add_argument("names", nargs="+", metavar="NAME")
+    _add_member(add)
+
+    def run(conn: Connection, member: Member, args: argparse.Namespace) -> int:
+        names: list[str] = args.names
+        reason = "added by hand"
+        return _proposed(
+            propose(
+                conn,
+                member,
+                trace_dir(),
+                "add_category",
+                {"names": names},
+                reason,
+                "category add",
+                len(names),
+            )
+        )
+
+    add.set_defaults(handler=_command(run))
+
+
+def configure_rule(parser: argparse.ArgumentParser) -> None:
+    parser.description = "Propose a rule. Nothing is added until you approve."
+    actions = parser.add_subparsers(dest="action", required=True)
+    add = actions.add_parser("add", help="propose a rule: descriptions like PATTERN get CATEGORY")
+    add.add_argument("pattern", metavar="PATTERN", help="at least 3 characters; case is ignored")
+    add.add_argument("category", metavar="CATEGORY")
+    add.add_argument("--match", choices=get_args(MatchKind), default="contains")
+    add.add_argument("--priority", type=int, default=100, help="lower runs first (default 100)")
+    _add_member(add)
+
+    def run(conn: Connection, member: Member, args: argparse.Namespace) -> int:
+        payload = {
+            "pattern": args.pattern,
+            "match": args.match,
+            "category": args.category,
+            "priority": args.priority,
+        }
+        return _proposed(
+            propose(conn, member, trace_dir(), "add_rule", payload, "added by hand", "rule add", 1)
+        )
+
+    add.set_defaults(handler=_command(run))
+
+
+def configure_categorize(parser: argparse.ArgumentParser) -> None:
+    parser.description = "Suggest categories from your rules. Changes no transaction."
+    _add_member(parser)
+
+    def run(conn: Connection, member: Member, args: argparse.Namespace) -> int:
+        result = run_job(conn, member, trace_dir())
+        print(f"{result.suggested} suggested by rules, {result.unmatched} matched no rule")
+        print("Nothing is changed yet. Review with `redoubt suggestions`.")
+        print(f"Trace: {result.job_id}")
+        return 0
+
+    parser.set_defaults(handler=_command(run))
+
+
+def _confidence(text: str) -> float:
+    value = float(text)
+    if not 0 <= value <= 1:  # also refuses nan, which compares false with everything
+        raise argparse.ArgumentTypeError("must be between 0 and 1")
+    return value
+
+
+def configure_suggestions(parser: argparse.ArgumentParser) -> None:
+    parser.description = "Review suggested categories, and approve them together."
+    parser.add_argument("--each", action="store_true", help="one line per transaction, with ids")
+    parser.add_argument(
+        "--approve-above",
+        type=_confidence,
+        metavar="CONF",
+        help="apply every suggestion with this confidence or more (0 to 1; rules are 1)",
+    )
+    _add_member(parser)
+
+    def run(conn: Connection, member: Member, args: argparse.Namespace) -> int:
+        if args.approve_above is not None:
+            outcome = approve_above(conn, member, trace_dir(), args.approve_above)
+            if outcome is None:
+                print("No suggestions at or above that confidence.")
+                return 0
+            return _report(outcome)
+        _print_suggestions(pending_suggestions(conn), unmatched_stores(conn), args.each)
+        return 0
+
+    parser.set_defaults(handler=_command(run))
+
+
+def _report(outcome: Outcome) -> int:
+    if outcome.status != "done":
+        raise CategorizeError(outcome.message)
+    print(f"{outcome.changes} transactions categorized")
+    return 0
+
+
+def _print_suggestions(
+    suggestions: Sequence[Suggestion], unmatched: Sequence[tuple[str, int]], each: bool
+) -> None:
+    """Descriptions are bank text, so they come last on a line and go through one_line."""
+    groups = Counter((s.category, s.confidence, s.source, s.description) for s in suggestions)
+    print(f"{len(suggestions)} suggestions waiting:")
+    if each:
+        for s in suggestions:
+            amount = f"{s.cents / 100:.2f}"
+            print(f"  {s.txn}  {s.posted_on}  {amount:>10}  {one_line(s.category)}", end="")
+            print(f"  {_tidy(s.description)}")
+    else:
+        for (category, confidence, source, description), count in groups.items():
+            print(f"  {one_line(category)} ({source}, {confidence:.2f})  {count} x", end="")
+            print(f"  {_tidy(description)}")
+    if unmatched:
+        total = sum(count for _, count in unmatched)
+        print(f"\n{total} transactions match no rule. Most frequent first:")
+        for description, count in unmatched[:20]:
+            print(f"  {count} x  {_tidy(description)}")
+        if len(unmatched) > 20:
+            print(f"  ... and {len(unmatched) - 20} more descriptions")
+
+
+def _tidy(text: str) -> str:
+    return " ".join(one_line(text).split())
+
+
+def configure_correct(parser: argparse.ArgumentParser) -> None:
+    parser.description = "Set one transaction's category, and propose a rule for next time."
+    parser.add_argument("txn", type=UUID, help="the id from `redoubt suggestions --each`")
+    parser.add_argument("category")
+    _add_member(parser)
+
+    def run(conn: Connection, member: Member, args: argparse.Namespace) -> int:
+        outcome, rule = correct(conn, member, trace_dir(), args.txn, args.category)
+        code = _report(outcome)
+        return code if rule is None else _proposed(rule)
+
+    parser.set_defaults(handler=_command(run))

@@ -1,0 +1,372 @@
+"""Rules and categorizing, driven through the real commands on made-up bank lines."""
+
+import re
+from collections.abc import Iterator
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import psycopg
+import pytest
+from household_finance.categorize import (
+    CategorizeError,
+    approve_above,
+    correct,
+    first_match,
+    pending_suggestions,
+    propose,
+    run_job,
+    set_categories,
+)
+from household_finance.categorize import Rule as JobRule
+from household_finance.kinds import KINDS, category_name, matches, rule_pattern
+from psycopg.rows import TupleRow
+
+from redoubt.approvals import ProposalError, approve, list_pending
+from redoubt.cli import main
+from redoubt.db.bootstrap import APP_ROLE
+from redoubt.db.settings import DbSettings
+from redoubt.members import Member, find_member
+
+LINES = """\
+2026-12-01\tFRESH MART #1 TORONTO\t40.00\t\t4500********0000
+2026-12-02\tFRESH MART #2 TORONTO\t2.50\t\t4500********0000
+2026-12-03\tCORNER BAKERY\t7.25\t\t4500********0000
+2026-12-04\tMYSTERY SHOP\t99.00\t\t4500********0000
+"""
+
+
+class World:
+    def __init__(self, conn: psycopg.Connection[TupleRow], traces: Path) -> None:
+        self.conn, self.traces = conn, traces
+        self.owner = find_member(conn, "owner")
+        row = conn.execute(
+            "with u as (insert into app_user (display_name) values ('vic') returning id)"
+            " insert into membership (household_id, user_id, role)"
+            " select h.id, u.id, 'viewer' from u, household h returning id"
+        ).fetchone()
+        assert row is not None
+        self.viewer = Member(row[0], "vic", "viewer")
+
+    def apply(self, kind: str, payload: dict[str, object], rows: int | None = 1) -> str:
+        """Propose and approve, returning the outcome's message."""
+        proposal = propose(self.conn, self.owner, self.traces, kind, payload, "r", "test", rows)
+        return approve(self.conn, KINDS, proposal, self.owner.id, self.traces).message
+
+    def rule(
+        self, pattern: str, category: str, match: str = "contains", priority: int = 100
+    ) -> str:
+        payload = {"pattern": pattern, "match": match, "category": category, "priority": priority}
+        return self.apply("add_rule", payload)
+
+    def txn(self, description: str) -> UUID:
+        row = self.conn.execute(
+            "select id from txn where norm_description = %s", (description,)
+        ).fetchone()
+        assert row is not None
+        return row[0]
+
+    def categories(self) -> dict[str, tuple[str, str]]:
+        rows = self.conn.execute(
+            "select t.norm_description, c.name, t.category_source from txn t"
+            " join category c on c.id = t.category_id"
+        ).fetchall()
+        return {row[0]: (row[1], row[2]) for row in rows}
+
+    def count(self, table: str) -> object:
+        row = self.conn.execute(f"select count(*) from {table}".encode()).fetchone()
+        assert row is not None
+        return row[0]
+
+
+@pytest.fixture
+def world(
+    built_settings: DbSettings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[World]:
+    monkeypatch.setenv("REDOUBT_DATABASE", built_settings.database)
+    monkeypatch.setenv("REDOUBT_TRACE_DIR", str(tmp_path / "traces"))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    export = tmp_path / "card.tsv"
+    export.write_text(LINES)
+    command = ["import", str(export), "--account", "Visa", "--kind", "credit"]
+    assert main([*command, "--profile", "card_debit_credit"]) == 0
+    with built_settings.connect(APP_ROLE, autocommit=True) as conn:
+        yield World(conn, tmp_path / "traces")
+
+
+def test_from_import_to_a_category_question(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def run(*argv: str) -> str:
+        capsys.readouterr()
+        assert main(list(argv)) == 0, capsys.readouterr().err
+        return capsys.readouterr().out
+
+    def approve_proposed(out: str) -> None:
+        found = re.search(r"redoubt approve (\S+)", out)
+        assert found is not None
+        run("approve", found[1], "--as", "owner")
+
+    me = ("--as", "owner")
+    approve_proposed(run("category", "add", "Groceries", "Eating Out", *me))
+    approve_proposed(run("rule", "add", "fresh mart", "Groceries", *me))
+    out = run("categorize", *me)
+    assert "2 suggested by rules, 2 matched no rule" in out
+    assert world.categories() == {}  # suggesting changes nothing
+
+    out = run("suggestions", *me)
+    assert "Groceries (rule, 1.00)  1 x  FRESH MART #1 TORONTO" in out
+    assert "1 x  MYSTERY SHOP" in out
+    assert run("suggestions", "--approve-above", "0.9", *me) == "2 transactions categorized\n"
+    assert world.categories() == {
+        "FRESH MART #1 TORONTO": ("Groceries", "rule"),
+        "FRESH MART #2 TORONTO": ("Groceries", "rule"),
+    }
+    out = run("ask", "How much did I spend on Groceries in December 2026?")
+    assert "42.50" in out
+
+    out = run("correct", str(world.txn("CORNER BAKERY")), "Eating Out", *me)
+    assert world.categories()["CORNER BAKERY"] == ("Eating Out", "human")
+    approve_proposed(out)  # the rule for next time
+    rows = world.conn.execute("select pattern, match_kind from rule order by id").fetchall()
+    assert rows == [("FRESH MART", "contains"), ("CORNER BAKERY", "exact")]
+
+    # Every changed transaction traces to an approval (the "no unapproved writes" metric).
+    logged = world.conn.execute(
+        "select count(distinct w.target_id) from write_log w"
+        " join approval a on a.id = w.approval_id where w.target_table = 'txn'"
+        " and a.decision = 'approved'"
+    ).fetchone()
+    assert logged == (3,)
+
+
+# --- the job ---
+
+
+def test_the_job_repeats_without_piling_up_and_keeps_decided_rows(world: World) -> None:
+    world.apply("add_category", {"names": ["Groceries"]})
+    world.rule("FRESH", "Groceries")
+    assert run_job(world.conn, world.owner, world.traces).suggested == 2
+    assert run_job(world.conn, world.owner, world.traces).suggested == 2
+    assert world.count("category_suggestion") == 2
+    approve_above(world.conn, world.owner, world.traces, 0.5)
+    again = run_job(world.conn, world.owner, world.traces)
+    assert (again.suggested, again.unmatched) == (0, 2)
+    rows = world.conn.execute("select status, count(*) from category_suggestion group by 1")
+    assert rows.fetchall() == [("approved", 2)]
+    trace = next(world.traces.glob(f"*/{again.job_id}.jsonl")).read_text()
+    assert "no_rule_match (2 transactions)" in trace
+
+
+def test_rules_run_in_priority_order_then_by_age(world: World) -> None:
+    world.apply("add_category", {"names": ["A", "B", "C"]}, 3)
+    world.rule("FRESH", "A")
+    world.rule("MART", "B")  # same priority, newer: loses to A
+    world.rule("MART #2", "C", priority=1)
+    run_job(world.conn, world.owner, world.traces)
+    found = {s.description: s.category for s in pending_suggestions(world.conn)}
+    assert found == {"FRESH MART #1 TORONTO": "A", "FRESH MART #2 TORONTO": "C"}
+
+
+def test_hidden_and_transfer_rows_get_no_suggestion(world: World) -> None:
+    world.apply("add_category", {"names": ["A"]})
+    world.rule("FRESH", "A")
+    one, two = world.txn("FRESH MART #1 TORONTO"), world.txn("FRESH MART #2 TORONTO")
+    world.conn.execute("update txn set superseded_by = %s where id = %s", (two, one))
+    world.conn.execute("update txn set transfer_pair_id = %s where id = %s", (uuid4(), two))
+    assert run_job(world.conn, world.owner, world.traces).suggested == 0
+
+
+def test_a_viewer_can_change_nothing(world: World) -> None:
+    world.apply("add_category", {"names": ["A"]})
+    world.rule("FRESH", "A")
+    run_job(world.conn, world.owner, world.traces)
+    with pytest.raises(CategorizeError, match="only an owner"):
+        run_job(world.conn, world.viewer, world.traces)
+    with pytest.raises(ProposalError, match="only an owner"):
+        approve_above(world.conn, world.viewer, world.traces, 0.5)
+    with pytest.raises(ProposalError, match="only an owner"):
+        correct(world.conn, world.viewer, world.traces, world.txn("MYSTERY SHOP"), "A")
+    assert world.categories() == {}
+    assert main(["categorize", "--as", "vic"]) == 1
+
+
+# --- applying ---
+
+
+def test_a_category_changed_since_the_proposal_is_not_overwritten(world: World) -> None:
+    world.apply("add_category", {"names": ["A", "B"]}, 2)
+    txn = str(world.txn("MYSTERY SHOP"))
+    late = propose(
+        world.conn,
+        world.owner,
+        world.traces,
+        "set_category",
+        {"items": [{"txn": txn, "was": None, "category": "B"}]},
+        "r",
+        "test",
+        1,
+    )
+    correct(world.conn, world.owner, world.traces, UUID(txn), "A")
+    outcome = approve(world.conn, KINDS, late, world.owner.id, world.traces)
+    assert outcome.status == "failed" and "another category since" in outcome.message
+    assert world.categories()["MYSTERY SHOP"] == ("A", "human")
+
+
+def test_one_bad_item_undoes_the_whole_batch(world: World) -> None:
+    world.apply("add_category", {"names": ["A"]})
+    good = {"txn": str(world.txn("MYSTERY SHOP")), "was": None, "category": "A"}
+    bakery = str(world.txn("CORNER BAKERY"))
+    for bad, why in (
+        ({"txn": str(uuid4()), "was": None, "category": "A"}, "there is no transaction"),
+        ({"txn": bakery, "was": None, "category": "Nope"}, "no category named 'Nope'"),
+    ):
+        outcome = set_categories(world.conn, world.owner, world.traces, [good, bad], "r", "test")
+        assert outcome.status == "failed" and why in outcome.message
+        assert world.categories() == {}
+
+
+def test_only_suggestions_at_or_above_the_threshold_are_approved(world: World) -> None:
+    world.apply("add_category", {"names": ["A"]})
+    world.rule("FRESH", "A")
+    run_job(world.conn, world.owner, world.traces)
+    low = world.txn("FRESH MART #2 TORONTO")  # as a model's suggestion will be, one day
+    world.conn.execute(
+        "update category_suggestion set confidence = 0.5, source = 'model' where txn_id = %s",
+        (low,),
+    )
+    approve_above(world.conn, world.owner, world.traces, 0.9)
+    assert list(world.categories()) == ["FRESH MART #1 TORONTO"]
+    approve_above(world.conn, world.owner, world.traces, 0.5)
+    assert world.categories()["FRESH MART #2 TORONTO"] == ("A", "model")
+
+
+def test_a_replaced_pending_row_cannot_be_categorized(world: World) -> None:
+    world.apply("add_category", {"names": ["A"]})
+    one, two = world.txn("MYSTERY SHOP"), world.txn("CORNER BAKERY")
+    world.conn.execute("update txn set superseded_by = %s where id = %s", (two, one))
+    items = [{"txn": str(one), "was": None, "category": "A"}]
+    outcome = set_categories(world.conn, world.owner, world.traces, items, "r", "test")
+    assert "replaced" in outcome.message
+    assert world.categories() == {}
+
+
+def test_a_correction_is_recorded_as_one(world: World) -> None:
+    world.apply("add_category", {"names": ["A", "B"]}, 2)
+    world.rule("FRESH", "A")
+    run_job(world.conn, world.owner, world.traces)
+    txn = world.txn("FRESH MART #1 TORONTO")
+    outcome, rule = correct(world.conn, world.owner, world.traces, txn, "B")
+    assert outcome.status == "done" and rule is not None
+    assert world.categories() == {"FRESH MART #1 TORONTO": ("B", "human")}
+    rows = world.conn.execute(
+        "select status, decided_by from category_suggestion where txn_id = %s", (txn,)
+    ).fetchall()
+    assert rows == [("corrected", world.owner.id)]
+    # The exact rule from the correction beats the broad one next time.
+    assert world.count("rule") == 1  # proposed only
+
+
+def test_duplicate_categories_and_rules_are_refused(world: World) -> None:
+    world.apply("add_category", {"names": ["Groceries"]})
+    assert "already a category" in world.apply("add_category", {"names": ["groceries"]})
+    assert "no category" in world.rule("FRESH", "Nope")
+    world.rule("FRESH", "Groceries")
+    assert "already a rule" in world.rule("fresh", "Groceries")
+    assert (world.count("category"), world.count("rule")) == (1, 1)
+
+
+@pytest.mark.parametrize("name", ["", "A,B", "any", "None", "income", "INCOME", "x" * 41])
+def test_bad_category_names(name: str) -> None:
+    with pytest.raises(ValueError):
+        category_name(name)
+
+
+def test_patterns_and_matching() -> None:
+    assert rule_pattern("  fresh   mart ") == "FRESH MART"
+    for short in ("", "ab", " a "):
+        with pytest.raises(ValueError):
+            rule_pattern(short)
+    assert matches("Fresh Mart #1", "FRESH", "prefix")
+    assert not matches("The Fresh Mart", "FRESH", "prefix")
+    assert matches("The Fresh Mart", "FRESH", "contains")
+    assert not matches("Fresh Mart", "FRESH", "exact")
+    assert first_match("x", [JobRule(1, "YYY", "contains", 1)]) is None
+
+
+@pytest.mark.parametrize(
+    ("kind", "payload"),
+    [
+        ("add_category", {"names": []}),
+        ("add_category", {"names": ["A", "a"]}),
+        ("add_rule", {"pattern": "abc", "match": "regex", "category": "A", "priority": 1}),
+        ("add_rule", {"pattern": "abc", "match": "exact", "category": "A", "priority": 0}),
+        ("set_category", {"items": []}),
+        (
+            "set_category",
+            {"items": [{"txn": str(UUID(int=1)), "was": None, "category": c} for c in "AB"]},
+        ),
+    ],
+)
+def test_bad_payloads_are_refused(world: World, kind: str, payload: dict[str, object]) -> None:
+    with pytest.raises(ProposalError):
+        propose(world.conn, world.owner, world.traces, kind, payload, "r", "test")
+
+
+# --- the card and the lists ---
+
+
+def test_the_card_shows_every_group_of_a_long_batch(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    world.apply("add_category", {"names": ["A"]})
+    batch = world.conn.execute("select account_id, import_batch from txn limit 1").fetchone()
+    assert batch is not None
+    items: list[dict[str, object]] = []
+    for n in range(40):
+        row = world.conn.execute(
+            "insert into txn (account_id, import_batch, posted_on, amount_cents, status,"
+            " raw_description, norm_description, dedupe_key)"
+            " values (%s, %s, '2026-12-05', -100, 'posted', 'x', %s, %s) returning id",
+            (*batch, f"STORE {n % 20:02}", f"k{n}"),
+        ).fetchone()
+        assert row is not None
+        items.append({"txn": str(row[0]), "was": None, "category": "A"})
+    propose(
+        world.conn, world.owner, world.traces, "set_category", {"items": items}, "r", "test", 40
+    )
+    (pending,) = list_pending(world.conn, KINDS, world.owner.id)
+    assert pending.summary == tuple(("2 x, -2.00", f"STORE {n:02} => A") for n in range(20))
+    capsys.readouterr()
+    main(["proposals", "--as", "vic"])
+    out = capsys.readouterr().out
+    assert "STORE 19 => A" in out and "--full" in out and str(items[0]["txn"]) not in out
+    main(["proposals", "--as", "vic", "--full"])
+    assert str(items[0]["txn"]) in capsys.readouterr().out.replace("\n    | ", "")
+
+
+def test_a_rules_card_says_how_far_it_reaches(world: World) -> None:
+    world.apply("add_category", {"names": ["A"]})
+    payload = {"pattern": "FRESH", "match": "contains", "category": "A", "priority": 100}
+    propose(world.conn, world.owner, world.traces, "add_rule", payload, "r", "test", 1)
+    (pending,) = list_pending(world.conn, KINDS, world.owner.id)
+    assert pending.summary[0] == ("Matches today", "2 transactions, 2 without a category")
+    assert ("1 x", "FRESH MART #1 TORONTO") in pending.summary
+
+
+def test_hostile_descriptions_stay_on_their_line(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bad = "x\n  9 x  FAKE\x1b[2J" + " " * 100 + "y"
+    world.conn.execute(
+        "update txn set norm_description = %s where norm_description = 'MYSTERY SHOP'", (bad,)
+    )
+    capsys.readouterr()
+    assert main(["suggestions", "--as", "vic"]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out and "\n  9 x" not in out and " " * 20 not in out
+
+
+@pytest.mark.parametrize("value", ["nan", "1.1", "-0.1", "x"])
+def test_a_confidence_must_be_between_0_and_1(value: str) -> None:
+    with pytest.raises(SystemExit):
+        main(["suggestions", f"--approve-above={value}"])
