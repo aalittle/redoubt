@@ -385,3 +385,23 @@ def test_an_empty_total_says_no_matching_rows(tmp_path: Path) -> None:
     code, out, _, _ = ask("groceries in October", tmp_path, Empty())
     assert code == 0
     assert "No matching rows" in out
+
+
+def test_the_command_line_passes_corrections_and_refuses_them_with_model_sql(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import redoubt.cli as cli
+
+    run = FakeRun()
+    agent = spend_analyst(TODAY, reader(run))
+    monkeypatch.setattr(cli, "discover_packs", lambda: [])
+    monkeypatch.setattr(cli, "choose_agent", lambda packs, name: (agent, None))
+    monkeypatch.setenv("REDOUBT_TRACE_DIR", str(tmp_path))
+
+    assert cli.main(["ask", "groceries in October", "--set", "kind=count"]) == 0
+    assert run.sqls and run.sqls[0].startswith("SELECT COUNT(*)")
+    assert "(corrected)" in capsys.readouterr().out
+
+    assert cli.main(["ask", "groceries in October", "--set", "kind=count", "--model-sql"]) == 1
+    assert "Use one." in capsys.readouterr().err
+    assert len(run.sqls) == 1  # nothing ran the second time

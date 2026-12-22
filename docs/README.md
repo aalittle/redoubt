@@ -11,6 +11,7 @@ Start with the PRD, then the architecture, then the technical design.
 | [week-1-plan.md](week-1-plan.md) | Week 1 tasks and estimates |
 | [reviews/](reviews/) | Design and security review logs |
 | [spikes/r7b.md](spikes/r7b.md) | Command R7B on MLX: load, format, speed, memory, go/no-go results, the views-and-checker spike (#26), reading the question in code (#57), and a local classifier for reading the question (#59) |
+| [spikes/reading.md](spikes/reading.md) | Showing the reading (#66): held-out results against the drafted metric 2 |
 | [spikes/split-special-tokens.md](spikes/split-special-tokens.md) | Why `split_special_tokens=True` does not replace escaping |
 
 ## Architecture decision records
