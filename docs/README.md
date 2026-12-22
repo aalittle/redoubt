@@ -30,3 +30,4 @@ Start with the PRD, then the architecture, then the technical design.
 | [0010](adr/0010-trace-maps-to-opentelemetry.md) | The trace maps onto OpenTelemetry spans, without the OpenTelemetry SDK (proposed) |
 | [0011](adr/0011-memory-as-a-document.md) | Memory enters the prompt as a document, not in the system message |
 | [0012](adr/0012-show-the-reading.md) | Ask shows its reading of the question and builds the SQL from it |
+| [0013](adr/0013-import-transfers-and-origin.md) | Import pairs only transfers that say so, and never mixes real and synthetic data (proposed) |
