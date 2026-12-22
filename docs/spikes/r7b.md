@@ -370,6 +370,54 @@ Merchant and period lookups held up on wording they had never seen. The failures
 - The meaning check's condition rests on one flag out of 7.
 - Two tests were added after the freeze (the GROUP BY rule, and kind rules that must stay silent). Tests do not change behaviour.
 
+## Seventh measurement: a local classifier for reading the question (issue #59)
+
+**Result: no-go for both arms.** Laya read the kind of answer worse than the #57 setup. R7B, made to pick an option instead of writing prose, matched the #57 setup on the kind of answer but read qualifiers into almost every question. Neither meets the bar.
+
+**Why this was tested.** #57 showed that code looks up names and months reliably, but that two parts of reading a question failed: the kind of answer wanted (total, count, average per month, top few, and so on), and qualifiers such as "posted charges only" or "leaving rent out". Both are classification tasks, so a model built for choosing between options might do them better.
+
+**The two arms** (`spikes/r7b/laya59.py`):
+- **Laya**, typed-decisions checkpoint (Convai Innovations, Apache 2.0, 421M-parameter ModernBERT encoder; revision `ed6524f5`). Runs locally on CPU. One "choice" question picks the kind of answer from the 13 options; one "noul" question per qualifier gives the probability it is present. Its loading code was read before it ran, and runs with Hugging Face offline.
+- **R7B, scoring options.** Instead of letting R7B write a reply, each option is scored by how likely R7B is to give it as its whole reply, and the likeliest wins. That removes the format problem from #57, where R7B often answered in prose. The yes/no qualifier questions use contextual calibration (the model's lean towards "yes" on an empty question is subtracted), which cut false readings on the known questions from 47 to 14.
+
+**How it was run.**
+- Both arms use the same 13 options with the #57 descriptions, so R7B sees exactly what it saw in #57.
+- Tuning used only the 42 known questions. A longer set of descriptions scored worse for Laya (24 of 42 against 27) and was dropped; nothing else was changed.
+- The setup was frozen and committed (615ee24) before either model saw the 40 held-out questions. Each arm ran once.
+- Scored against the expected readings written blind for #57 (`holdout4_readings.py`). A qualifier counts as read when its probability is above 0.5. The bar's "8 qualifiers" turned out to be 7 in the expected readings (5 posted or pending, 2 left-out categories); it was applied as 6 of 7, recorded on the issue before the run.
+- Results: `r7b-results-6-laya-laya.json`, `r7b-results-6-laya-r7b.json`.
+
+| 40 held-out questions | Kind of answer right | Qualifiers caught (of 7) | False qualifier readings | Seconds per question |
+|---|---|---|---|---|
+| Bar | 32 or more | 6 or more | 1 or fewer | |
+| #57: word rules, R7B reply when no rule fires | 26 | 2 | 1 | |
+| Laya | 17 | 6 | 5 | 0.4 |
+| R7B scoring options | 26 | 7 | 20 | 5.5 |
+
+**Confidence.** Each arm's answers were split at its own median confidence (the split was in the frozen code):
+
+| | Kind right, more confident half | Kind right, less confident half |
+|---|---|---|
+| Laya | 13 of 20 | 4 of 20 |
+| R7B scoring options | 19 of 20 | 7 of 20 |
+
+**What went wrong.**
+- **Laya reads any period as "one total per period".** Of its 23 misses, 9 are plain totals with a period ("last month", "over the summer", "last year") labelled `per_period`, 5 of them with confidence above 0.8. It was also very sensitive to wording: a few words added to each description moved it 3 questions on the known set.
+- **Laya's qualifiers are close but not clean.** It caught 6 of 7 but made 5 false readings, mostly "posted only" on questions that never say it.
+- **R7B leans on "total"**, which is right for most of these questions but misses compares, top few and largest month. Its qualifier answers are unusable: even after calibration it made 20 false readings across 14 of the 40 questions.
+
+**What it means.**
+- A general decision model is not enough on its own. Laya, zero-shot, did worse than a handful of word rules on this task. Its authors' own numbers say the base model needs fine-tuning for a new task, and a fine-tune needs far more labelled questions than the 82 we have.
+- R7B's ranking is more useful than its replies. Forced to pick, R7B matched the #57 setup (26 of 40), and when its pick was clearly ahead of the others it was right 19 times in 20. That is a possible signal for when to answer and when to ask the person, worth testing on fresh questions. On 20 questions it is not proof.
+- Qualifiers remain unsolved by every method tried. The plain option is to show the reading to the person ("posted charges only: no") and let them correct it.
+
+**Limits.**
+- 40 questions, one run each. The confidence result rests on 20 questions per half.
+- I had seen these 40 questions and every #57 miss. The setup was frozen on the 42 known questions first, but these 40 are weaker evidence than a fresh set.
+- The expected readings come from one agent; three are judgement calls (Q425, Q434, Q436).
+- Laya ran on CPU in float32; its authors trained it in bfloat16 on GPU. Results on GPU could differ slightly.
+- R7B option scoring sums log-probabilities over each option's tokens, which favours short options; `total` is one of the shortest.
+
 ## Limits of this measurement
 
 - 20 questions is small, and one person wrote the questions, the data, and the prompt.

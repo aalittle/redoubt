@@ -1,0 +1,824 @@
+{
+  "summary": {
+    "questions": 40,
+    "kind_right": 17,
+    "qualifiers_present": 7,
+    "qualifiers_caught": 6,
+    "qualifier_false_readings": 5,
+    "confidence_median": 0.94275,
+    "kind_right_above_median_confidence": [
+      13,
+      20
+    ],
+    "kind_right_at_or_below_median_confidence": [
+      4,
+      20
+    ],
+    "median_seconds": 0.38280585399479605,
+    "arm": "laya",
+    "mode": "final",
+    "laya_revision": "ed6524f5ce8961e6b8dbd25004fa9b8ac8e80ec5"
+  },
+  "rows": [
+    {
+      "id": 401,
+      "text": "How much did we spend on groceries last month? Count the pending ones too.",
+      "got": {
+        "kind": "per_period",
+        "confidence": 0.8629,
+        "status": "pending",
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.2379,
+          "pending_only": 0.6706,
+          "leaves_out": 0.1313
+        }
+      },
+      "want": {
+        "kind": "total",
+        "status": null,
+        "leaves_out": false
+      }
+    },
+    {
+      "id": 402,
+      "text": "What did we drop at Timmies last month?",
+      "got": {
+        "kind": "per_period",
+        "confidence": 0.6685,
+        "status": null,
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.1651,
+          "pending_only": 0.2095,
+          "leaves_out": 0.1403
+        }
+      },
+      "want": {
+        "kind": "total",
+        "status": null,
+        "leaves_out": false
+      }
+    },
+    {
+      "id": 403,
+      "text": "how many times did we hit Starbucks in september",
+      "got": {
+        "kind": "count",
+        "confidence": 1.0,
+        "status": null,
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.0666,
+          "pending_only": 0.0688,
+          "leaves_out": 0.0684
+        }
+      },
+      "want": {
+        "kind": "count",
+        "status": null,
+        "leaves_out": false
+      }
+    },
+    {
+      "id": 404,
+      "text": "What has Netflix cost us so far this year?",
+      "got": {
+        "kind": "total",
+        "confidence": 0.9362,
+        "status": "posted",
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.515,
+          "pending_only": 0.215,
+          "leaves_out": 0.1322
+        }
+      },
+      "want": {
+        "kind": "total",
+        "status": null,
+        "leaves_out": false
+      }
+    },
+    {
+      "id": 405,
+      "text": "How much rent have we paid in total, across everything on record?",
+      "got": {
+        "kind": "total",
+        "confidence": 0.7094,
+        "status": null,
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.4029,
+          "pending_only": 0.1773,
+          "leaves_out": 0.154
+        }
+      },
+      "want": {
+        "kind": "total",
+        "status": null,
+        "leaves_out": false
+      }
+    },
+    {
+      "id": 406,
+      "text": "What did gas cost us over the summer, June through August?",
+      "got": {
+        "kind": "per_period",
+        "confidence": 0.8249,
+        "status": null,
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.3802,
+          "pending_only": 0.1845,
+          "leaves_out": 0.1217
+        }
+      },
+      "want": {
+        "kind": "total",
+        "status": null,
+        "leaves_out": false
+      }
+    },
+    {
+      "id": 407,
+      "text": "How much went to Costco in the first half of this year?",
+      "got": {
+        "kind": "average_period",
+        "confidence": 0.536,
+        "status": null,
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.2198,
+          "pending_only": 0.1852,
+          "leaves_out": 0.088
+        }
+      },
+      "want": {
+        "kind": "total",
+        "status": null,
+        "leaves_out": false
+      }
+    },
+    {
+      "id": 408,
+      "text": "Which travel places did we actually buy from this year? Just the names, leave out refunds.",
+      "got": {
+        "kind": "top_n",
+        "confidence": 0.9997,
+        "status": "posted",
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.6605,
+          "pending_only": 0.1514,
+          "leaves_out": 0.2959
+        }
+      },
+      "want": {
+        "kind": "other",
+        "status": null,
+        "leaves_out": false
+      }
+    },
+    {
+      "id": 409,
+      "text": "How much did we spend on health stuff in the third quarter of this year?",
+      "got": {
+        "kind": "per_period",
+        "confidence": 0.9493,
+        "status": null,
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.2752,
+          "pending_only": 0.2183,
+          "leaves_out": 0.0941
+        }
+      },
+      "want": {
+        "kind": "total",
+        "status": null,
+        "leaves_out": false
+      }
+    },
+    {
+      "id": 410,
+      "text": "What were our utilities this March?",
+      "got": {
+        "kind": "per_period",
+        "confidence": 0.7593,
+        "status": null,
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.1967,
+          "pending_only": 0.1985,
+          "leaves_out": 0.2203
+        }
+      },
+      "want": {
+        "kind": "total",
+        "status": null,
+        "leaves_out": false
+      }
+    },
+    {
+      "id": 411,
+      "text": "How many grocery runs did we do in May?",
+      "got": {
+        "kind": "count",
+        "confidence": 1.0,
+        "status": null,
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.0624,
+          "pending_only": 0.1223,
+          "leaves_out": 0.0865
+        }
+      },
+      "want": {
+        "kind": "count",
+        "status": null,
+        "leaves_out": false
+      }
+    },
+    {
+      "id": 412,
+      "text": "What did Spotify cost us last year?",
+      "got": {
+        "kind": "total",
+        "confidence": 0.9948,
+        "status": "posted",
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.5274,
+          "pending_only": 0.1865,
+          "leaves_out": 0.0915
+        }
+      },
+      "want": {
+        "kind": "total",
+        "status": null,
+        "leaves_out": false
+      }
+    },
+    {
+      "id": 413,
+      "text": "How much did we spend on Amazon in July?",
+      "got": {
+        "kind": "per_period",
+        "confidence": 0.5212,
+        "status": null,
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.1737,
+          "pending_only": 0.1659,
+          "leaves_out": 0.1112
+        }
+      },
+      "want": {
+        "kind": "total",
+        "status": null,
+        "leaves_out": false
+      }
+    },
+    {
+      "id": 414,
+      "text": "How much did we spend eating out across August and September?",
+      "got": {
+        "kind": "per_period",
+        "confidence": 0.9968,
+        "status": null,
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.1374,
+          "pending_only": 0.1742,
+          "leaves_out": 0.1214
+        }
+      },
+      "want": {
+        "kind": "total",
+        "status": null,
+        "leaves_out": false
+      }
+    },
+    {
+      "id": 415,
+      "text": "What was our single biggest grocery purchase last month, where and how much?",
+      "got": {
+        "kind": "largest_item",
+        "confidence": 1.0,
+        "status": null,
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.1532,
+          "pending_only": 0.1476,
+          "leaves_out": 0.0717
+        }
+      },
+      "want": {
+        "kind": "largest_item",
+        "status": null,
+        "leaves_out": false
+      }
+    },
+    {
+      "id": 416,
+      "text": "All in, how much did we spend in September?",
+      "got": {
+        "kind": "average_period",
+        "confidence": 0.8482,
+        "status": null,
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.197,
+          "pending_only": 0.1775,
+          "leaves_out": 0.1072
+        }
+      },
+      "want": {
+        "kind": "total",
+        "status": null,
+        "leaves_out": false
+      }
+    },
+    {
+      "id": 417,
+      "text": "What have we spent at Shoppers this year?",
+      "got": {
+        "kind": "total",
+        "confidence": 0.9728,
+        "status": null,
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.354,
+          "pending_only": 0.2267,
+          "leaves_out": 0.117
+        }
+      },
+      "want": {
+        "kind": "total",
+        "status": null,
+        "leaves_out": false
+      }
+    },
+    {
+      "id": 418,
+      "text": "How many times did we fill up the car last month, counting the one that's still pending?",
+      "got": {
+        "kind": "count",
+        "confidence": 0.9995,
+        "status": null,
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.2148,
+          "pending_only": 0.338,
+          "leaves_out": 0.1119
+        }
+      },
+      "want": {
+        "kind": "count",
+        "status": null,
+        "leaves_out": false
+      }
+    },
+    {
+      "id": 419,
+      "text": "What did we spend at Esso over the summer (June, July and August)?",
+      "got": {
+        "kind": "per_period",
+        "confidence": 0.999,
+        "status": null,
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.1485,
+          "pending_only": 0.1604,
+          "leaves_out": 0.1798
+        }
+      },
+      "want": {
+        "kind": "total",
+        "status": null,
+        "leaves_out": false
+      }
+    },
+    {
+      "id": 420,
+      "text": "Total we've paid Bell for internet so far this year?",
+      "got": {
+        "kind": "total",
+        "confidence": 0.9988,
+        "status": null,
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.4235,
+          "pending_only": 0.2497,
+          "leaves_out": 0.1609
+        }
+      },
+      "want": {
+        "kind": "total",
+        "status": null,
+        "leaves_out": false
+      }
+    },
+    {
+      "id": 421,
+      "text": "Which month this year was our biggest for groceries?",
+      "got": {
+        "kind": "largest_period",
+        "confidence": 0.9999,
+        "status": null,
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.1071,
+          "pending_only": 0.1322,
+          "leaves_out": 0.1682
+        }
+      },
+      "want": {
+        "kind": "largest_period",
+        "status": null,
+        "leaves_out": false
+      }
+    },
+    {
+      "id": 422,
+      "text": "On average, what do we spend on dining out per month this year, January to October, posted charges only?",
+      "got": {
+        "kind": "average_period",
+        "confidence": 0.9941,
+        "status": "posted",
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.5915,
+          "pending_only": 0.2787,
+          "leaves_out": 0.2062
+        }
+      },
+      "want": {
+        "kind": "average_period",
+        "status": "posted",
+        "leaves_out": false
+      }
+    },
+    {
+      "id": 423,
+      "text": "How much have we gotten back in refunds this year, all together?",
+      "got": {
+        "kind": "average_period",
+        "confidence": 0.7002,
+        "status": null,
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.199,
+          "pending_only": 0.1778,
+          "leaves_out": 0.0732
+        }
+      },
+      "want": {
+        "kind": "total",
+        "status": null,
+        "leaves_out": false
+      }
+    },
+    {
+      "id": 424,
+      "text": "What's our shopping spend this year once you net out the refunds?",
+      "got": {
+        "kind": "average_period",
+        "confidence": 0.6868,
+        "status": null,
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.3226,
+          "pending_only": 0.2203,
+          "leaves_out": 0.2114
+        }
+      },
+      "want": {
+        "kind": "total",
+        "status": null,
+        "leaves_out": false
+      }
+    },
+    {
+      "id": 425,
+      "text": "How many charges have no category at all, and how much do they add up to?",
+      "got": {
+        "kind": "count",
+        "confidence": 1.0,
+        "status": null,
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.2541,
+          "pending_only": 0.2821,
+          "leaves_out": 0.1712
+        }
+      },
+      "want": {
+        "kind": "other",
+        "status": null,
+        "leaves_out": false
+      }
+    },
+    {
+      "id": 426,
+      "text": "Across everything on record, which day of the week do we spend the most eating out? Posted charges only.",
+      "got": {
+        "kind": "average_item",
+        "confidence": 0.8948,
+        "status": "posted",
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.6286,
+          "pending_only": 0.4852,
+          "leaves_out": 0.2461
+        }
+      },
+      "want": {
+        "kind": "other",
+        "status": "posted",
+        "leaves_out": false
+      }
+    },
+    {
+      "id": 427,
+      "text": "In the first half of this year, did gas or eating out cost us more?",
+      "got": {
+        "kind": "compare",
+        "confidence": 0.9932,
+        "status": null,
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.2244,
+          "pending_only": 0.3637,
+          "leaves_out": 0.1625
+        }
+      },
+      "want": {
+        "kind": "compare",
+        "status": null,
+        "leaves_out": false
+      }
+    },
+    {
+      "id": 428,
+      "text": "How much more did groceries run us in May compared to April?",
+      "got": {
+        "kind": "compare",
+        "confidence": 1.0,
+        "status": null,
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.1908,
+          "pending_only": 0.2451,
+          "leaves_out": 0.1255
+        }
+      },
+      "want": {
+        "kind": "compare",
+        "status": null,
+        "leaves_out": false
+      }
+    },
+    {
+      "id": 429,
+      "text": "Leaving rent out, what did we spend last month? Only stuff that's posted.",
+      "got": {
+        "kind": "average_period",
+        "confidence": 0.8041,
+        "status": "posted",
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.6625,
+          "pending_only": 0.5486,
+          "leaves_out": 0.4416
+        }
+      },
+      "want": {
+        "kind": "total",
+        "status": "posted",
+        "leaves_out": true
+      }
+    },
+    {
+      "id": 430,
+      "text": "Not counting rent, which three places have we spent the most at this year?",
+      "got": {
+        "kind": "top_n",
+        "confidence": 0.9999,
+        "status": null,
+        "leaves_out": true,
+        "p": {
+          "posted_only": 0.3093,
+          "pending_only": 0.2385,
+          "leaves_out": 0.522
+        }
+      },
+      "want": {
+        "kind": "top_n",
+        "status": null,
+        "leaves_out": true
+      }
+    },
+    {
+      "id": 431,
+      "text": "Which months this year (January to October) did we not buy anything at Canadian Tire?",
+      "got": {
+        "kind": "count",
+        "confidence": 0.8801,
+        "status": null,
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.1434,
+          "pending_only": 0.1654,
+          "leaves_out": 0.1381
+        }
+      },
+      "want": {
+        "kind": "other",
+        "status": null,
+        "leaves_out": false
+      }
+    },
+    {
+      "id": 432,
+      "text": "What's our average Costco trip this year?",
+      "got": {
+        "kind": "average_period",
+        "confidence": 0.9641,
+        "status": null,
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.2477,
+          "pending_only": 0.1673,
+          "leaves_out": 0.1072
+        }
+      },
+      "want": {
+        "kind": "average_item",
+        "status": null,
+        "leaves_out": false
+      }
+    },
+    {
+      "id": 433,
+      "text": "Break down our gas spending month by month for the summer, June to August.",
+      "got": {
+        "kind": "per_period",
+        "confidence": 0.999,
+        "status": null,
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.1772,
+          "pending_only": 0.1856,
+          "leaves_out": 0.1306
+        }
+      },
+      "want": {
+        "kind": "per_period",
+        "status": null,
+        "leaves_out": false
+      }
+    },
+    {
+      "id": 434,
+      "text": "How much have we moved into savings so far this year?",
+      "got": {
+        "kind": "total",
+        "confidence": 0.706,
+        "status": null,
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.1688,
+          "pending_only": 0.1667,
+          "leaves_out": 0.151
+        }
+      },
+      "want": {
+        "kind": "total",
+        "status": null,
+        "leaves_out": false
+      }
+    },
+    {
+      "id": 435,
+      "text": "What's the total of everything still pending?",
+      "got": {
+        "kind": "other",
+        "confidence": 0.5432,
+        "status": "pending",
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.2742,
+          "pending_only": 0.6427,
+          "leaves_out": 0.2012
+        }
+      },
+      "want": {
+        "kind": "total",
+        "status": "pending",
+        "leaves_out": false
+      }
+    },
+    {
+      "id": 436,
+      "text": "How many months this year did groceries top $1,000? Include pending charges.",
+      "got": {
+        "kind": "count",
+        "confidence": 0.9766,
+        "status": "pending",
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.2681,
+          "pending_only": 0.6848,
+          "leaves_out": 0.1984
+        }
+      },
+      "want": {
+        "kind": "other",
+        "status": null,
+        "leaves_out": false
+      }
+    },
+    {
+      "id": 437,
+      "text": "After the refund came through, what did the Hilton Halifax stay end up costing us?",
+      "got": {
+        "kind": "average_item",
+        "confidence": 0.6907,
+        "status": null,
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.3087,
+          "pending_only": 0.1801,
+          "leaves_out": 0.1175
+        }
+      },
+      "want": {
+        "kind": "total",
+        "status": null,
+        "leaves_out": false
+      }
+    },
+    {
+      "id": 438,
+      "text": "What's our average monthly utilities bill this year, January through October?",
+      "got": {
+        "kind": "average_period",
+        "confidence": 0.6992,
+        "status": null,
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.3138,
+          "pending_only": 0.241,
+          "leaves_out": 0.1151
+        }
+      },
+      "want": {
+        "kind": "average_period",
+        "status": null,
+        "leaves_out": false
+      }
+    },
+    {
+      "id": 439,
+      "text": "Where did we go most often last month? Posted charges only.",
+      "got": {
+        "kind": "per_period",
+        "confidence": 0.4704,
+        "status": "posted",
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.6907,
+          "pending_only": 0.3982,
+          "leaves_out": 0.33
+        }
+      },
+      "want": {
+        "kind": "largest_group",
+        "status": "posted",
+        "leaves_out": false
+      }
+    },
+    {
+      "id": 440,
+      "text": "How much did we spend on weekends in September?",
+      "got": {
+        "kind": "per_period",
+        "confidence": 0.6908,
+        "status": null,
+        "leaves_out": false,
+        "p": {
+          "posted_only": 0.1162,
+          "pending_only": 0.1552,
+          "leaves_out": 0.1081
+        }
+      },
+      "want": {
+        "kind": "total",
+        "status": null,
+        "leaves_out": false
+      }
+    }
+  ]
+}
