@@ -17,6 +17,9 @@ jobs:
       # Use uv's own Python build. Otherwise uv takes the runner's system Python 3.12, whose patch
       # version changes whenever GitHub updates the runner image.
       UV_PYTHON_PREFERENCE: only-managed
+      # The database security tests skip when they cannot reach Postgres. Here that is a failure, so
+      # a green run means they ran.
+      REDOUBT_REQUIRE_DB: "1"
     steps:
       # Actions are pinned to a commit because a tag such as v7 can be moved to different code.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,6 +36,20 @@ jobs:
       - name: uv sync
         id: sync
         run: uv sync --locked
+
+      # Every password named in .env.example gets a random value that lasts as long as this job.
+      # A new role added to that file is picked up here without a change.
+      - name: generate database passwords
+        run: |
+          for name in $(grep -oE '^[A-Z_]+_PASSWORD' .env.example); do
+            echo "$name=$(openssl rand -hex 24)"
+          done > .env
+
+      # compose.yaml rather than a `services:` container: a service starts before the first step, so
+      # it could not use a password generated here, and this way CI and the Mac run the same Postgres
+      # setup. --wait returns once the health check passes, and fails if it never does.
+      - name: start Postgres
+        run: docker compose up --detach --wait --wait-timeout 60 postgres
 
       # GitHub stops a job at the first failed step. Each check below still runs after an earlier
       # check fails, so one push reports every problem. None of them run if the sync failed.
@@ -54,7 +71,8 @@ jobs:
         run: uv run --locked python web/build.py
 
       # -ra prints the reason for every skip. The golden tests skip here because the model files are
-      # absent, and the log should say so. It is also in pyproject.toml; repeated so CI keeps it.
+      # absent, and the log should say so. No database test should be in that list. -ra is also in
+      # pyproject.toml; repeated so CI keeps it.
       - name: pytest
         if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
         run: uv run --locked pytest -ra

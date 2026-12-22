@@ -84,7 +84,7 @@ You need an Apple Silicon Mac, [uv](https://docs.astral.sh/uv/), and a Docker ru
    uv run ruff check . && uv run ruff format --check . && uv run pyright
    ```
 
-   Database tests skip themselves, with a reason, if Postgres or `.env` is missing. Set `REDOUBT_REQUIRE_DB=1` to make that a failure instead, so a green run can't hide untested security checks.
+   Database tests skip themselves, with a reason, if Postgres or `.env` is missing. Set `REDOUBT_REQUIRE_DB=1` to make that a failure instead, so a green run can't hide untested security checks. CI sets it.
 
 ### The local model (optional for now)
 
