@@ -31,12 +31,6 @@ jobs:
           version: "0.12.3"
           enable-cache: true
 
-      # uv reads Python 3.12 from .python-version. --locked fails if uv.lock is out of date with
-      # pyproject.toml, where a plain sync would quietly re-resolve and test different versions.
-      - name: uv sync
-        id: sync
-        run: uv sync --locked
-
       # Every password named in .env.example gets a random value that lasts as long as this job.
       # A new role added to that file is picked up here without a change.
       - name: generate database passwords
@@ -51,28 +45,12 @@ jobs:
       - name: start Postgres
         run: docker compose up --detach --wait --wait-timeout 60 postgres
 
-      # GitHub stops a job at the first failed step. Each check below still runs after an earlier
-      # check fails, so one push reports every problem. None of them run if the sync failed.
-      - name: ruff check
-        if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
-        run: uv run --locked ruff check --output-format=github .
-
-      - name: ruff format --check
-        if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
-        run: uv run --locked ruff format --check .
-
-      - name: pyright
-        if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
-        run: uv run --locked pyright
-
-      # Uses the Node inside pyright[nodejs]. Also type-checks the page.
-      - name: build the web page
-        if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
-        run: uv run --locked python web/build.py
-
-      # -ra prints the reason for every skip. The golden tests skip here because the model files are
-      # absent, and the log should say so. No database test should be in that list. -ra is also in
-      # pyproject.toml; repeated so CI keeps it.
-      - name: pytest
-        if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
-        run: uv run --locked pytest -ra
+      # One script, also used on the Mac and by Claude's Stop hook. It runs every check even after one
+      # fails, and lists the failures at the end of the log. The golden tests skip here because the
+      # model files are absent; no database test should be in the list of skips.
+      - name: scripts/check.sh
+        # Also run when Postgres did not start, so that problem does not hide the others.
+        if: ${{ !cancelled() }}
+        env:
+          RUFF_OUTPUT_FORMAT: github   # shows lint errors on the lines of the pull request
+        run: scripts/check.sh

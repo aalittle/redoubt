@@ -10,9 +10,7 @@ Closes #<!-- issue number -->
 
 ## How it was verified
 
-- [ ] `uv run ruff check . && uv run ruff format --check .`
-- [ ] `uv run pyright`
-- [ ] `uv run pytest`
+- [ ] `scripts/check.sh`
 <!-- Plus anything run by hand, with results. -->
 
 ## Adversarial review
