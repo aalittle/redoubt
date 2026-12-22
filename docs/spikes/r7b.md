@@ -372,7 +372,7 @@ Merchant and period lookups held up on wording they had never seen. The failures
 
 ## Seventh measurement: a local classifier for reading the question (issue #59)
 
-**Result: no-go for both arms.** Laya read the kind of answer worse than the #57 setup. R7B, made to pick an option instead of writing prose, matched the #57 setup on the kind of answer but read qualifiers into almost every question. Neither meets the bar.
+**Result: no-go for both arms.** Both read the kind of answer worse than always answering "total". Laya came close on qualifiers but made false readings; R7B read a qualifier into almost every question. Neither meets the bar.
 
 **Why this was tested.** #57 showed that code looks up names and months reliably, but that two parts of reading a question failed: the kind of answer wanted (total, count, average per month, top few, and so on), and qualifiers such as "posted charges only" or "leaving rent out". Both are classification tasks, so a model built for choosing between options might do them better.
 
@@ -381,34 +381,37 @@ Merchant and period lookups held up on wording they had never seen. The failures
 - **R7B, scoring options.** Instead of letting R7B write a reply, each option is scored by how likely R7B is to give it as its whole reply, and the likeliest wins. That removes the format problem from #57, where R7B often answered in prose. The yes/no qualifier questions use contextual calibration (the model's lean towards "yes" on an empty question is subtracted), which cut false readings on the known questions from 47 to 14.
 
 **How it was run.**
-- Both arms use the same 13 options with the #57 descriptions, so R7B sees exactly what it saw in #57.
+- Both arms use the same 13 options with the #57 descriptions. R7B's kind prompt is the one #57 sent to it (after the fix below).
 - Tuning used only the 42 known questions. A longer set of descriptions scored worse for Laya (24 of 42 against 27) and was dropped; nothing else was changed.
-- The setup was frozen and committed (615ee24) before either model saw the 40 held-out questions. Each arm ran once.
+- The setup was frozen and committed (615ee24) before either model saw the 40 held-out questions. Laya ran once. R7B ran twice: see "The R7B prompt bug" below.
+- The issue also listed a "pending included" qualifier. It has no field in the expected readings, so it was not asked; reading it as "pending only" counts as a false reading, as the bar comment says.
+- The tuning numbers in this section come from the run logs; tune mode saves no results file.
 - Scored against the expected readings written blind for #57 (`holdout4_readings.py`). A qualifier counts as read when its probability is above 0.5. The bar's "8 qualifiers" turned out to be 7 in the expected readings (5 posted or pending, 2 left-out categories); it was applied as 6 of 7, recorded on the issue before the run.
 - Results: `r7b-results-6-laya-laya.json`, `r7b-results-6-laya-r7b.json`.
 
 | 40 held-out questions | Kind of answer right | Qualifiers caught (of 7) | False qualifier readings | Seconds per question |
 |---|---|---|---|---|
 | Bar | 32 or more | 6 or more | 1 or fewer | |
+| Always answer "total" (22 of the 40 are totals) | 22 | | | |
 | #57: word rules, R7B reply when no rule fires | 26 | 2 | 1 | |
 | Laya | 17 | 6 | 5 | 0.4 |
-| R7B scoring options | 26 | 7 | 20 | 5.5 |
+| R7B scoring options | 18 | 7 | 45 | 19 |
 
 **Confidence.** Each arm's answers were split at its own median confidence (the split was in the frozen code):
 
 | | Kind right, more confident half | Kind right, less confident half |
 |---|---|---|
 | Laya | 13 of 20 | 4 of 20 |
-| R7B scoring options | 19 of 20 | 7 of 20 |
+| R7B scoring options | 13 of 20 | 5 of 20 |
 
 **What went wrong.**
 - **Laya reads any period as "one total per period".** Of its 23 misses, 9 are plain totals with a period ("last month", "over the summer", "last year") labelled `per_period`, 5 of them with confidence above 0.8. It was also very sensitive to wording: a few words added to each description moved it 3 questions on the known set.
-- **Laya's qualifiers are close but not clean.** It caught 6 of 7 but made 5 false readings, mostly "posted only" on questions that never say it.
-- **R7B leans on "total"**, which is right for most of these questions but misses compares, top few and largest month. Its qualifier answers are unusable: even after calibration it made 20 false readings across 14 of the 40 questions.
+- **Laya's qualifiers are close but not clean.** It caught 6 of 7 but made 5 false readings: 3 "posted only" on questions that never say it, and 2 "pending only" on questions that say pending charges are included. Its probabilities barely separate the cases: its one left-out catch (Q430) was at 0.52, and a false "posted only" scored 0.66, level with true ones at 0.59 to 0.69.
+- **R7B leans on "average per month"** (14 of its 40 picks), the same lean it showed as a labeller in #57. Its qualifier answers are unusable: even after calibration it made 45 false readings across 33 of the 40 questions, so its 7 of 7 catches mean nothing.
 
 **What it means.**
-- A general decision model is not enough on its own. Laya, zero-shot, did worse than a handful of word rules on this task. Its authors' own numbers say the base model needs fine-tuning for a new task, and a fine-tune needs far more labelled questions than the 82 we have.
-- R7B's ranking is more useful than its replies. Forced to pick, R7B matched the #57 setup (26 of 40), and when its pick was clearly ahead of the others it was right 19 times in 20. That is a possible signal for when to answer and when to ask the person, worth testing on fresh questions. On 20 questions it is not proof.
+- A general decision model is not enough on its own. Laya, zero-shot, did worse than always answering "total" on this task. Fine-tuning it on our own questions is the obvious next step for Laya, but we have 82 labelled questions, and whether that is enough is untested.
+- R7B does not know which kind of answer is wanted; #57's low score was not only a format problem. Forced to pick from the options, it did worse (18) than when it wrote a reply and word rules covered most questions (26).
 - Qualifiers remain unsolved by every method tried. The plain option is to show the reading to the person ("posted charges only: no") and let them correct it.
 
 **Limits.**
@@ -416,7 +419,10 @@ Merchant and period lookups held up on wording they had never seen. The failures
 - I had seen these 40 questions and every #57 miss. The setup was frozen on the 42 known questions first, but these 40 are weaker evidence than a fresh set.
 - The expected readings come from one agent; three are judgement calls (Q425, Q434, Q436).
 - Laya ran on CPU in float32; its authors trained it in bfloat16 on GPU. Results on GPU could differ slightly.
-- R7B option scoring sums log-probabilities over each option's tokens, which favours short options; `total` is one of the shortest.
+- R7B option scoring sums log-probabilities over each option's tokens. Four options are 2 tokens and the rest 4, but the extra tokens are near-certain, so length explains little.
+- Calibration used a single content-free input ("N/A"); the method's authors average several.
+
+**The R7B prompt bug.** The fresh reviewer found that the first R7B run used the wrong prompt: the default chat template instead of #57's, the reply opener `<|START_RESPONSE|>` twice, and no beginning-of-text token. That run scored 26 on the kind of answer, 20 false qualifier readings, and was right 19 times in 20 in its more confident half. Most of that was the majority class: it answered "total" 28 times, and 22 of the 40 questions are totals. The prompt was rebuilt to match #57 exactly, with a test that compares it with what #57 sent (ff2f12d), checked on the 42 known questions (16 of 42; nothing was changed in response), and the held-out set run a second time. Only the corrected run is reported above. The first is kept as `r7b-results-6-laya-r7b-bad-prompt.json`. Running the held-out set twice is a departure from the method; the fix was mechanical and did not use the first run's results, and the second run scored lower.
 
 ## Limits of this measurement
 
