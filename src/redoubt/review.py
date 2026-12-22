@@ -31,12 +31,14 @@ type Commands = argparse._SubParsersAction[argparse.ArgumentParser]  # pyright: 
 
 
 # Letters that draw as blank space, so a value could look empty. Shown as escapes instead.
+LONG_PAYLOAD = 1000  # characters
 _BLANK_LETTERS = "\u115f\u1160\u2800\u3164\uffa0"
 
 
 def add_review_commands(commands: Commands) -> None:
     listing = commands.add_parser("proposals", help="list the changes waiting for a decision")
     listing.set_defaults(handler=run_proposals)
+    listing.add_argument("--full", action="store_true", help="show long payloads in full")
     for name, text, handler in (
         ("approve", "apply proposed changes (owners only, for household data)", run_approve),
         ("reject", "close proposed changes without applying them", run_reject),
@@ -92,7 +94,9 @@ def _field(label: str, value: object) -> list[str]:
     return [*lines, line]
 
 
-def card(proposal: PendingProposal) -> list[str]:
+def card(proposal: PendingProposal, full: bool = False) -> list[str]:
+    """A long payload that has a summary is left out unless asked for. The summary is the pack's
+    code reading the same payload, not anyone's claim about it."""
     rows = "not stated" if proposal.affected_rows is None else proposal.affected_rows
     author = "written by the model, not checked" if proposal.by_model else "written by Redoubt"
     lines = [
@@ -104,22 +108,28 @@ def card(proposal: PendingProposal) -> list[str]:
         f"  Expires: {proposal.expires_at.astimezone():%Y-%m-%d %H:%M}",
         "  What would be applied:",
     ]
-    for name, value in proposal.payload.items():
-        lines += _field(f"  {one_line(name)}", value)
+    for label, text in proposal.summary:
+        lines += _field(f"  {one_line(label)}", text)
+    long = len(json.dumps(proposal.payload)) > LONG_PAYLOAD
+    if proposal.summary and long and not full:
+        lines.append("    (the exact payload is long: see it with `redoubt proposals --full`)")
+    else:
+        for name, value in proposal.payload.items():
+            lines += _field(f"  {one_line(name)}", value)
     return [*lines, *_field(f"Reason ({author})", proposal.reason)]
 
 
 def run_proposals(args: argparse.Namespace) -> int:
-    return _with_errors(lambda: _show_pending(args.member, sys.stdout))
+    return _with_errors(lambda: _show_pending(args.member, args.full, sys.stdout))
 
 
-def _show_pending(member_name: str | None, out: TextIO) -> int:
+def _show_pending(member_name: str | None, full: bool, out: TextIO) -> int:
     kinds = installed_kinds()
     with load_settings().connect(APP_ROLE, autocommit=True) as conn:
         member = find_member(conn, member_name)
         pending = list_pending(conn, kinds, member.id)
     for proposal in pending:
-        print("\n".join(card(proposal)) + "\n", file=out)
+        print("\n".join(card(proposal, full)) + "\n", file=out)
     print(f"{len(pending)} waiting for a decision", file=out)
     return 0
 

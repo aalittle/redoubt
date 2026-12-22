@@ -24,6 +24,11 @@ redoubt = "redoubt.cli:main"
 generate = "household_finance.generator.command:configure"
 demo-load = "household_finance.demo:configure"
 import = "household_finance.importer:configure"
+category = "household_finance.categorize:configure_category"
+rule = "household_finance.categorize:configure_rule"
+categorize = "household_finance.categorize:configure_categorize"
+suggestions = "household_finance.categorize:configure_suggestions"
+correct = "household_finance.categorize:configure_correct"
 
 # How the harness finds packs without importing them by name. See src/redoubt/db/packs.py.
 [project.entry-points."redoubt.packs"]

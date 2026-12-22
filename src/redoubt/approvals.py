@@ -84,6 +84,9 @@ class ProposalKind[PayloadT: BaseModel]:
     payload_model: type[PayloadT]
     scope: Scope
     apply: Callable[[Connection, ApplyContext, PayloadT], Sequence[Change]]
+    # Plain (label, value) lines for the card, worked out from the payload and the data as it is
+    # now. For a payload that is only ids, such as 400 transactions. Reads only.
+    describe: Callable[[Connection, PayloadT], Sequence[tuple[str, str]]] | None = None
 
     def __post_init__(self) -> None:
         # Type hints are not checked at run time. An unknown scope must not fall through a rule.
@@ -114,6 +117,7 @@ class PendingProposal:
     affected_rows: int | None
     created_at: datetime
     expires_at: datetime
+    summary: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -256,8 +260,21 @@ def list_pending(conn: Connection, kinds: Kinds, member: UUID) -> list[PendingPr
     for row in rows:
         kind = kinds.get(row[1])
         if row[10] == member or (kind is not None and kind.scope == "household"):
-            visible.append(PendingProposal(*row[:10]))
+            summary = _summary(conn, kind, row[2])
+            visible.append(PendingProposal(*row[:10], summary=summary))
     return visible
+
+
+def _summary(
+    conn: Connection, kind: ProposalKind[Any] | None, payload: dict[str, Any]
+) -> tuple[tuple[str, str], ...]:
+    if kind is None or kind.describe is None:
+        return ()
+    try:
+        checked = kind.payload_model.model_validate(payload)
+    except ValueError:  # the pack changed since; approving will refuse it, so just show the payload
+        return ()
+    return tuple(kind.describe(conn, checked))
 
 
 def approve(
