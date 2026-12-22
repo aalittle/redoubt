@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Literal, get_args
 
 from redoubt.providers.base import Route
+from redoubt.reading import Reader
 from redoubt.tools import Tool
 
 AnyTool = Tool[Any]
@@ -54,6 +55,9 @@ class AgentSpec:
     budget: BudgetCaps = field(default_factory=BudgetCaps)
     evals: str | None = None
     temperature: float = 0.3  # the spike measured spend questions at 0
+    # Reads the question in code before any model, and builds the SQL from that reading. When
+    # set, `redoubt ask` uses it unless the person asks for model-written SQL. ADR 0012.
+    reader: Reader | None = None
 
 
 @dataclass(frozen=True)

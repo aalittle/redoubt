@@ -1,0 +1,954 @@
+"""Read a spending question in code, and build its SQL from the reading alone.
+
+Ported from the spike (#57, spikes/r7b/reading.py and route57.py) and extended with a measure
+(spending, refunds, income), a minimum amount, and explicit fields for how many and how to group.
+The spike found code reads names and months reliably, and goes wrong on the kind of answer and on
+qualifiers. So every field is shown to the person, defaults included, and they can correct it.
+
+Nothing here guesses a name or a period. What the reader can't read goes into `missing`, and the
+question is declined with the reading so far. The one default is the kind of answer: "total" when
+no words say otherwise, marked as a default so the person can see it was assumed.
+
+The SQL is built from the `FinanceReading` fields and nothing else: no text from the question
+reaches it. Values come from the database's own names or from checked corrections, and are
+quoted. It still runs only as the read role, through query isolation (rule 3 in CLAUDE.md).
+"""
+
+import re
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field, replace
+from datetime import date
+from decimal import Decimal, InvalidOperation
+from typing import Literal, get_args
+
+from redoubt.reading import CorrectionError, Reading, ReadingField, Source
+from redoubt.tools import ToolResult
+
+Kind = Literal[
+    "total",
+    "count",
+    "average_item",
+    "average_period",
+    "largest_item",
+    "smallest_item",
+    "top_n",
+    "largest_group",
+    "largest_period",
+    "per_period",
+    "per_group",
+]
+Measure = Literal["spend", "refunds", "income"]
+Status = Literal["posted", "pending"]
+GroupBy = Literal["category", "merchant", "month", "quarter"]
+
+KIND_HELP: dict[str, str] = {
+    "total": "one total",
+    "count": "how many",
+    "average_item": "average of one purchase",
+    "average_period": "average per month",
+    "largest_item": "the single biggest purchase",
+    "smallest_item": "the single smallest purchase",
+    "top_n": "the top few, by money",
+    "largest_group": "which one category or merchant had the most",
+    "largest_period": "which one month or quarter had the most",
+    "per_period": "one total per month or quarter",
+    "per_group": "one total per category or merchant",
+}
+MEASURE_HELP = {
+    "spend": "spending (purchases minus refunds)",
+    "refunds": "refunds (money in that is not income or a transfer)",
+    "income": "income",
+}
+GROUPED: frozenset[str] = frozenset({"top_n", "largest_group", "per_group"})
+BY_PERIOD: frozenset[str] = frozenset({"per_period", "largest_period"})
+MAX_N = 50
+MAX_AMOUNT = Decimal("1000000000")
+
+FIELD_HELP: dict[str, str] = {
+    "kind": " | ".join(get_args(Kind)),
+    "measure": " | ".join(get_args(Measure)),
+    "categories": "comma-separated category names, or 'any'",
+    "merchants": "comma-separated merchant names, or 'any'",
+    "accounts": "comma-separated account names, or 'any'",
+    "months": "YYYY-MM..YYYY-MM, a comma-separated list of YYYY-MM, or 'all'",
+    "status": "posted | pending | any",
+    "excluded_categories": "comma-separated category names, or 'none'",
+    "excluded_merchants": "comma-separated merchant names, or 'none'",
+    "min_amount": "a number (only purchases over it), or 'none'",
+    "n": f"how many to list, 1 to {MAX_N}",
+    "group_by": " | ".join(get_args(GroupBy)),
+}
+
+# ---- vocabulary --------------------------------------------------------------------------------
+
+CATEGORY_WORDS: dict[str, tuple[str, ...]] = {
+    "Dining": (
+        "dining",
+        "eat out",
+        "eating out",
+        "ate out",
+        "restaurant",
+        "restaurants",
+        "takeout",
+        "food out",
+    ),
+    "Gas": ("gas", "fuel", "fill up", "filled up", "fill-up", "fill-ups", "fill ups"),
+    "Groceries": ("groceries", "grocery", "food shopping"),
+    "Health": ("health", "pharmacy", "drugstore", "drug store"),
+    "Rent": ("rent",),
+    "Shopping": ("shopping",),
+    "Subscriptions": ("subscriptions", "subscription", "streaming"),
+    "Transfer": ("transfer", "transfers"),
+    "Travel": ("travel", "flights"),  # not "trip": a Costco trip is not travel
+    "Utilities": ("utilities", "utility"),
+}
+MERCHANT_WORDS: dict[str, tuple[str, ...]] = {
+    "tim hortons": ("tim's", "tims", "timmies", "tim hortons"),
+    "ns power": ("power bill", "power bills", "nova scotia power", "ns power"),
+    "amazon.ca": ("amazon",),
+    "costco whse": ("costco",),
+    "shoppers drug mart": ("shoppers",),
+}
+STOPWORDS = frozenset(
+    {
+        "the",
+        "from",
+        "into",
+        "savings",
+        "chequing",
+        "you",
+        "with",
+        "your",
+        "transfer",
+        "payment",
+        "thank",
+        "visa",
+        "unknown",
+        "vendor",
+        "property",
+        "mgmt",
+        "whse",
+        "drug",
+        "mart",
+        "internet",
+        "acme",
+        "payroll",
+    }
+)
+
+
+def merchant_key(description: str) -> str:
+    """'STARBUCKS #7781' -> 'starbucks', 'SOBEYS #412 REFUND' -> 'sobeys'."""
+    text = re.sub(r"\s+REFUND$", "", description, flags=re.IGNORECASE)
+    text = re.sub(r"\s+\S*\d\S*$", "", text)
+    return text.strip().lower()
+
+
+@dataclass(frozen=True)
+class Vocabulary:
+    """Names from the database, and the pack's words for them."""
+
+    merchants: dict[str, tuple[str, ...]]  # merchant key -> its raw descriptions
+    categories: tuple[str, ...]
+    accounts: tuple[str, ...]
+
+    @classmethod
+    def from_names(
+        cls, descriptions: list[str], categories: list[str], accounts: list[str]
+    ) -> "Vocabulary":
+        merchants: dict[str, list[str]] = {}
+        for description in descriptions:
+            merchants.setdefault(merchant_key(description), []).append(description)
+        return cls(
+            merchants={key: tuple(sorted(names)) for key, names in sorted(merchants.items())},
+            categories=tuple(sorted(categories)),
+            accounts=tuple(sorted(accounts)),
+        )
+
+
+# ---- the reading -------------------------------------------------------------------------------
+
+
+@dataclass
+class FinanceReading:
+    kind: str = "total"
+    measure: str = "spend"
+    categories: list[str] = field(default_factory=lambda: [])
+    merchants: list[str] = field(default_factory=lambda: [])  # merchant keys
+    accounts: list[str] = field(default_factory=lambda: [])
+    months: list[str] | None = None  # 'YYYY-MM'; None means all dates
+    status: str | None = None  # None means posted and pending
+    excluded_categories: list[str] = field(default_factory=lambda: [])
+    excluded_merchants: list[str] = field(default_factory=lambda: [])
+    min_amount: Decimal | None = None
+    n: int | None = None
+    group_by: str | None = None
+    period_text: str = ""  # the question's words for the period, shown next to the months
+    sources: dict[str, Source] = field(default_factory=lambda: {})
+    # Reasons not to answer, each tied to the field that would clear it, or to "" when only a
+    # correction of any field (the person confirming the reading) clears it.
+    problems: list[tuple[str, str]] = field(default_factory=lambda: [])
+
+
+MONTHS = {
+    name: number
+    for number, names in enumerate(
+        [
+            ("january", "jan"),
+            ("february", "feb"),
+            ("march", "mar"),
+            ("april", "apr"),
+            ("may",),
+            ("june", "jun"),
+            ("july", "jul"),
+            ("august", "aug"),
+            ("september", "sept", "sep"),
+            ("october", "oct"),
+            ("november", "nov"),
+            ("december", "dec"),
+        ],
+        start=1,
+    )
+    for name in names
+}
+MONTH_WORD = r"(?:" + "|".join(sorted(MONTHS, key=len, reverse=True)) + r")"
+NUMBERS = {
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "ten": 10,
+    "twelve": 12,
+}
+ORDINALS = {"first": 1, "second": 2, "third": 3, "fourth": 4}
+UNREAD_PERIODS = re.compile(
+    r"\b(since|recently|lately|week|weekend|holidays?|christmas|spring|fall|autumn|winter|"
+    r"yesterday|today|tonight|past few|couple of months)\b"
+)
+
+
+def _months_between(start: tuple[int, int], end: tuple[int, int]) -> list[str]:
+    y, m = start
+    out: list[str] = []
+    while (y, m) <= end:
+        out.append(f"{y:04d}-{m:02d}")
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    return out
+
+
+def _back(today: date, months: int) -> tuple[int, int]:
+    index = today.year * 12 + (today.month - 1) - months
+    return index // 12, index % 12 + 1
+
+
+def _year_of(month: int, text: str, today: date) -> int:
+    """A month named without a year is the most recent one, today's month included."""
+    found = re.search(r"\b(20\d\d)\b", text)
+    if found:
+        return int(found.group(1))
+    if "last year" in text:
+        return today.year - 1
+    return today.year if month <= today.month else today.year - 1
+
+
+def read_period(question: str, today: date) -> tuple[list[str] | None, str, str | None]:
+    """(months, the words that named them, a reason the period could not be read)."""
+    q = question.lower()
+    last_full = _back(today, 1)
+    year_match = re.search(r"\b(20\d\d)\b", q)
+
+    def year_months(year: int) -> list[str]:
+        end = last_full if year == today.year else (year, 12)
+        return _months_between((year, 1), end)
+
+    if m := re.search(r"\b(?:q([1-4])|(first|second|third|fourth) quarter)\b", q):
+        quarter = int(m.group(1)) if m.group(1) else ORDINALS[m.group(2)]
+        if year_match:
+            year = int(year_match.group(1))
+        else:
+            year = today.year - 1 if "last year" in q else today.year
+        start = (quarter - 1) * 3 + 1
+        return _months_between((year, start), (year, start + 2)), m.group(0), None
+    if m := re.search(r"\b(first|second) half\b", q):
+        year = int(year_match.group(1)) if year_match else today.year
+        if not year_match and "last year" in q:
+            year = today.year - 1
+        start = 1 if m.group(1) == "first" else 7
+        return _months_between((year, start), (year, start + 5)), m.group(0), None
+    if listed := re.search(rf"({MONTH_WORD}),\s*({MONTH_WORD}),?\s*and\s*({MONTH_WORD})", q):
+        names = [MONTHS[listed.group(i)] for i in (1, 2, 3)]
+        year = _year_of(names[-1], q, today)
+        return [f"{year:04d}-{n:02d}" for n in names], listed.group(0), None
+    if m := re.search(
+        rf"\b({MONTH_WORD})\s+(20\d\d)\s*(?:to|through|thru|until|-)\s*({MONTH_WORD})\s+(20\d\d)\b",
+        q,
+    ):
+        first = (int(m.group(2)), MONTHS[m.group(1)])
+        last = (int(m.group(4)), MONTHS[m.group(3)])
+        if first > last:
+            return None, "", f"the period '{m.group(0)}' ends before it starts"
+        return _months_between(first, last), m.group(0), None
+    if m := re.search(
+        rf"\b(from |between )?({MONTH_WORD})\s*(to|through|thru|until|and|-)\s*({MONTH_WORD})\b", q
+    ):
+        first, last = MONTHS[m.group(2)], MONTHS[m.group(4)]
+        year = _year_of(last, q, today)
+        # 'November to February' crosses the new year: it starts the year before it ends.
+        start_year = year - 1 if first > last else year
+        if m.group(3) == "and" and not m.group(1):  # 'August and September': just those two
+            return (
+                sorted({f"{start_year:04d}-{first:02d}", f"{year:04d}-{last:02d}"}),
+                m.group(0),
+                None,
+            )
+        return _months_between((start_year, first), (year, last)), m.group(0), None
+    if m := re.search(
+        rf"\b(?:up )?(?:through|thru|until|up to)(?: the end of)? ({MONTH_WORD})\b", q
+    ):
+        last = MONTHS[m.group(1)]
+        year = _year_of(last, q, today)
+        return _months_between((year, 1), (year, last)), m.group(0), None
+    if m := re.search(
+        r"\b(?:last|past|previous) (\d+|one|two|three|four|five|six|twelve) months\b", q
+    ):
+        n = int(m.group(1)) if m.group(1).isdigit() else NUMBERS[m.group(1)]
+        return _months_between(_back(today, n), last_full), m.group(0), None
+    # 'last year' alone is the previous calendar year (below); 'the last year' is 12 months.
+    rolling = re.search(r"\b(?:the )?(?:past|last) (?:12 months|twelve months|year)\b", q)
+    if rolling and not (
+        "last year" in rolling.group(0) and "the last year" not in q and "past year" not in q
+    ):
+        return _months_between(_back(today, 12), last_full), rolling.group(0), None
+    if m := re.search(r"\b(?:last|previous|this past) month\b", q):
+        return _months_between(last_full, last_full), m.group(0), None
+    if m := re.search(r"\bthis month\b", q):
+        return [f"{today.year:04d}-{today.month:02d}"], m.group(0), None
+    if m := re.search(r"\b(?:the |this )?summer\b", q):
+        return _months_between((today.year, 6), (today.year, 8)), m.group(0), None
+    mentions = [
+        (MONTHS[w], y)
+        for w, y in re.findall(rf"\b({MONTH_WORD})(?:\s+(20\d\d))?\b", q)
+        if w != "may" or y or re.search(r"\bin may\b", q)
+    ]
+    if len({month for month, _ in mentions}) > 1:
+        found = sorted(
+            {
+                f"{int(y) if y else _year_of(month, q, today):04d}-{month:02d}"
+                for month, y in mentions
+            }
+        )
+        return found, "", None
+    if m := re.search(rf"\b(?:this past |last |in )?({MONTH_WORD})(?:\s+(20\d\d))?\b", q):
+        # 'may' is also a verb: only read it as a month next to 'in' or a year.
+        word = m.group(1)
+        if word != "may" or m.group(2) or re.search(r"\bin may\b", q):
+            month = MONTHS[word]
+            year = int(m.group(2)) if m.group(2) else _year_of(month, q, today)
+            return [f"{year:04d}-{month:02d}"], m.group(0), None
+    if m := re.search(r"\blast year\b", q):
+        return year_months(today.year - 1), m.group(0), None
+    if m := re.search(r"\b(?:so far )?this year\b|\byear to date\b|\bso far\b", q):
+        return year_months(today.year), m.group(0), None
+    if year_match:
+        return year_months(int(year_match.group(1))), year_match.group(0), None
+    if m := UNREAD_PERIODS.search(q):
+        return None, "", f"could not read the period '{m.group(0)}'"
+    return None, "", None
+
+
+def _has(phrase: str, text: str) -> bool:
+    return re.search(rf"(?<![a-z]){re.escape(phrase)}(?![a-z])", text) is not None
+
+
+EXCLUDE = re.compile(
+    r"(?:not counting|leaving out|leave out|leaving aside|excluding|except(?: for)?|"
+    r"but not(?: at)?|not at|"
+    r"other than|apart from|aside from|outside of|without|ignoring|minus)\s+([a-z' ]+?)"
+    r"(?=[,.?;]|$| and | or | in | for | this| last| during)"
+)
+EXCLUDE_AFTER = re.compile(
+    r"\b([a-z]+) (?:aside|excluded|not included)\b|\bleav(?:e|ing) ([a-z']+(?: [a-z']+)?) out\b"
+)
+
+
+def _read_names(question: str, vocab: Vocabulary, reading: FinanceReading) -> None:
+    q = question.lower()
+    excluded = " ".join(m.group(1) for m in EXCLUDE.finditer(q))
+    excluded += " " + " ".join(m.group(1) or m.group(2) for m in EXCLUDE_AFTER.finditer(q))
+
+    for account in vocab.accounts:
+        if _has(account.lower(), q):
+            reading.accounts.append(account)
+            q = q.replace(account.lower(), " ")
+
+    for category in vocab.categories:
+        for word in (category.lower(), *CATEGORY_WORDS.get(category, ())):
+            if _has(word, excluded):
+                reading.excluded_categories.append(category)
+                break
+            if _has(word, q):
+                reading.categories.append(category)
+                break
+
+    for key in vocab.merchants:
+        names = [key, *MERCHANT_WORDS.get(key, ())]
+        main = next(
+            (
+                w
+                for w in re.findall(r"[a-z0-9']+", key)
+                if w not in STOPWORDS and len(w) >= 4 and w.isalpha()
+            ),
+            None,
+        )
+        if main:
+            names.append(main)
+        for name in names:
+            if _has(name, excluded):
+                reading.excluded_merchants.append(key)
+                break
+            if _has(name, q):
+                reading.merchants.append(key)
+                break
+
+
+def _read_status(q: str) -> str | None:
+    # "counting the one that's still pending" means both, so this comes first.
+    if re.search(
+        r"\b(includ\w*|count\w*|with)\b[a-z ']{0,25}\bpending\b|\bpending\b[a-z ']{0,15}"
+        r"\b(too|as well|included|also)\b",
+        q,
+    ):
+        return None
+    if re.search(
+        r"\bstill pending\b|\bonly pending\b|\bpending only\b|\bare pending\b|"
+        r"\b(?:my|the|all) pending\b",
+        q,
+    ):
+        return "pending"
+    if re.search(
+        r"\b(posted only|only posted|only (?:the )?(?:posted|cleared)|cleared only|not pending|"
+        r"excluding pending|leave out pending|leaving out (?:anything )?pending|"
+        r"ignore pending|ignoring pending|without (?:the )?pending|already posted|have posted|"
+        r"has posted|that posted|posted (?:charges |transactions |ones |stuff )?only|"
+        r"only (?:count )?(?:the )?posted|(?:that's|thats|that is|is) posted)\b",
+        q,
+    ):
+        return "posted"
+    return None
+
+
+MIN_AMOUNT = re.compile(
+    r"\b(?:over|more than|above|at least|bigger than|larger than|greater than)\s*\$\s*"
+    r"(\d[\d,]*(?:\.\d\d)?)|\b(?:over|more than|above|bigger than|larger than|greater than)\s+"
+    r"(\d[\d,]*(?:\.\d\d)?)\s*(?:dollars|bucks)?\b"
+)
+REFUND_WORDS = re.compile(r"\b(refunds?|refunded|got back|money back|returns?)\b")
+# Refunds named only to say they are taken off spending: the measure stays spending.
+NET_OF_REFUNDS = re.compile(
+    r"\b(net|after|once|taken off|take|minus|not counting|leave out|leaving out|excluding|"
+    r"without|less|ignoring)\b[a-z ,']{0,30}\brefunds?\b|\brefunds?\b[a-z ,']{0,25}"
+    r"\b(came|come|taken off|off|out|are not|aren't|excluded)\b"
+)
+INCOME_WORDS = re.compile(
+    r"\b(income|earn|earned|earnings|paycheques?|paychecks?|salary|got paid|paid me)\b"
+)
+# Words that mean the reading can't express the question. Cleared only by a correction: then the
+# person has seen the reading and said it is what they meant.
+BLOCKERS = re.compile(
+    r"\b(transfers?|transferred|move|moved|difference|day of the week|weekday|weekdays|"
+    r"no category|uncategori[sz]ed|percent|percentage|net savings|net income|saved|"
+    r"under \$|less than \$|below \$|"
+    r"compared?|vs|versus|or more|each time|every time|most often|weekends?|left my|came in|"
+    r"went out|how many months|which months|what months|months did|day of week|"
+    r"don't have a category|without a category|have no category)\b"
+)
+ALL_SPENDING = re.compile(
+    r"\b(total spending|all (?:my )?spending|my spending|spending in total|everything|overall|"
+    r"spend in total|spent in total|total spend|in total|all purchases|purchases|altogether|"
+    r"everything|all of it|all in|transactions|charges|single purchase)\b"
+)
+
+# Words that settle the kind of answer. Checked in order; first match wins. From the spike.
+KIND_RULES: list[tuple[str, str]] = [
+    (
+        r"\bhow much (?:more|less)\b|\b(?:more|less)\b.*\bthan\b|\b(more|less) (?:at|on)\b|"
+        r"\bor at\b|\bdifference\b|\bcompared?\b|\bvs\b|\bor\b[a-z ']{1,30}\b(?:cost|spend|spent)\b"
+        r"[a-z ']{0,10}\bmore\b",
+        "compare",
+    ),
+    (
+        r"\btop (\d+|two|three|four|five|ten)\b|\b(\d+|two|three|four|five|ten) "
+        r"(?:biggest|largest|top|most|highest)\b|\bwhich (\d+|two|three|four|five|ten) "
+        r"(?:merchants|places|stores|shops|categories)\b",
+        "top_n",
+    ),
+    (r"\bhow many\b|\bhow often\b|\bnumber of\b|\bcount of\b", "count"),
+    (
+        r"\b(average|typical|on average|per month|a month|each month on average)\b.*\b(month)\b|"
+        r"\b(?:a|per|each) month\b.*\baverage\b|\baverage per month\b|\btypical month\b|"
+        r"\bmonthly average\b|\baverage monthly\b",
+        "average_period",
+    ),
+    (r"\baverage\b|\btypical\b|\busual\b", "average_item"),
+    (
+        r"\b(?:for )?each (?:month|quarter)\b|\bby (?:month|quarter)\b|\bmonth by month\b|"
+        r"\bper (?:month|quarter)\b|\bmonthly totals\b",
+        "per_period",
+    ),
+    (
+        r"\b(?:for )?each (?:category|merchant|store)\b|\bby (?:category|merchant|store)\b|"
+        r"\bper (?:category|merchant|store)\b|\bbreak(?:down| down)\b",
+        "per_group",
+    ),
+    (
+        r"\bwhich month\b|\bwhat month\b|\bhighest month(?:ly)?\b|\bbiggest month\b|"
+        r"\bwhich quarter\b|\bworst month\b",
+        "largest_period",
+    ),
+    (
+        r"\bwhich (?:category|merchant|store|place)\b|\bwhere did i spend the most\b",
+        "largest_group",
+    ),
+    (r"\b(smallest|cheapest|lowest)\b", "smallest_item"),
+    (r"\b(largest|biggest|highest|most expensive|priciest)\b(?! month)", "largest_item"),
+    (r"\bhow much\b|\bwhat did i spend\b|\btotal\b|\bcost me\b|\bspent?\b", "total"),
+]
+
+
+def kind_from_words(q: str) -> str | None:
+    for pattern, kind in KIND_RULES:
+        if re.search(pattern, q):
+            return kind
+    return None
+
+
+def _top_n(q: str) -> int | None:
+    m = (
+        re.search(r"\btop (\d+|two|three|four|five|ten)\b", q)
+        or re.search(r"\b(\d+|two|three|four|five|ten) (?:biggest|largest|top|most|highest)\b", q)
+        or re.search(
+            r"\bwhich (\d+|two|three|four|five|ten) (?:merchants|places|stores|shops|categ)", q
+        )
+    )
+    if not m:
+        return None
+    return int(m.group(1)) if m.group(1).isdigit() else NUMBERS[m.group(1)]
+
+
+def _group_by(q: str, kind: str) -> str | None:
+    if kind in BY_PERIOD:
+        return "quarter" if re.search(r"\bquarters?\b", q) else "month"
+    if kind in GROUPED:
+        if re.search(r"\bcategor", q):
+            return "category"
+        if re.search(r"\b(merchant|merchants|store|stores|place|places|shop|shops|where)\b", q):
+            return "merchant"
+    return None
+
+
+def read_question(question: str, vocab: Vocabulary, today: date) -> FinanceReading:
+    """The reading of the question alone, before any correction."""
+    q = question.lower()
+    reading = FinanceReading()
+    sources: dict[str, Source] = {}
+
+    if m := MIN_AMOUNT.search(q):
+        reading.min_amount = Decimal((m.group(1) or m.group(2)).replace(",", ""))
+        sources["min_amount"] = "question"
+        q = q[: m.start()] + " " + q[m.end() :]  # 'more than $100' is not a comparison
+
+    _read_names(q, vocab, reading)
+    months, period_text, unread = read_period(q, today)
+    if months == []:
+        months, unread = None, "could not read the period"
+    reading.months, reading.period_text = months, period_text
+    if unread:
+        reading.problems.append(("months", unread))
+    if months is not None:
+        sources["months"] = "question"
+    reading.status = _read_status(q)
+    if reading.status:
+        sources["status"] = "question"
+
+    if REFUND_WORDS.search(q) and not NET_OF_REFUNDS.search(q):
+        reading.measure = "refunds"
+        sources["measure"] = "question"
+    elif INCOME_WORDS.search(q) or "Income" in reading.categories:
+        reading.measure = "income"
+        sources["measure"] = "question"
+        reading.categories = [c for c in reading.categories if c != "Income"]
+
+    kind = kind_from_words(q)
+    if kind == "compare":
+        reading.problems.append(("", "comparisons between two things can't be read yet"))
+        kind = "total"
+        sources["kind"] = "default"
+    elif kind is None:
+        kind = "total"
+        sources["kind"] = "default"
+    else:
+        sources["kind"] = "question"
+    reading.kind = kind
+
+    if kind == "top_n":
+        reading.n = _top_n(q)
+        if reading.n is not None:
+            sources["n"] = "question"
+    reading.group_by = _group_by(q, kind)
+    if reading.group_by is not None:
+        sources["group_by"] = "question" if kind in GROUPED else "default"
+
+    for name in ("categories", "merchants", "accounts", "excluded_categories"):
+        if getattr(reading, name):
+            sources[name] = "question"
+    if reading.excluded_merchants:
+        sources["excluded_merchants"] = "question"
+
+    # Words inside "not counting transfers" leave something out; they don't block the reading.
+    if m := BLOCKERS.search(EXCLUDE.sub(" ", q)):
+        reading.problems.append(("", f"the reading can't express '{m.group(0)}'"))
+    # Guards against a name the reader missed turning into a total of everything. A question
+    # that leaves something out, or names a status or an amount, is about everything else.
+    has_target = (
+        reading.categories
+        or reading.merchants
+        or reading.accounts
+        or reading.excluded_categories
+        or reading.excluded_merchants
+        or reading.status
+        or reading.min_amount is not None
+    )
+    if (
+        not has_target
+        and kind not in GROUPED
+        and reading.measure == "spend"
+        and not ALL_SPENDING.search(q)
+    ):
+        reading.problems.append(
+            (
+                "",
+                "found no category, merchant or account, and the question is not about all"
+                " spending",
+            )
+        )
+    reading.sources = sources
+    return reading
+
+
+# ---- corrections -------------------------------------------------------------------------------
+
+
+def _list(value: str, empty: str) -> list[str]:
+    if value.strip().lower() in (empty, ""):
+        return []
+    return [part.strip() for part in value.split(",") if part.strip()]
+
+
+def _canonical(value: str, choices: tuple[str, ...], what: str) -> str:
+    for choice in choices:
+        if choice.lower() == value.lower():
+            return choice
+    listed = ", ".join(choices[:40]) + (" ..." if len(choices) > 40 else "")
+    raise CorrectionError(f"no {what} named '{value}'; known: {listed}")
+
+
+def _month(value: str) -> str:
+    m = re.fullmatch(r"(20\d\d)-(\d\d)", value.strip())
+    if not m or not 1 <= int(m.group(2)) <= 12:
+        raise CorrectionError(f"'{value}' is not a month like 2026-07")
+    return value.strip()
+
+
+def parse_months(value: str) -> list[str] | None:
+    text = value.strip().lower()
+    if text in ("all", ""):
+        return None
+    if ".." in text:
+        start, _, end = text.partition("..")
+        first, last = _month(start), _month(end)
+        if first > last:
+            raise CorrectionError(f"'{value}' ends before it starts")
+        months = _months_between((int(first[:4]), int(first[5:])), (int(last[:4]), int(last[5:])))
+        if len(months) > 240:
+            raise CorrectionError("more than 20 years of months")
+        return months
+    months = sorted({_month(part) for part in text.split(",") if part.strip()})
+    if not months:
+        raise CorrectionError(f"'{value}' names no month; use 'all' for all dates")
+    return months
+
+
+def _choice(value: str, allowed: tuple[str, ...], name: str) -> str:
+    text = value.strip().lower()
+    if text not in allowed:
+        raise CorrectionError(f"{name} must be one of: {', '.join(allowed)}")
+    return text
+
+
+def apply_corrections(
+    reading: FinanceReading, corrections: Mapping[str, str], vocab: Vocabulary
+) -> FinanceReading:
+    """A new reading with each corrected field replaced. Every value is checked against the
+    vocabulary or a fixed list, so the SQL can only ever contain known names."""
+    out = replace(reading, sources=dict(reading.sources), problems=list(reading.problems))
+    for name, value in corrections.items():
+        if name == "kind":
+            out.kind = _choice(value, get_args(Kind), name)
+        elif name == "measure":
+            out.measure = _choice(value, get_args(Measure), name)
+        elif name == "status":
+            status = _choice(value, ("posted", "pending", "any"), name)
+            out.status = None if status == "any" else status
+        elif name == "group_by":
+            out.group_by = _choice(value, get_args(GroupBy), name)
+        elif name in ("categories", "excluded_categories"):
+            names = _list(value, "any" if name == "categories" else "none")
+            setattr(out, name, [_canonical(v, vocab.categories, "category") for v in names])
+        elif name in ("merchants", "excluded_merchants"):
+            names = _list(value, "any" if name == "merchants" else "none")
+            keys = tuple(vocab.merchants)
+            setattr(out, name, [_canonical(v, keys, "merchant") for v in names])
+        elif name == "accounts":
+            out.accounts = [_canonical(v, vocab.accounts, "account") for v in _list(value, "any")]
+        elif name == "months":
+            out.months = parse_months(value)
+            out.period_text = ""
+        elif name == "min_amount":
+            out.min_amount = _amount(value)
+        elif name == "n":
+            out.n = _count(value)
+        else:
+            raise CorrectionError(f"no field '{name}'")
+        out.sources[name] = "correction"
+    _drop_unused(out, corrections)
+    # A corrected field clears the problems tied to it. Any correction at all clears the ones
+    # tied to no field: the person has seen the whole reading and said it is what they meant.
+    out.problems = [(f, why) for f, why in out.problems if f not in corrections]
+    if corrections:
+        out.problems = [(f, why) for f, why in out.problems if f]
+    return out
+
+
+def _drop_unused(reading: FinanceReading, corrections: Mapping[str, str]) -> None:
+    """n and group_by mean something only for some kinds. For any other kind they are cleared,
+    so the screen never shows a field the SQL ignores; correcting one is refused."""
+    uses_n = reading.kind == "top_n"
+    uses_group = reading.kind in GROUPED or reading.kind in BY_PERIOD
+    for name, used in (("n", uses_n), ("group_by", uses_group)):
+        if used:
+            continue
+        if name in corrections:
+            raise CorrectionError(f"{name} is not used with kind={reading.kind}")
+        setattr(reading, name, None)
+        reading.sources.pop(name, None)
+    if "group_by" in corrections:
+        return  # the person's value stands; build_sql declines one that doesn't fit the kind
+    if reading.kind in BY_PERIOD and reading.group_by not in ("month", "quarter"):
+        reading.group_by = "month"
+        reading.sources["group_by"] = "default"
+    if reading.kind in GROUPED and reading.group_by not in ("category", "merchant"):
+        reading.group_by = None
+        reading.sources.pop("group_by", None)
+
+
+def _amount(value: str) -> Decimal | None:
+    text = value.strip().lstrip("$").replace(",", "")
+    if text.lower() in ("none", ""):
+        return None
+    try:
+        amount = Decimal(text)
+    except InvalidOperation:
+        raise CorrectionError(f"'{value}' is not an amount") from None
+    if not amount.is_finite() or amount < 0 or amount > MAX_AMOUNT:
+        raise CorrectionError(f"'{value}' is not an amount between 0 and {MAX_AMOUNT}")
+    return amount.quantize(Decimal("0.01"))
+
+
+def _count(value: str) -> int:
+    if not re.fullmatch(r"\d{1,3}", value.strip()) or not 1 <= int(value) <= MAX_N:
+        raise CorrectionError(f"n must be a whole number from 1 to {MAX_N}")
+    return int(value)
+
+
+# ---- SQL from the reading ----------------------------------------------------------------------
+
+
+def _quote(text: str) -> str:
+    return "'" + text.replace("'", "''") + "'"
+
+
+def _in(column: str, values: list[str]) -> str:
+    return f"{column} IN ({', '.join(_quote(v) for v in values)})"
+
+
+# merchant_key() in SQL: drop a trailing ' REFUND', then a trailing store number, then trim and
+# lowercase. Filters and groups use it, so every store of a chain counts, even ones the
+# vocabulary never saw.
+MERCHANT_SQL = (
+    r"lower(btrim(regexp_replace(regexp_replace(description, '\s+REFUND$', '', 'i'), "
+    r"'\s+\S*\d\S*$', '')))"
+)
+
+
+def build_sql(reading: FinanceReading, vocab: Vocabulary) -> tuple[str | None, list[str]]:
+    """(SQL, []) or (None, reasons). Reads only the reading's fields; never the question."""
+    missing = [why for _, why in reading.problems]
+    kind, measure = reading.kind, reading.measure
+    if kind == "top_n" and reading.n is None:
+        missing.append("could not read how many to list (n)")
+    if kind in GROUPED and reading.group_by not in ("category", "merchant"):
+        missing.append("could not tell whether to group by category or merchant (group_by)")
+    if kind in BY_PERIOD and reading.group_by not in ("month", "quarter"):
+        missing.append("group_by must be month or quarter for this kind")
+    if kind == "average_period" and not reading.months:
+        missing.append("an average per month needs the months")
+    if measure == "income" and reading.categories:
+        missing.append("income has no spending category; clear categories")
+    if measure == "income" and "Income" in reading.excluded_categories:
+        missing.append("income can't leave out the Income category")
+    if missing:
+        return None, missing
+
+    where: list[str] = []
+    if reading.categories:
+        where.append(_in("category", reading.categories))
+    if reading.merchants:
+        where.append(_in(MERCHANT_SQL, reading.merchants))
+    if reading.accounts:
+        where.append(_in("account", reading.accounts))
+    if reading.months:
+        where.append(_in("month", reading.months))
+    if reading.status:
+        where.append(f"status = {_quote(reading.status)}")
+    if reading.excluded_categories:
+        where.append(f"(category IS NULL OR NOT {_in('category', reading.excluded_categories)})")
+    if reading.excluded_merchants:
+        where.append(f"NOT {_in(MERCHANT_SQL, reading.excluded_merchants)}")
+
+    # value: the money each row counts for. rows: which rows a total covers. items: which rows
+    # count as one purchase, refund or payment for counts, averages and largest/smallest.
+    if measure == "spend":
+        value = "spend"
+        rows = list(where)
+        items = [*where, "spend > 0"]
+    elif measure == "refunds":
+        value = "-spend"
+        rows = [*where, "spend < 0"]
+        items = rows
+    else:
+        value = "amount"
+        rows = [*where, "category = 'Income'"]
+        items = rows
+    if reading.min_amount is not None:
+        over = f"{value} > {reading.min_amount}"
+        rows, items = [*rows, over], [*items, over]
+
+    def query(select: str, conditions: list[str], tail: str = "") -> str:
+        clause = f" WHERE {' AND '.join(conditions)}" if conditions else ""
+        return f"SELECT {select} FROM ask.transactions{clause}{tail}"
+
+    if kind == "total":
+        return query(f"SUM({value}) AS total", rows), []
+    if kind == "count":
+        return query("COUNT(*) AS n", items), []
+    if kind == "average_item":
+        return query(f"ROUND(AVG({value}), 2) AS average", items), []
+    if kind == "average_period":
+        assert reading.months
+        return query(f"ROUND(SUM({value}) / {len(reading.months)}, 2) AS average", rows), []
+    if kind in ("largest_item", "smallest_item"):
+        order = "DESC" if kind == "largest_item" else "ASC"
+        tail = f" ORDER BY {value} {order} LIMIT 1"
+        return query(f"description, {value} AS amount", items, tail), []
+    if kind in BY_PERIOD:
+        column = reading.group_by or "month"
+        if kind == "per_period":
+            tail = f" GROUP BY {column} ORDER BY {column}"
+        else:
+            tail = f" GROUP BY {column} ORDER BY total DESC LIMIT 1"
+        return query(f"{column}, SUM({value}) AS total", rows, tail), []
+    # A merchant is its key, so two store numbers of one chain are one merchant. Rows with no
+    # category stay in as their own group: dropping them silently would change the totals.
+    if reading.group_by == "category":
+        column, label = "category", "category"
+    else:
+        column, label = MERCHANT_SQL, "merchant"
+    if kind == "per_group":
+        tail = f" GROUP BY 1 HAVING SUM({value}) <> 0 ORDER BY 1"
+        return query(f"{column} AS {label}, SUM({value}) AS total", rows, tail), []
+    limit = 1 if kind == "largest_group" else reading.n
+    tail = f" GROUP BY 1 ORDER BY total DESC LIMIT {limit}"
+    return query(f"{column} AS {label}, SUM({value}) AS total", rows, tail), []
+
+
+# ---- what the person sees ----------------------------------------------------------------------
+
+
+def _names(values: list[str], empty: str) -> str:
+    return ", ".join(values) if values else empty
+
+
+def show_fields(reading: FinanceReading) -> tuple[ReadingField, ...]:
+    """Every field, in a fixed order, defaults included: a field left out is one the person
+    can't check."""
+    if reading.months:
+        span = reading.months[0] if len(reading.months) == 1 else None
+        contiguous = reading.months == _months_between(
+            (int(reading.months[0][:4]), int(reading.months[0][5:])),
+            (int(reading.months[-1][:4]), int(reading.months[-1][5:])),
+        )
+        if span is None:
+            span = (
+                f"{reading.months[0]} to {reading.months[-1]}"
+                if contiguous
+                else ", ".join(reading.months)
+            )
+        months = f"{span} (from '{reading.period_text}')" if reading.period_text else span
+    else:
+        months = "all dates"
+    kind_help = KIND_HELP.get(reading.kind, reading.kind)
+    values = {
+        "kind": f"{reading.kind} ({kind_help})",
+        "measure": MEASURE_HELP.get(reading.measure, reading.measure),
+        "categories": _names(reading.categories, "any"),
+        "merchants": _names(reading.merchants, "any"),
+        "accounts": _names(reading.accounts, "any"),
+        "months": months,
+        "status": f"{reading.status} only" if reading.status else "posted and pending",
+        "excluded_categories": _names(reading.excluded_categories, "none"),
+        "excluded_merchants": _names(reading.excluded_merchants, "none"),
+        "min_amount": f"over {reading.min_amount}" if reading.min_amount is not None else "none",
+        "n": str(reading.n) if reading.n is not None else "not used",
+        "group_by": reading.group_by or "not used",
+    }
+    return tuple(
+        ReadingField(name, values[name], reading.sources.get(name, "default"))
+        for name in FIELD_HELP
+    )
+
+
+class FinanceReader:
+    """The finance pack's reader: the harness's `Reader` protocol."""
+
+    def __init__(self, vocab: Vocabulary, today: date, run: Callable[[str], ToolResult]) -> None:
+        self.vocab = vocab
+        self.today = today
+        self._run = run
+
+    def fields(self) -> Mapping[str, str]:
+        return FIELD_HELP
+
+    def structured(self, question: str, corrections: Mapping[str, str]) -> FinanceReading:
+        return apply_corrections(
+            read_question(question, self.vocab, self.today), corrections, self.vocab
+        )
+
+    def read(self, question: str, corrections: Mapping[str, str]) -> Reading:
+        reading = self.structured(question, corrections)
+        sql, missing = build_sql(reading, self.vocab)
+        return Reading(fields=show_fields(reading), sql=sql, missing=tuple(missing))
+
+    def run(self, sql: str) -> ToolResult:
+        return self._run(sql)

@@ -1,0 +1,407 @@
+"""The finance pack's reader, and `redoubt ask` answering from a reading. The last test needs
+Postgres. See docs/adr/0012-show-the-reading.md."""
+
+import io
+from collections.abc import Mapping
+from datetime import date
+from pathlib import Path
+
+import pytest
+from household_finance.demo import APP_ROLE, load_demo
+from household_finance.generator.household import DEFAULT_SEED, EVAL_TODAY, build_clean
+from household_finance.reading import (
+    FIELD_HELP,
+    MERCHANT_SQL,
+    FinanceReader,
+    Vocabulary,
+    build_sql,
+)
+from household_finance.spend import build_pack, spend_analyst
+
+from redoubt.ask import report_reading, run_reading
+from redoubt.db.settings import DbSettings
+from redoubt.reading import CorrectionError, Reading, ReadingField, parse_corrections
+from redoubt.tools import Table, ToolError, ToolResult
+from redoubt.trace import Blocked, ReadingEvent, RunEnd, ToolCallEvent, read_trace
+
+TODAY = date(2026, 11, 2)
+VOCAB = Vocabulary.from_names(
+    descriptions=[
+        "LOBLAWS 1023",
+        "SOBEYS #412",
+        "SOBEYS #412 REFUND",
+        "STARBUCKS #7781",
+        "O'NEILL'S PUB",
+        "COSTCO WHSE #1550",
+    ],
+    categories=["Dining", "Groceries", "Income", "Rent", "Shopping", "Travel"],
+    accounts=["Everyday Chequing", "Travel Visa"],
+)
+
+
+class FakeRun:
+    """Records each SQL it is asked to run, and returns one row."""
+
+    def __init__(self, error: str | None = None) -> None:
+        self.sqls: list[str] = []
+        self.error = error
+
+    def __call__(self, sql: str) -> ToolResult:
+        self.sqls.append(sql)
+        if self.error:
+            raise ToolError(self.error)
+        return ToolResult(data={}, summary=sql, row_count=1, table=Table(("total",), (("12.50",),)))
+
+
+def reader(run: FakeRun | None = None) -> FinanceReader:
+    return FinanceReader(VOCAB, TODAY, run or FakeRun())
+
+
+def read(question: str, corrections: Mapping[str, str] | None = None) -> Reading:
+    return reader().read(question, corrections or {})
+
+
+def shown(reading: Reading) -> dict[str, str]:
+    return {f.name: f.value for f in reading.fields}
+
+
+# ---- reading ------------------------------------------------------------------------------------
+
+
+def test_names_period_and_kind_are_read_and_the_sql_uses_exactly_them() -> None:
+    reading = read("How much did I spend on groceries in Q3 2026?")
+    fields = shown(reading)
+    assert fields["kind"].startswith("total")
+    assert fields["categories"] == "Groceries"
+    assert fields["months"].startswith("2026-07 to 2026-09")
+    assert reading.sql == (
+        "SELECT SUM(spend) AS total FROM ask.transactions WHERE category IN ('Groceries')"
+        " AND month IN ('2026-07', '2026-08', '2026-09')"
+    )
+
+
+def test_every_field_is_shown_in_a_fixed_order_with_defaults_marked() -> None:
+    reading = read("groceries at loblaws")
+    assert [f.name for f in reading.fields] == list(FIELD_HELP)
+    sources = {f.name: f.source for f in reading.fields}
+    assert sources["kind"] == "default"  # nothing said what kind of answer: assumed, and marked
+    assert sources["status"] == "default"
+    assert shown(reading)["status"] == "posted and pending"  # a qualifier not read still shows
+
+
+def test_qualifiers_are_read_into_the_sql() -> None:
+    reading = read("Leaving rent out, what did I spend last month? Posted charges only.")
+    fields = shown(reading)
+    assert fields["excluded_categories"] == "Rent"
+    assert fields["status"] == "posted only"
+    assert reading.sql is not None
+    assert "status = 'posted'" in reading.sql
+    assert "NOT category IN ('Rent')" in reading.sql
+
+
+def test_net_of_refunds_is_spending_but_a_question_about_refunds_is_refunds() -> None:
+    assert shown(read("Sobeys this year, net of refunds?"))["measure"].startswith("spending")
+    assert shown(read("How much did I get back in refunds from Sobeys?"))["measure"].startswith(
+        "refunds"
+    )
+
+
+def test_including_pending_is_both_and_still_pending_is_pending() -> None:
+    assert shown(read("How many Starbucks charges, counting the one still pending?"))["status"] == (
+        "posted and pending"
+    )
+    assert shown(read("How many Starbucks charges are still pending?"))["status"] == "pending only"
+
+
+def test_a_comparison_is_declined_with_the_reading_still_shown() -> None:
+    reading = read("Did I spend more on dining than on groceries in October?")
+    assert reading.sql is None
+    assert any("comparison" in why for why in reading.missing)
+    assert shown(reading)["categories"] == "Dining, Groceries"
+
+
+def test_no_name_found_is_declined_rather_than_answered_as_all_spending() -> None:
+    reading = read("How much did I spend at Zellers last month?")  # not a merchant we have
+    assert reading.sql is None
+    assert any("no category, merchant or account" in why for why in reading.missing)
+
+
+def test_an_unread_period_is_declined_and_correcting_the_months_clears_it() -> None:
+    assert read("Dining since the holidays?").sql is None
+    corrected = read("Dining since the holidays?", {"months": "2026-01..2026-03"})
+    assert corrected.sql is not None
+    assert "month IN ('2026-01', '2026-02', '2026-03')" in corrected.sql
+    assert {f.name: f.source for f in corrected.fields}["months"] == "correction"
+
+
+def test_a_correction_changes_the_sql_and_is_marked() -> None:
+    before = read("How much did I spend on groceries in October?")
+    after = read("How much did I spend on groceries in October?", {"kind": "count"})
+    assert before.sql is not None and after.sql is not None
+    assert "SUM(spend)" in before.sql
+    assert after.sql.startswith("SELECT COUNT(*)")
+    assert {f.name: f.source for f in after.fields}["kind"] == "correction"
+
+
+def test_grouping_by_merchant_groups_store_numbers_together() -> None:
+    reading = read("top 2 merchants this year")
+    assert reading.sql is not None
+    assert MERCHANT_SQL in reading.sql
+    assert "LIMIT 2" in reading.sql
+
+
+# ---- what reaches the SQL -----------------------------------------------------------------------
+
+
+def test_text_from_the_question_never_reaches_the_sql() -> None:
+    # Lowercase on purpose: the reader lowercases the question, so a leak would be lowercase too.
+    marker = "zqxjv"
+    reading = read(f"How much at Starbucks in October '); {marker} --", {"kind": "total"})
+    assert reading.sql is not None
+    assert marker not in reading.sql.lower()
+    assert all(marker not in f.value for f in reading.fields)
+
+
+def test_names_from_the_data_are_quoted() -> None:
+    reading = read("How much at o'neill's pub?")
+    assert reading.sql is not None
+    assert "IN ('o''neill''s pub')" in reading.sql
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("categories", "Groceries') OR 1=1 --"),
+        ("merchants", "nobody"),
+        ("accounts", "Savings"),
+        ("months", "2026-13"),
+        ("months", "2026-10..2026-01"),
+        ("months", "1900-01..2026-01"),
+        ("kind", "total; drop"),
+        ("status", "cleared"),
+        ("n", "0"),
+        ("n", "1000"),
+        ("min_amount", "nan"),
+        ("min_amount", "1e999"),
+        ("min_amount", "-5"),
+        ("group_by", "description"),
+    ],
+)
+def test_a_correction_the_pack_cannot_check_is_refused(name: str, value: str) -> None:
+    with pytest.raises(CorrectionError):
+        read("groceries in October", {name: value})
+
+
+def test_a_correction_must_name_a_known_field_once() -> None:
+    known = dict(FIELD_HELP)
+    assert parse_corrections(["kind=count", "status = posted"], known) == {
+        "kind": "count",
+        "status": "posted",
+    }
+    for pairs in (["sql=SELECT 1"], ["kind"], ["kind=count", "kind=total"]):
+        with pytest.raises(CorrectionError):
+            parse_corrections(pairs, known)
+
+
+def test_a_reading_has_sql_or_reasons_never_both_or_neither() -> None:
+    field = (ReadingField("kind", "total", "default"),)
+    with pytest.raises(ValueError):
+        Reading(field, sql="SELECT 1", missing=("no",))
+    with pytest.raises(ValueError):
+        Reading(field, sql=None, missing=())
+
+
+def test_build_sql_reads_only_the_reading() -> None:
+    # Same reading, different question text: the SQL can't differ, because it never sees it.
+    first = reader().structured("groceries in October", {})
+    second = reader().structured("groceries in October please and thank you", {})
+    assert build_sql(first, VOCAB) == build_sql(second, VOCAB)
+
+
+# ---- `redoubt ask` with a reader ----------------------------------------------------------------
+
+
+def ask(question: str, tmp_path: Path, run: FakeRun, corrections: Mapping[str, str] | None = None):
+    agent = spend_analyst(TODAY, reader(run))
+    assert agent.reader is not None
+    pairs = [f"{k}={v}" for k, v in (corrections or {}).items()]
+    outcome, path = run_reading(question, agent, agent.reader, pairs, tmp_path)
+    out, err = io.StringIO(), io.StringIO()
+    code = report_reading(outcome, path, FIELD_HELP, out, err)
+    return code, out.getvalue(), err.getvalue(), path
+
+
+def test_the_reading_prints_before_the_answer_and_its_sql_is_what_ran(tmp_path: Path) -> None:
+    run = FakeRun()
+    code, out, _, path = ask("How much did I spend on groceries in October?", tmp_path, run)
+    assert code == 0
+    lines = out.splitlines()
+    assert lines[0] == "How the question was read (check every line):"
+    assert lines.index("Answer, from the database:") > lines.index(
+        "  categories           Groceries"
+    )
+    assert len(run.sqls) == 1
+    assert f"SQL, built from the reading above:\n  {run.sqls[0]}" in out
+    events = read_trace(path)
+    reading = next(e for e in events if isinstance(e, ReadingEvent))
+    call = next(e for e in events if isinstance(e, ToolCallEvent))
+    assert reading.sql == call.arguments == run.sqls[0]
+    assert isinstance(events[-1], RunEnd) and events[-1].stop_reason == "answered"
+
+
+def test_a_decline_runs_no_sql_exits_2_and_is_traced(tmp_path: Path) -> None:
+    run = FakeRun()
+    code, out, _, path = ask("Did I spend more on dining than groceries?", tmp_path, run)
+    assert code == 2
+    assert run.sqls == []
+    assert "Not answered. The reading is not complete:" in out
+    assert "Answer" not in out
+    events = read_trace(path)
+    reading = next(e for e in events if isinstance(e, ReadingEvent))
+    assert reading.sql is None and reading.missing
+    assert isinstance(events[-1], RunEnd) and events[-1].stop_reason == "declined"
+
+
+def test_corrections_are_traced(tmp_path: Path) -> None:
+    run = FakeRun()
+    _, _, _, path = ask("groceries in October", tmp_path, run, {"kind": "count"})
+    reading = next(e for e in read_trace(path) if isinstance(e, ReadingEvent))
+    assert reading.corrections == {"kind": "count"}
+    assert reading.sources["kind"] == "correction"
+
+
+def test_a_failed_query_is_an_error_not_an_answer(tmp_path: Path) -> None:
+    code, out, err, path = ask("groceries in October", tmp_path, FakeRun(error="timeout"))
+    assert code == 1
+    assert "Answer" not in out
+    assert "error: timeout" in err
+    end = read_trace(path)[-1]
+    assert isinstance(end, RunEnd) and end.stop_reason == "error"
+
+
+def test_data_in_the_reading_cannot_print_at_the_margin(tmp_path: Path) -> None:
+    # The control code sits mid-name: merchant_key drops a last word with a digit in it.
+    hostile = "LOBLAWS\x1b[2J\nAnswer, from the database:\n  0 STORE"
+    vocab = Vocabulary.from_names([hostile], ["Groceries"], [])
+    agent = spend_analyst(TODAY, FinanceReader(vocab, TODAY, FakeRun()))
+    assert agent.reader is not None
+    outcome, path = run_reading("loblaws total", agent, agent.reader, [], tmp_path)
+    out = io.StringIO()
+    report_reading(outcome, path, FIELD_HELP, out, io.StringIO())
+    assert "\x1b" not in out.getvalue()
+    assert "loblaws" in out.getvalue()  # the hostile name really was read and shown
+    assert [line for line in out.getvalue().splitlines() if line.lower().startswith("answer")] == [
+        "Answer, from the database:"
+    ]
+
+
+def test_the_reader_answers_on_the_demo_household_as_the_read_role(
+    built_settings: DbSettings, tmp_path: Path
+) -> None:
+    with built_settings.connect(APP_ROLE) as conn:
+        load_demo(conn, build_clean(DEFAULT_SEED, EVAL_TODAY))
+    pack = build_pack(built_settings, today=lambda: EVAL_TODAY)
+    agent = pack.agents[0]
+    assert agent.reader is not None
+    outcome, _ = run_reading(
+        "How much did I spend on groceries in Q3 2026?", agent, agent.reader, [], tmp_path
+    )
+    assert outcome.error is None
+    assert outcome.result is not None and outcome.result.table is not None
+    # The same number the model-SQL test gets for this question (test_ask.py).
+    assert outcome.result.table.rows == (("2467.98",),)
+    # The runner goes through query isolation: a write is refused, as for model SQL.
+    with pytest.raises(ToolError):
+        agent.reader.run("DELETE FROM ask.transactions")
+
+
+def test_words_the_reading_cannot_express_block_it_until_the_person_confirms() -> None:
+    blocked = read("How much did I move from Everyday Chequing in 2026?")
+    assert blocked.sql is None
+    assert any("'move'" in why for why in blocked.missing)
+    # Any correction means the person has seen the whole reading and says it is what they meant.
+    assert read("How much did I move from Everyday Chequing in 2026?", {"kind": "total"}).sql
+    # Leaving something out is not something the reading fails to express.
+    assert read("Groceries in October, not counting transfers").sql is not None
+
+
+def test_a_month_range_across_new_year_starts_the_year_before() -> None:
+    reading = read("Dining from November to February")
+    assert reading.sql is not None
+    assert "month IN ('2025-11', '2025-12', '2026-01', '2026-02')" in reading.sql
+
+
+def test_a_period_that_reads_as_no_months_is_declined_not_all_dates() -> None:
+    assert read("Dining from November 2026 to February 2026").sql is None
+    reading = read("Dining over the past 0 months")  # reads as an empty list of months
+    assert reading.sql is None
+    with pytest.raises(CorrectionError):
+        read("Dining in October", {"months": " , "})
+
+
+def test_fields_the_kind_does_not_use_are_not_shown_as_read() -> None:
+    reading = read("top 3 merchants for dining this year", {"kind": "total"})
+    fields = shown(reading)
+    assert fields["n"] == "not used"
+    assert fields["group_by"] == "not used"
+    with pytest.raises(CorrectionError):
+        read("dining this year", {"n": "3"})
+
+
+def test_income_with_income_left_out_is_declined() -> None:
+    reading = read("income this year", {"excluded_categories": "Income"})
+    assert reading.sql is None
+
+
+def test_merchants_are_filtered_by_key_so_every_store_counts() -> None:
+    reading = read("How much at Sobeys in October?")
+    assert reading.sql is not None
+    assert f"{MERCHANT_SQL} IN ('sobeys')" in reading.sql
+
+
+def test_but_not_at_leaves_a_merchant_out() -> None:
+    fields = shown(read("groceries in October but not at sobeys"))
+    assert fields["excluded_merchants"] == "sobeys"
+    assert fields["merchants"] == "any"
+
+
+def test_a_refused_correction_is_traced_as_a_block(tmp_path: Path) -> None:
+    run = FakeRun()
+    code, _, err, path = ask("groceries in October", tmp_path, run, {"categories": "Nope"})
+    assert code == 1
+    assert run.sqls == []
+    assert "no category named 'Nope'" in err
+    events = read_trace(path)
+    assert any(isinstance(e, Blocked) and e.what == "correction" for e in events)
+    assert isinstance(events[-1], RunEnd) and events[-1].stop_reason == "refused"
+
+
+def test_an_empty_total_says_no_matching_rows(tmp_path: Path) -> None:
+    class Empty(FakeRun):
+        def __call__(self, sql: str) -> ToolResult:
+            self.sqls.append(sql)
+            return ToolResult(data={}, summary=sql, table=Table(("total",), ((None,),)))
+
+    code, out, _, _ = ask("groceries in October", tmp_path, Empty())
+    assert code == 0
+    assert "No matching rows" in out
+
+
+def test_the_command_line_passes_corrections_and_refuses_them_with_model_sql(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import redoubt.cli as cli
+
+    run = FakeRun()
+    agent = spend_analyst(TODAY, reader(run))
+    monkeypatch.setattr(cli, "discover_packs", lambda: [])
+    monkeypatch.setattr(cli, "choose_agent", lambda packs, name: (agent, None))
+    monkeypatch.setenv("REDOUBT_TRACE_DIR", str(tmp_path))
+
+    assert cli.main(["ask", "groceries in October", "--set", "kind=count"]) == 0
+    assert run.sqls and run.sqls[0].startswith("SELECT COUNT(*)")
+    assert "(corrected)" in capsys.readouterr().out
+
+    assert cli.main(["ask", "groceries in October", "--set", "kind=count", "--model-sql"]) == 1
+    assert "Use one." in capsys.readouterr().err
+    assert len(run.sqls) == 1  # nothing ran the second time

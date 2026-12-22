@@ -11,6 +11,7 @@ Start with the PRD, then the architecture, then the technical design.
 | [week-1-plan.md](week-1-plan.md) | Week 1 tasks and estimates |
 | [reviews/](reviews/) | Design and security review logs |
 | [spikes/r7b.md](spikes/r7b.md) | Command R7B on MLX: load, format, speed, memory, go/no-go results, the views-and-checker spike (#26), reading the question in code (#57), and a local classifier for reading the question (#59) |
+| [spikes/reading.md](spikes/reading.md) | Showing the reading (#66): held-out results against the drafted metric 2 |
 | [spikes/split-special-tokens.md](spikes/split-special-tokens.md) | Why `split_special_tokens=True` does not replace escaping |
 
 ## Architecture decision records
@@ -28,3 +29,4 @@ Start with the PRD, then the architecture, then the technical design.
 | [0009](adr/0009-query-isolation-text-values-two-steps.md) | Generated SQL runs in two steps and returns every value as text |
 | [0010](adr/0010-trace-maps-to-opentelemetry.md) | The trace maps onto OpenTelemetry spans, without the OpenTelemetry SDK (proposed) |
 | [0011](adr/0011-memory-as-a-document.md) | Memory enters the prompt as a document, not in the system message |
+| [0012](adr/0012-show-the-reading.md) | Ask shows its reading of the question and builds the SQL from it (proposed) |

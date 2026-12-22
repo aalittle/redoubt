@@ -487,6 +487,14 @@ Week 1 has no identity. Every run is an owner with fixed placeholder session and
 
 The pack supplies its tools and agents through `PackDb.build`, called when a command needs them, so `redoubt db setup` never imports tool code. The finance pack fills the measured prompt's category and account names from the database at that moment, as the read role.
 
+### What `redoubt ask` prints with a reader (ADR 0012)
+
+When the agent has a `Reader`, `redoubt ask` reads the question in code and no model runs. It prints "How the question was read (check every line):", then every field of the reading on its own indented line, in a fixed order, with `(assumed)` or `(corrected)` after values the question did not state. Then either the answer table and "SQL, built from the reading above", or "Not answered. The reading is not complete:" with each reason. Exit codes: 0 answered, 2 declined, 1 error (a failed query, or a correction the pack refused). A total over no rows prints "No matching rows", not an empty value.
+
+`--set field=value` (repeatable) corrects a field. `parse_corrections` refuses unknown fields and repeats; the pack refuses values it can't check against its own names (categories, merchant keys, accounts) or fixed lists (kind, measure, status, group_by), months that are not `YYYY-MM`, and amounts that are not finite and between 0 and 10^9. A refused correction is a block: the trace gets a `blocked` event (`what = "correction"`) and `run_end` with `stop_reason = "refused"`, and nothing is read or run. `n` and `group_by` are cleared for kinds that don't use them, and correcting them for such a kind is refused, so the screen never shows a field the SQL ignores. `--model-sql` runs the week 1 path below instead, with a line saying nothing checks the model's SQL; it can't be combined with `--set`.
+
+The finance reading's fields: `kind`, `measure`, `categories`, `merchants`, `accounts`, `months`, `status`, `excluded_categories`, `excluded_merchants`, `min_amount`, `n`, `group_by`. The SQL builder (`build_sql`) takes the reading and the vocabulary only. Merchants are filtered and grouped by the merchant key, computed in SQL (`MERCHANT_SQL`: " REFUND" and a trailing store number dropped, trimmed, lowercased), so every store of a chain counts, including ones the vocabulary never listed. Rows with no category stay in a category grouping as their own group. The vocabulary is read once when the pack is built; if the description list comes back cut short by query isolation's row limit, it is not used, merchants can't be read, and merchant questions decline. The reading's SQL runs through the same `run_generated_sql` as model SQL, as `redoubt_ask`.
+
 ## 3. Agent loop contract
 
 ### Message shapes (Cohere Chat v2)
@@ -857,11 +865,12 @@ Common fields on every event:
 | `tool_call` | `call_id`, `tool`, `arguments`, `effect` |
 | `tool_result` | `call_id`, `ok`, `summary`, `row_count`, `truncated`, `duration_ms`, `error` |
 | `injection_check` | `call_id` (a tool call, `member_notes`, `user_input`, or `model_history`), `fields_checked`, `neutralized` (fields `sanitize()` changed), `flagged` (list of `{field, pattern, original}`; `original` is a hash for private data) |
-| `blocked` | `what` (capability/injection/sandbox/limit/budget/proposal), `detail` |
+| `blocked` | `what` (capability/injection/sandbox/limit/budget/proposal/correction), `detail` |
 | `memory_read` | `entry_ids` |
 | `memory_write` | `proposal_id`, `memory_type`, `content_sha256` |
 | `proposal` | `proposal_id`, `kind`, `payload`, `reason` |
 | `approval` | `proposal_id`, `decision`, `decided_by`, `applied` |
+| `reading` | `fields`, `sources` (question/default/correction), `corrections`, `sql`, `missing`: how the question was read, before any SQL ran (ADR 0012) |
 | `budget` | `scope` (session/month), `route`, `used`, `cap`, `pct`, `action` (none/warn/degrade) |
 | `notice` | `text` (what the user was told, e.g. "switched to rules only") |
 | `error` | `where`, `message`, `recoverable`, `raw` (truncated; the model's text when its reply could not be parsed) |
