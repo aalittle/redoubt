@@ -28,6 +28,7 @@ import socket
 import threading
 from collections.abc import Iterator
 from dataclasses import dataclass
+from itertools import pairwise
 from types import TracebackType
 from typing import Literal, Self
 
@@ -425,39 +426,55 @@ class _CancelTimer:
 
 # Commands that are not questions. As the first word, they mean the SQL tried to do something else.
 _COMMAND_NAMES = """
-insert update delete merge truncate copy create alter drop grant revoke set reset do call
+insert update delete merge truncate copy create alter drop grant revoke set reset do call explain
 begin start commit end rollback abort savepoint release prepare execute deallocate declare
 lock listen notify unlisten load vacuum analyze cluster reindex refresh comment security
 reassign import discard checkpoint
 """
 _COMMANDS = frozenset(_COMMAND_NAMES.split())
-_WRITES = frozenset({"insert", "update", "delete", "merge"})
+_STATEMENTS = _COMMANDS | {"select", "with", "values", "table"}
+_WRITES = frozenset({("insert", "into"), ("delete", "from"), ("merge", "into")})
+
+_NOT_ALLOWED = frozenset(
+    {
+        errors.InsufficientPrivilege.sqlstate,
+        errors.ReadOnlySqlTransaction.sqlstate,
+        errors.ActiveSqlTransaction.sqlstate,  # turning read-only off from inside
+        errors.CantChangeRuntimeParam.sqlstate,
+    }
+)
+_LIMITS = frozenset(
+    {errors.ConfigurationLimitExceeded.sqlstate, errors.ProgramLimitExceeded.sqlstate}
+)
+_UNCLEAR = frozenset({errors.SyntaxError.sqlstate, errors.FeatureNotSupported.sqlstate})
 
 
-def _why_blocked(sqlstate: str | None, generated_sql: str) -> BlockedBy | None:
+def _why_blocked(sqlstate: str | None, message: str, generated_sql: str) -> BlockedBy | None:
     """Was this SQL stopped by a rule or a limit, or is it only wrong?
 
-    Permission and read-only errors say so themselves. But inside the wrap, `delete from x` and
+    Most refusals have an error code of their own. But inside the wrap, `delete from x` and
     `select 1; select 2` are plain syntax errors, the same as a typo, so for those we look at what
     the SQL tried to do. This can mislabel odd SQL. It can't let any through.
     """
-    if sqlstate in (errors.InsufficientPrivilege.sqlstate, errors.ReadOnlySqlTransaction.sqlstate):
+    if sqlstate in _NOT_ALLOWED:
         return "query"
-    if sqlstate == errors.ConfigurationLimitExceeded.sqlstate:
+    if sqlstate in _LIMITS:
         return "limit"
-    if sqlstate not in (errors.SyntaxError.sqlstate, errors.FeatureNotSupported.sqlstate):
+    if sqlstate not in _UNCLEAR:
         return None
-    words: list[str] = []
-    ended = several = False
-    for match in _tokens(generated_sql):
-        if match.group("semicolon"):
-            ended = True
-            continue
-        several = several or ended
-        if match.group("word"):
-            words.append(match.group().lower())
-    tried_to_write = sqlstate == errors.FeatureNotSupported.sqlstate and _WRITES & set(words)
-    if several or tried_to_write or "into" in words or (words and words[0] in _COMMANDS):
+    if "INTO is not allowed" in message or "is not allowed in a non-volatile" in message:
+        return "query"
+    # Words in lower case. Anything else, such as a string, is only its first character, so what
+    # is written inside it is not mistaken for SQL.
+    parts = [
+        m.group().lower() if m.group("word") else m.group()[:1] for m in _tokens(generated_sql)
+    ]
+    pairs = set(pairwise(parts))
+    if (parts and parts[0] in _COMMANDS) or pairs & _WRITES:
+        return "query"
+    if any(first == ";" and second in _STATEMENTS for first, second in pairs):
+        return "query"
+    if "update" in parts and "set" in parts[parts.index("update") :]:
         return "query"
     return None
 
@@ -474,8 +491,9 @@ def _translate(
         return QueryTimedOut("server_timeout")
     if conn.broken or conn.closed:
         return QueryUnavailable("the database connection was lost")
-    blocked = _why_blocked(error.sqlstate, generated_sql)
-    return QueryRejected(error.diag.message_primary or str(error), error.sqlstate, blocked)
+    message = error.diag.message_primary or str(error)
+    blocked = _why_blocked(error.sqlstate, message, generated_sql)
+    return QueryRejected(message, error.sqlstate, blocked)
 
 
 def _cap_error(message: str) -> str:

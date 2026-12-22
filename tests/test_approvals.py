@@ -513,6 +513,17 @@ def test_a_private_failure_keeps_its_text_out_of_the_trace(world: World) -> None
     assert isinstance(failure, ErrorEvent) and failure.message == "RuntimeError"
 
 
+def test_a_payload_the_pack_no_longer_accepts_is_a_refusal(world: World) -> None:
+    class Renamed(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        title: str
+
+    proposal = world.propose()
+    kinds = {"set_name": ProposalKind("set_name", Renamed, "household", lambda *_: [])}
+    assert "the pack has changed" in world.approve(proposal, world.owner, kinds).message
+    assert isinstance(world.events(proposal)[0], Blocked)
+
+
 def test_a_private_refusal_keeps_its_text_out_of_the_trace(world: World) -> None:
     def says_no(conn: Conn, context: ApplyContext, payload: OwnNote) -> Sequence[Change]:
         raise ApplyError("PRIVATE TEXT")

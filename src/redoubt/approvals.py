@@ -463,11 +463,15 @@ def _apply(
     approval_id: UUID,
 ) -> int:
     """Run the pack's apply function and log every row it says it wrote."""
-    payload = kind.payload_model.model_validate(row.payload)
     # The pack may have changed since this was stored, for example by adding a field with a
     # default. The person was not shown that, so it must not be applied.
+    changed = ApplyError("the pack has changed since this was proposed; make a new proposal")
+    try:
+        payload = kind.payload_model.model_validate(row.payload)
+    except ValueError:  # pydantic's ValidationError is a ValueError
+        raise changed from None
     if payload.model_dump(mode="json") != row.payload:
-        raise ApplyError("the pack has changed since this was proposed; make a new proposal")
+        raise changed
     changes = kind.apply(conn, context, payload)
     if not changes:  # an apply that reports nothing would leave a write out of the log
         raise ApplyError("the change would not alter anything")

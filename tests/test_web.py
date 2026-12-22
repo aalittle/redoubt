@@ -1192,6 +1192,7 @@ def test_a_refused_import_is_shown_as_blocked(
     assert [item["what"] for item in facts["blocks"]["items"]] == ["import", "import"]
     assert [item["by"] is None for item in facts["blocks"]["items"]] == [True, False]
     assert "SECRET" not in json.dumps(facts)
+    assert facts["blocks"]["items"][0]["detail"] == "import refused, a file over the size limit"
 
 
 def test_the_promises_are_unknown_without_the_database(world: World, owner: Browser) -> None:

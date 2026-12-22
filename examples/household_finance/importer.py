@@ -723,7 +723,10 @@ def import_data(
             )
         except ImportFileError:  # its message can quote the file, so it stays out of the trace
             by = None if imported_by is None else uuid.UUID(imported_by)
-            trace.emit(Blocked, what="import", detail=f"import refused, file {digest}", by=by)
+            # The command stops reading an oversized file, so what we have is not its hash.
+            too_large = len(data) > MAX_FILE_BYTES
+            which = "a file over the size limit" if too_large else f"file {digest}"
+            trace.emit(Blocked, what="import", detail=f"import refused, {which}", by=by)
             raise
         who = imported_by or "the household's first owner"
         added = f"{summary.rows_added} of {summary.rows_seen} rows"

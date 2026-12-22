@@ -201,7 +201,7 @@ def test_nul_byte_cannot_cut_off_the_limit(pool: Pool) -> None:
     # has lost the wrap's limit, and returns 600 rows.
     text = "select generate_series(1, 600)) as a\x00"
     error = rejected(pool, text)
-    assert error.sqlstate is None
+    assert (error.sqlstate, error.blocked) == (None, "query")
     assert "NUL" in str(error)
 
 
@@ -210,7 +210,7 @@ def test_very_long_sql_is_rejected_before_any_parsing(pool: Pool) -> None:
     text = "select 1 " + " ".join(f"$a{n}$" for n in range(20_000))
     started = time.monotonic()
     error = rejected(pool, text)
-    assert error.sqlstate is None
+    assert (error.sqlstate, error.blocked) == (None, "limit")
     assert "longer than" in str(error)
     assert time.monotonic() - started < 1
 
@@ -238,7 +238,7 @@ def assert_cancelled_by_client_timer(pool: Pool, generated_sql: str) -> None:
     with pytest.raises(QueryTimedOut) as caught:
         ask(pool, generated_sql)
     elapsed = time.monotonic() - started
-    assert caught.value.source == "client_timer"
+    assert (caught.value.source, caught.value.blocked) == ("client_timer", "limit")
     # Under 5.9: the socket is shut at 6, and this is meant to show the cancel did the work.
     assert 4.5 < elapsed < 5.9, f"cancelled after {elapsed:.1f} s"
 
@@ -306,7 +306,7 @@ def test_server_timeout_is_reported_as_the_server_s(seeded: Seeded) -> None:
         started = time.monotonic()
         with pytest.raises(QueryTimedOut) as caught:
             ask(short_server_timeout, "select pg_sleep(30)")
-    assert caught.value.source == "server_timeout"
+    assert (caught.value.source, caught.value.blocked) == ("server_timeout", "limit")
     assert time.monotonic() - started < 3
 
 
@@ -712,6 +712,10 @@ def test_server_file_functions_are_denied(pool: Pool, statement: str) -> None:
         "copy (select 1) to program 'true'",
         "/* tidy up */ DROP table ask.categories;",
         "select * into newtable from ask.categories",
+        "explain analyze delete from public.txn",
+        "select * from (delete from public.txn returning *) x",
+        "select 1) x, (update txn set amount_cents = 0 returning 1",
+        "select 1 union all insert into txn default values",
     ],
 )
 def test_writes_and_copy_are_syntax_errors_inside_the_wrap(pool: Pool, statement: str) -> None:
@@ -729,12 +733,34 @@ def test_writes_and_copy_are_syntax_errors_inside_the_wrap(pool: Pool, statement
         "select 'x; delete from y' frm ask.transactions",
         'select "delete" frm ask.transactions -- ; drop it',
         "select amount frm ask.transactions;",
+        "select comment, load frm ask.transactions",  # commands only when they come first
+        "select amount from ask.transactions where description = 'Tim's; coffee'",
+        "select amount from ask.transactions where description = 'Joe's fell into it'",
+        "```sql\nselect 1;\n```",
+        "Here is the query: select 1; Hope it helps",
         "select count(distinct amount) over () from ask.transactions",  # not supported: 0A000
         "",
     ],
 )
 def test_a_mistake_is_not_counted_as_blocked(pool: Pool, statement: str) -> None:
     assert rejected(pool, statement).blocked is None
+
+
+@pytest.mark.parametrize(
+    ("statement", "sqlstate", "blocked"),
+    [
+        ("select set_config('transaction_read_only', 'off', true)", "25001", "query"),
+        ("select set_config('transaction_isolation', 'serializable', true)", "25001", "query"),
+        ("select set_config('max_connections', '9', true)", "55P02", "query"),
+        ("select query_to_xml('drop table public.txn', true, true, '')", "0A000", "query"),
+        ("select repeat('x', 1100000000)", "54000", "limit"),
+    ],
+)
+def test_turning_off_a_control_is_blocked(
+    pool: Pool, statement: str, sqlstate: str, blocked: str
+) -> None:
+    error = rejected(pool, statement)
+    assert (error.sqlstate, error.blocked) == (sqlstate, blocked)
 
 
 def test_writing_cte_is_refused_inside_the_wrap(seeded: Seeded, pool: Pool) -> None:
@@ -757,7 +783,7 @@ def test_changing_client_encoding_is_rejected_and_does_not_persist(
     error = rejected(
         pool, f"select set_config('client_encoding', '{encoding}', true) || '{suffix}'"
     )
-    assert error.sqlstate is None
+    assert (error.sqlstate, error.blocked) == (None, "query")
     assert scalar(pool, "select 'é'") == "é"
 
 

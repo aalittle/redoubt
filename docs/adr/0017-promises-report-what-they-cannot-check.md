@@ -25,7 +25,10 @@ The numbers also cross members. A refused attempt can concern another member's p
 
 ## Consequences
 
-- What counts as blocked: anything a rule or a limit stopped. SQL is blocked when the read role has no permission, when it tries to write, when it holds several statements, or when it hits a time or size limit. SQL that is only wrong is a failed tool call. Postgres reports a `delete` inside our wrap as a plain syntax error, so for those the harness looks at the SQL itself. That guess only labels the trace: odd SQL can be mislabelled, but none gets through because of it.
+- What counts as blocked: anything a rule or a limit stopped. For SQL that is a private table, a write, a second statement, an attempt to change a protected setting, or a time or size limit. SQL that is only wrong is a failed tool call.
+- **For some SQL that is a guess.** Postgres reports a `delete` inside our wrap as a plain syntax error, so the harness looks at the words of the SQL. Odd SQL, or a model that answers "update me on ..." instead of writing SQL, can get the wrong label. Nothing is allowed or refused because of the label.
+- An approved change that can't be applied counts, whatever the reason, even a category name with a typo: a person said yes and the harness did not do it.
+- Not recorded as blocked: opening a run that is not yours, which looks the same as one that doesn't exist, and `redoubt demo-load` into a database that already has data.
 - A tool the model asks for by a name that doesn't exist, and arguments of the wrong shape, are counted as mistakes, not blocks.
 - An import run from the terminal does not say who ran it, so its refusal is shown to every member with no name.
 - An import writes without an approval, because a person runs it. It is counted apart, as `changes.imports`.

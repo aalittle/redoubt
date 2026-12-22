@@ -936,7 +936,7 @@ Why budget a local model at all? It costs nothing in money but it does cost time
 | SQL timeout | "Query took longer than 5 s and was stopped." | `blocked` (limit), `tool_result ok=false` | One repair, then stop. |
 | SQL not allowed (a private table, a write, several statements) | The database's message. | `blocked` (query), `tool_result ok=false` | One repair, then stop. |
 | An approved change can't be applied | Why, and "Nothing was changed." | `blocked` (proposal), `approval` with `applied=false` | The proposal is closed as failed. |
-| Import refused | Why. | `blocked` (import), with the file's hash and not its text | Nothing is imported. |
+| Import refused | Why. | `blocked` (import), with the file's hash (unless it is over the size limit) and never its text | Nothing is imported. |
 | A viewer runs an owner's command | "only an owner may ..." | `blocked` (role) | Nothing is done. |
 | Capability denied | "Not permitted for your role." | `blocked` | Never retried. |
 | API error | "Command A request failed; using local model." | `error`, `route` | Fall back to local. |
