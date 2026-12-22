@@ -27,7 +27,7 @@ All documentation lives in `docs/`. `docs/README.md` is the index; update it whe
 
 ## Rules that must never break
 
-Some pieces named below are not built yet: the cloud API route, `web/`, and `runner/` (`docs/architecture.md` shows where each fits). Every rule applies now. Where a rule names one of these pieces, it also says how that piece must work when it is built; until then nothing does that job, so do not rely on it.
+Some pieces named below are not built yet: the cloud API route and `runner/` (`docs/architecture.md` shows where each fits). Every rule applies now. Where a rule names one of these pieces, it also says how that piece must work when it is built; until then nothing does that job, so do not rely on it.
 
 1. **Nothing in `src/redoubt/` imports from `examples/`, and packs don't import each other.** No domain knowledge in the harness. Agents are `AgentSpec`s on top of one pack (ADR 0005). `tests/test_harness_boundary.py` enforces the import rules.
 2. **No implicit writes.** Tools have effect `read`, `propose_write`, or `exec`. A `propose_write` tool returns a proposal; only `approvals.approve()` writes, after a human approves.
@@ -65,6 +65,8 @@ uv run redoubt suggestions [--approve-above 0.9]
 uv run redoubt correct TXN CATEGORY
 uv run redoubt ask "..."    # needs the model in ~/.redoubt/models/
 uv run redoubt trace <run_id>           # a proposal's id works too
+uv run python web/build.py   # builds the page into web/out/; again after any change in web/src/
+uv run redoubt web          # the web UI, on http://127.0.0.1:8321
 uv run redoubt proposals                # changes waiting for a decision
 uv run redoubt approve <id>... [--as MEMBER]   # or: redoubt reject <id>...
 uv run pytest               # database tests skip without Postgres; REDOUBT_REQUIRE_DB=1 makes that a failure

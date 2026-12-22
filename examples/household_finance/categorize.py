@@ -64,7 +64,7 @@ def first_match(description: str, rules: Sequence[Rule]) -> Rule | None:
     return next((r for r in rules if matches(description, r.pattern, r.match)), None)
 
 
-def run_job(conn: Connection, member: Member, trace_root: Path) -> JobResult:
+def run_job(conn: Connection, member: Member, trace_root: Path, surface: str = "cli") -> JobResult:
     """Suggest a category for every shown transaction that has none. Safe to repeat: suggestions
     still waiting from an earlier job are replaced, and decided ones are kept."""
     if member.role != "owner":
@@ -77,7 +77,7 @@ def run_job(conn: Connection, member: Member, trace_root: Path) -> JobResult:
             session_id=WEEK1_SESSION,
             membership_id=member.id,
             role=member.role,
-            surface="cli",
+            surface=surface,
             agent="categorizer",
             pack="household_finance",
             user_input="redoubt categorize",

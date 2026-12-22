@@ -447,7 +447,7 @@ def test_import_categorize_approve_ask_and_inspect(world: World, owner: Browser)
     made = owner.post("/api/forms/rule", {"values": rule}).json()["proposal"]
     owner.post(f"/api/proposals/{made}/approve")
     message = owner.post("/api/queue/refresh").json()["message"]
-    assert message == "2 suggested by rules, 1 matched no rule"
+    assert message == "2 suggested by rules, 1 still need a choice"
 
     queue = owner.http.get("/api/queue").json()
     assert queue["choices"] == ["Groceries", "Odd"]

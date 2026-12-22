@@ -75,10 +75,10 @@ class CategoryQueue:
 
     def refresh(self, conn: Connection, member: Member, trace_root: Path) -> str:
         try:
-            result = run_job(conn, member, trace_root)
+            result = run_job(conn, member, trace_root, surface="web")
         except CategorizeError as error:
             raise SurfaceError(str(error)) from None
-        return f"{result.suggested} suggested by rules, {result.unmatched} matched no rule"
+        return f"{result.suggested} suggested by rules, {result.unmatched} still need a choice"
 
     def decide(
         self, conn: Connection, member: Member, trace_root: Path, choices: Sequence[QueueChoice]
