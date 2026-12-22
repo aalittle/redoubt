@@ -769,9 +769,9 @@ Approval rules:
 - **The target is never read from the payload.** For memory, the apply function writes to `proposal.proposed_by`, taken from the proposal row the harness created. A hijacked viewer run cannot aim a memory write at the owner by putting the owner's id in the payload.
 - The approver's role is re-checked at approval time, from the database, not from the session that made the proposal.
 - The card shows the payload, `affected_rows` (for example "changes 412 transactions"), and the reason under a "written by the model" label. A persuasive reason is part of the attack surface.
-- Apply runs in one database transaction, which also writes the `approval` row, one `write_log` row per changed row, and the trace event. If the apply step fails, nothing changes, status becomes `failed`, and the trace says why. Any other error leaves the proposal pending (ADR 0014).
+- Apply runs in one database transaction, which also writes the `approval` row, one `write_log` row per changed row, and the trace event. If the apply step can't work, nothing changes, status becomes `failed`, and the trace says why. Any other error, such as a deadlock, leaves the proposal pending (ADR 0014).
 - Apply is idempotent: approving an already-applied proposal does nothing. Two approvals at once take turns on a row lock, so the second sees the first's result.
-- A stored proposal can't be edited, only given a new status (ADR 0014).
+- A stored proposal can't be edited, only given a new status (ADR 0014). It must read back exactly as stored, and change exactly the number of rows the card showed, or it is not applied.
 - Each proposal `kind` is a `ProposalKind` the pack declares: a payload model that forbids unknown fields, a scope (`household`: any owner approves; `membership`: only the proposer), and one apply function. The harness calls it by kind; it does not know what a category is. A proposal whose kind no installed pack declares can't be approved, and only its proposer sees it.
 
 **Built so far** (`src/redoubt/approvals.py`, `redoubt proposals`, `approve`, `reject`): proposals raised by a person's command or a job, which have no `run_id`. Proposals from an agent run need a capability token and are not stored yet; the loop returns them, and `redoubt ask` refuses tools that propose writes. The memory kinds are not built.

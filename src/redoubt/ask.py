@@ -380,21 +380,31 @@ def show_trace(root: Path, run_id: str, out: TextIO = sys.stdout, err: TextIO = 
     if path is None and not decisions:
         print(f"error: no trace for run {one_line(run_id)} under {root}", file=err)
         return 1
-    reading = path
-    try:
-        if path is not None:
-            events = read_trace(path)
+    code = 0
+    if path is not None:
+        events = _print_trace(path, out, err)
+        if events is None:
+            code = 1
+        else:
             for event in events:
-                print(format_event(event), file=out)
                 if isinstance(event, ProposalEvent):
                     decisions += find_decision_traces(root, str(event.proposal_id))
             if not events or events[-1].type != "run_end":
                 print("(no run_end: the run did not finish writing its trace)", file=out)
-        for reading in decisions:
-            print("Decision on a proposal, made later:", file=out)
-            for event in read_trace(reading):
-                print(format_event(event), file=out)
+    for decision in decisions:
+        print("Decision on a proposal, made later:", file=out)
+        # One damaged file, say from an attempt that was cut off, must not hide the others.
+        if _print_trace(decision, out, err) is None:
+            code = 1
+    return code
+
+
+def _print_trace(path: Path, out: TextIO, err: TextIO) -> list[TraceEvent] | None:
+    try:
+        events = read_trace(path)
     except (OSError, ValueError) as error:
-        print(f"error: {reading} is not a valid trace: {type(error).__name__}", file=err)
-        return 1
-    return 0
+        print(f"error: {path} is not a valid trace: {type(error).__name__}", file=err)
+        return None
+    for event in events:
+        print(format_event(event), file=out)
+    return events

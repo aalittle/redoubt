@@ -10,12 +10,13 @@ Early development. One question works end to end on a fictional household: `redo
 
 | Works today | Not yet |
 |---|---|
-| `redoubt ask` and `redoubt trace`: a question, the answer from the database, a trace | Identity and `--as <member>`: every run is a placeholder owner for now |
-| The agent loop: tools, limits, the one-repair rule, a trace for every run | |
-| Database setup: roles, grants, migrations, an audit after each migration | CSV import of real or synthetic exports (#13) |
-| Query isolation: the only path for model-written SQL | Identity, capability tokens, approvals, memory |
+| `redoubt ask` and `redoubt trace`: a question, the answer from the database, a trace | Identity for `redoubt ask`: every run is a placeholder owner for now |
+| The agent loop: tools, limits, the one-repair rule, a trace for every run | Capability tokens, so an agent's own proposals can be stored (#76) |
+| Database setup: roles, grants, migrations, an audit after each migration | Rules and categories |
+| Query isolation: the only path for model-written SQL | Memory |
 | `sanitize()`: one path for every string bound for the model | Routing, budgets, the eval suite, the web UI |
-| A deterministic synthetic household generator | The code-execution sandbox |
+| A deterministic synthetic household generator, and `redoubt import` for bank CSVs | The code-execution sandbox |
+| Approvals: `redoubt proposals`, `approve` and `reject` (nothing creates a proposal yet) | |
 
 **Accuracy is the open question.** On questions written independently of the prompt, the local model wrote correct SQL for 4 of 12. See [docs/spikes/r7b.md](docs/spikes/r7b.md). Don't rely on its answers about real money.
 

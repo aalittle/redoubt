@@ -8,6 +8,7 @@ The harness knows a proposal only by its `kind`. A pack declares each kind: what
 like, who may decide it, and the one function that applies it.
 """
 
+import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -21,7 +22,7 @@ from psycopg.rows import TupleRow
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel
 
-from redoubt.injection import strip_controls, strip_controls_value
+from redoubt.injection import content_hash, strip_controls, strip_controls_value
 from redoubt.tools import Scope
 from redoubt.trace import (
     ApprovalEvent,
@@ -92,6 +93,10 @@ class ProposalKind[PayloadT: BaseModel]:
         # is shown nothing about. Forbidding them refuses it instead.
         if self.payload_model.model_config.get("extra") != "forbid":
             raise ValueError(f"proposal kind {self.name}: payload_model must set extra='forbid'")
+        # An excluded field is left out of what is stored and shown, but would still be applied.
+        hidden = [name for name, info in self.payload_model.model_fields.items() if info.exclude]
+        if hidden:
+            raise ValueError(f"proposal kind {self.name}: payload fields can't be hidden: {hidden}")
 
 
 Kinds = Mapping[str, ProposalKind[Any]]
@@ -132,6 +137,14 @@ class _Row:
     proposed_by: UUID
     status: str
     expired: bool
+    affected_rows: int | None
+
+
+def _require_idle(conn: Connection) -> None:
+    """Inside someone else's transaction, `conn.transaction()` is only a savepoint. We would report
+    and trace something as done, and the caller could still roll it back."""
+    if conn.info.transaction_status != TransactionStatus.IDLE:
+        raise RuntimeError("proposals need a connection with no open transaction")
 
 
 def _role(conn: Connection, membership_id: UUID) -> str | None:
@@ -162,7 +175,11 @@ def create_proposal(
 
     There is no run id parameter on purpose: a proposal from an agent run needs a capability token,
     and those are not built. `source` names the command or job, such as "categorize".
+
+    `affected_rows` is a promise, not an estimate: it is on the card, and an apply that changes a
+    different number of rows is undone.
     """
+    _require_idle(conn)
 
     def refuse(why: str, traced: str | None = None) -> ProposalError:
         detail = f"create {kind} by {proposed_by}: {traced or why}"
@@ -174,15 +191,19 @@ def create_proposal(
         raise refuse(f"no installed pack declares the proposal kind {kind!r}")
     if not _may_decide(known, _role(conn, proposed_by), proposed_by, proposed_by):
         raise refuse("only an owner may propose a change to household data")
+    private = known.scope == "membership"
     # Strip before storing, so the text a person approves is the text that is applied.
     try:
         checked = known.payload_model.model_validate(strip_controls_value(dict(payload)))
+        stored = checked.model_dump(mode="json")
+        # Applying reads the stored form back. If that gives anything else, such as a validator
+        # that converts dollars to cents a second time, the card would not match the write.
+        if known.payload_model.model_validate(stored) != checked:
+            raise ValueError("it changes when stored and read back")
     except ValueError as error:  # pydantic's ValidationError is a ValueError
         # The error quotes the payload, which for a member's own data stays out of the trace.
         why = f"the payload is not a valid {kind}: {error}"
-        private = known.scope == "membership"
         raise refuse(why, traced="invalid payload" if private else None) from None
-    stored = checked.model_dump(mode="json")
     clean_reason = strip_controls(reason)
 
     proposal_id = uuid4()
@@ -207,8 +228,10 @@ def create_proposal(
             ProposalEvent,
             proposal_id=proposal_id,
             kind=kind,
-            payload=stored,
-            reason=clean_reason,
+            # A member's own data must not reach the trace (rule 11). A hash still lets an audit
+            # prove which text it was.
+            payload={"sha256": content_hash(json.dumps(stored))} if private else stored,
+            reason=content_hash(clean_reason) if private else clean_reason,
         )
     return proposal_id
 
@@ -270,10 +293,7 @@ def _decide(
     decision: Decision,
     note: str | None,
 ) -> Outcome:
-    # Inside someone else's transaction, `conn.transaction()` is only a savepoint. We would report
-    # "applied" and the caller could still roll it back.
-    if conn.info.transaction_status != TransactionStatus.IDLE:
-        raise RuntimeError("a decision needs a connection with no open transaction")
+    _require_idle(conn)
 
     with conn.transaction():
         found = conn.execute("select run_id from proposal where id = %s", (proposal_id,)).fetchone()
@@ -305,11 +325,13 @@ def _decide_locked(
         return Outcome("refused", shown or why)
 
     # FOR UPDATE makes a second decision on this proposal wait here until the first has finished,
-    # so it sees the final status. clock_timestamp() rather than now(), which is when the
-    # transaction started: a proposal can expire while we wait for the lock.
+    # so it sees the final status. The lock is its own statement because a proposal can expire
+    # during that wait: Postgres works out a locking query's columns before it waits. And
+    # clock_timestamp(), not now(), which is when the transaction started.
+    conn.execute("select 1 from proposal where id = %s for update", (proposal_id,))
     found = conn.execute(
-        "select id, kind, payload, proposed_by, status, expires_at <= clock_timestamp()"
-        " from proposal where id = %s for update",
+        "select id, kind, payload, proposed_by, status, expires_at <= clock_timestamp(),"
+        " affected_rows from proposal where id = %s",
         (proposal_id,),
     ).fetchone()
     if found is None:
@@ -317,7 +339,9 @@ def _decide_locked(
     row = _Row(*found)
     kind = kinds.get(row.kind)
     if kind is None:
-        return refuse(f"no installed pack declares the proposal kind {row.kind!r}")
+        why = f"no installed pack declares the proposal kind {row.kind!r}"
+        # It may be someone's own data, so only its proposer learns that it exists.
+        return refuse(why, shown=None if decided_by == row.proposed_by else "no such proposal")
     # The role as it is now, not as it was when the proposal was made or the session began.
     if not _may_decide(kind, _role(conn, decided_by), decided_by, row.proposed_by):
         if kind.scope == "membership":  # don't confirm that another member's proposal exists
@@ -344,7 +368,7 @@ def _decide_locked(
     if decision == "approved":
         context = ApplyContext(proposal_id, row.proposed_by, decided_by)
         try:
-            changed = _apply(conn, kind, context, row.payload, approval[0])
+            changed = _apply(conn, kind, context, row, approval[0])
         except Exception as exc:
             raise _ApplyFailed(kind.scope) from exc
     _set_status(conn, proposal_id, finished_as)
@@ -367,13 +391,23 @@ def _apply(
     conn: Connection,
     kind: ProposalKind[Any],
     context: ApplyContext,
-    stored_payload: dict[str, Any],
+    row: _Row,
     approval_id: UUID,
 ) -> int:
     """Run the pack's apply function and log every row it says it wrote."""
-    changes = kind.apply(conn, context, kind.payload_model.model_validate(stored_payload))
+    payload = kind.payload_model.model_validate(row.payload)
+    # The pack may have changed since this was stored, for example by adding a field with a
+    # default. The person was not shown that, so it must not be applied.
+    if payload.model_dump(mode="json") != row.payload:
+        raise ApplyError("the pack has changed since this was proposed; make a new proposal")
+    changes = kind.apply(conn, context, payload)
     if not changes:  # an apply that reports nothing would leave a write out of the log
         raise ApplyError("the change would not alter anything")
+    if row.affected_rows is not None and len(changes) != row.affected_rows:
+        raise ApplyError(
+            f"it would change {len(changes)} rows, not the {row.affected_rows} shown;"
+            " make a new proposal"
+        )
     for change in changes:
         conn.execute(
             "insert into write_log (proposal_id, approval_id, applied_by, target_table, target_id,"
@@ -399,18 +433,32 @@ def _record_failure(
     exc: Exception,
     trace: TraceWriter,
 ) -> Outcome:
-    """The transaction has rolled back, so nothing was written. Record why.
+    """The transaction did not finish. Record why.
 
-    Only a failed apply closes the proposal. Any other error, such as a lost connection, says
-    nothing about the proposal and may have come before the permission check, so it stays pending.
+    Only an apply that can't work closes the proposal. Any other error, such as a deadlock or a
+    lost connection, says nothing about the proposal, and may have come before the permission
+    check, so it stays pending and the trace holds no `approval` event.
     """
-    apply_failed = isinstance(exc, _ApplyFailed)
     cause = exc.__cause__ if isinstance(exc, _ApplyFailed) and exc.__cause__ else exc
     # A database error can quote the data it choked on. For a member's own data that must not
     # reach the trace (rule 11), so only the error's type is kept.
     household = isinstance(exc, _ApplyFailed) and exc.scope == "household"
     detail = repr(cause) if household else type(cause).__name__
-    trace.emit(ErrorEvent, where=f"{decision} proposal", message=detail, recoverable=False)
+    where = f"{decision} proposal"
+    if conn.closed:
+        # It may have died during the commit, so the write may have gone through. Don't guess.
+        detail = f"outcome unknown, connection lost: {detail}"
+        trace.emit(ErrorEvent, where=where, message=detail, recoverable=False)
+        return Outcome(
+            "failed", "the database connection was lost; check whether the proposal is still listed"
+        )
+    # OperationalError covers deadlocks, lock timeouts and cancelled queries: trouble with the
+    # server at that moment, not with the change.
+    final = isinstance(exc, _ApplyFailed) and not isinstance(cause, psycopg.OperationalError)
+    trace.emit(ErrorEvent, where=where, message=detail, recoverable=not final)
+    why = str(cause) if isinstance(cause, ApplyError) else f"internal error: {type(cause).__name__}"
+    if not final:
+        return Outcome("failed", f"{why}. Nothing was changed; the proposal is still pending.")
     trace.emit(
         ApprovalEvent,
         proposal_id=proposal_id,
@@ -418,14 +466,6 @@ def _record_failure(
         decided_by=decided_by,
         applied=False,
     )
-    if conn.closed:
-        # The connection may have died during the commit, so the write may have gone through.
-        return Outcome(
-            "failed", "the database connection was lost; check whether the proposal is still listed"
-        )
-    why = str(cause) if isinstance(cause, ApplyError) else f"internal error: {type(cause).__name__}"
-    if not apply_failed:
-        return Outcome("failed", f"{why}. Nothing was changed; the proposal is still pending.")
     with conn.transaction():
         # Only from pending: another decision may have finished in between.
         conn.execute(

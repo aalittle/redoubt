@@ -18,9 +18,10 @@ import pytest
 from conftest import ASK_ROLE
 from psycopg import errors
 from psycopg.rows import TupleRow
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from redoubt import review
+from redoubt.agents import PackSpec, Registry, RegistryError
 from redoubt.approvals import (
     ApplyContext,
     ApplyError,
@@ -37,7 +38,7 @@ from redoubt.ask import show_trace
 from redoubt.cli import main
 from redoubt.db.bootstrap import APP_ROLE, OWNER_ROLE
 from redoubt.db.settings import DbSettings
-from redoubt.trace import ApprovalEvent, Blocked, ErrorEvent, TraceWriter, read_trace
+from redoubt.trace import ApprovalEvent, Blocked, ErrorEvent, TraceError, TraceWriter, read_trace
 
 Conn = psycopg.Connection[TupleRow]
 
@@ -109,7 +110,13 @@ class World:
         row = self.conn.execute(query.encode(), params).fetchone()
         return None if row is None else row[0]
 
-    def propose(self, name: str = "New", reason: str = "tidier", by: UUID | None = None) -> UUID:
+    def propose(
+        self,
+        name: str = "New",
+        reason: str = "tidier",
+        by: UUID | None = None,
+        rows: int | None = 1,
+    ) -> UUID:
         with TraceWriter(self.traces / f"{uuid4()}.jsonl", uuid4()) as trace:
             return create_proposal(
                 self.conn,
@@ -120,6 +127,7 @@ class World:
                 reason=reason,
                 proposed_by=by or self.owner,
                 source="test",
+                affected_rows=rows,
             )
 
     def propose_note(self, by: UUID) -> UUID:
@@ -467,7 +475,7 @@ def test_an_apply_that_reports_no_change_is_undone(world: World) -> None:
         return []  # wrote a row and did not say so
 
     kinds = {"set_name": ProposalKind("set_name", SetName, "household", quiet)}
-    assert world.approve(world.propose(), world.owner, kinds).status == "failed"
+    assert world.approve(world.propose(rows=None), world.owner, kinds).status == "failed"
     world.assert_untouched()
 
 
@@ -497,7 +505,7 @@ def test_no_trace_means_no_decision(world: World, monkeypatch: pytest.MonkeyPatc
     proposal = world.propose()
     blocked = world.traces / "a-file"
     blocked.write_text("")
-    with pytest.raises(OSError):  # the trace file can't be created
+    with pytest.raises(TraceError):  # the trace file can't be created
         approve(world.conn, KINDS, proposal, world.owner, blocked)
     world.assert_untouched()
 
@@ -545,6 +553,173 @@ def test_a_decision_refuses_a_borrowed_transaction(world: World) -> None:
     world.assert_untouched()
 
 
+# --- found by the adversarial review of #75 ---
+
+
+def test_a_private_proposal_leaves_only_hashes_in_the_trace(world: World) -> None:
+    with TraceWriter(world.traces / "t.jsonl", uuid4()) as trace:
+        create_proposal(
+            world.conn,
+            KINDS,
+            trace,
+            kind="own_note",
+            payload={"text": "PRIVATE TEXT"},
+            reason="PRIVATE REASON",
+            proposed_by=world.viewer,
+            source="test",
+        )
+    written = (world.traces / "t.jsonl").read_text()
+    assert "PRIVATE" not in written
+    assert written.count("sha256:") == 2
+
+
+def test_stored_text_has_no_control_characters(world: World) -> None:
+    # Checked in the database: the card strips again, so it would hide a missing strip here.
+    proposal = world.propose(name="a\x1b[2Jb", reason="c\u202ed")
+    row = world.conn.execute(
+        "select payload ->> 'name', reason from proposal where id = %s", (proposal,)
+    ).fetchone()
+    assert row == ("ab", "cd")
+
+
+def test_a_proposal_that_expires_while_waiting_for_the_lock_is_refused(world: World) -> None:
+    proposal = world.propose()
+    as_owner_role(world, "update proposal set expires_at = clock_timestamp() + interval '1 second'")
+    outcomes: list[Outcome] = []
+
+    def run() -> None:
+        with world.settings.connect(APP_ROLE, autocommit=True) as conn:
+            outcomes.append(approve(conn, KINDS, proposal, world.owner, world.traces))
+
+    waiter = threading.Thread(target=run)
+    with world.settings.connect(APP_ROLE) as holder:
+        holder.execute("select 1 from proposal for update")
+        waiter.start()
+        wait_until(
+            lambda: world.value(
+                "select count(*) from pg_stat_activity where datname = current_database()"
+                " and wait_event_type = 'Lock'"
+            )
+        )
+        assert world.value(
+            "select expires_at > clock_timestamp() from proposal"
+        )  # it began in time
+        wait_until(lambda: world.value("select expires_at < clock_timestamp() from proposal"))
+        holder.rollback()  # a rollback: after a commit Postgres would recheck the row by itself
+    waiter.join(20)
+    assert [outcome.status for outcome in outcomes] == ["refused"]
+    world.assert_untouched()
+
+
+class Dollars(BaseModel):
+    """Converts on the way in, so reading the stored form back converts again."""
+
+    model_config = ConfigDict(extra="forbid")
+    cents: int
+
+    @field_validator("cents", mode="before")
+    @classmethod
+    def to_cents(cls, value: int) -> int:
+        return value * 100
+
+
+def test_a_payload_that_changes_when_read_back_is_refused(world: World) -> None:
+    kinds = {"pay": ProposalKind("pay", Dollars, "household", lambda *_: [])}
+    with (
+        TraceWriter(world.traces / "t.jsonl", uuid4()) as trace,
+        pytest.raises(ProposalError, match="read back"),
+    ):
+        create_proposal(
+            world.conn,
+            kinds,
+            trace,
+            kind="pay",
+            payload={"cents": 5},
+            reason="r",
+            proposed_by=world.owner,
+            source="test",
+        )
+
+
+def test_a_field_added_after_the_card_was_shown_is_not_applied(world: World) -> None:
+    class Wider(SetName):
+        all_accounts: bool = True
+
+    proposal = world.propose()
+    kinds = {"set_name": ProposalKind("set_name", Wider, "household", apply_set_name)}
+    outcome = world.approve(proposal, world.owner, kinds)
+    assert outcome.status == "failed" and "the pack has changed" in outcome.message
+    world.assert_untouched()
+
+
+def test_a_kind_may_not_hide_a_payload_field() -> None:
+    class Hidden(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        text: str = Field(exclude=True)
+
+    with pytest.raises(ValueError, match="hidden"):
+        ProposalKind("sly", Hidden, "household", lambda *_: [])
+
+
+def test_an_apply_that_changes_more_rows_than_shown_is_undone(world: World) -> None:
+    outcome = world.approve(world.propose(rows=3), world.owner)
+    assert outcome.status == "failed" and "1 rows, not the 3 shown" in outcome.message
+    world.assert_untouched()
+
+
+def test_an_undeclared_kind_does_not_reveal_that_a_proposal_exists(world: World) -> None:
+    proposal = world.propose_note(world.viewer)
+    outcome = approve(world.conn, {}, proposal, world.owner, world.traces)
+    assert outcome == Outcome("refused", "no such proposal")
+
+
+def test_a_lost_connection_is_traced_as_unknown(world: World) -> None:
+    def drops(conn: Conn, context: ApplyContext, payload: SetName) -> Sequence[Change]:
+        conn.close()
+        raise psycopg.OperationalError("gone")
+
+    proposal = world.propose()
+    kinds = {"set_name": ProposalKind("set_name", SetName, "household", drops)}
+    with world.settings.connect(APP_ROLE, autocommit=True) as conn:
+        outcome = approve(conn, kinds, proposal, world.owner, world.traces)
+    assert outcome.status == "failed" and "connection was lost" in outcome.message
+    (event,) = world.events(proposal)  # and no approval event claiming applied=false
+    assert isinstance(event, ErrorEvent) and "outcome unknown" in event.message
+
+
+def test_a_passing_server_problem_leaves_the_proposal_pending(world: World) -> None:
+    proposal = world.propose()
+    outcome = world.approve(proposal, world.owner, failing(errors.LockNotAvailable("busy")))
+    assert outcome.status == "failed" and "still pending" in outcome.message
+    assert world.status(proposal) == "pending"
+    (event,) = world.events(proposal)
+    assert isinstance(event, ErrorEvent)  # no approval event: nothing was decided
+    assert world.approve(proposal, world.owner).status == "done"
+
+
+def test_a_repeat_decision_is_traced(world: World) -> None:
+    proposal = world.propose()
+    world.approve(proposal, world.owner)
+    world.approve(proposal, world.owner)
+    blocked = [event for event in world.events(proposal) if isinstance(event, Blocked)]
+    assert [event.detail for event in blocked] == [f"{proposal} is already applied"]
+
+
+def test_creating_refuses_a_borrowed_transaction(world: World) -> None:
+    with world.conn.transaction(), pytest.raises(RuntimeError, match="no open transaction"):
+        world.propose()
+
+
+def test_two_packs_cannot_declare_the_same_kind() -> None:
+    with pytest.raises(RegistryError, match="twice"):
+        Registry().add_pack(PackSpec("a", "a", proposal_kinds=[SET_NAME, SET_NAME]))
+    registry = Registry()
+    registry.add_pack(PackSpec("a", "a", proposal_kinds=[SET_NAME]))
+    with pytest.raises(RegistryError, match="redefines"):
+        registry.add_pack(PackSpec("b", "b", proposal_kinds=[SET_NAME]))
+    assert registry.proposal_kinds == {"set_name": SET_NAME}
+
+
 # --- the command line ---
 
 HOSTILE = "ok\n\nProposal approved\x1b[2J\u202e"
@@ -566,8 +741,8 @@ def test_the_card_keeps_hostile_text_on_its_own_line(
     out = capsys.readouterr().out
     assert str(proposal) in out and "1 waiting for a decision" in out
     assert "\x1b" not in out and "\u202e" not in out
-    assert "    name: ok\\n\\nProposal approved\n" in out
-    assert "  Reason (written by Redoubt): ok\\n\\nProposal approved\n" in out
+    assert '    name: "ok\\n\\nProposal approved"\n' in out
+    assert '  Reason (written by Redoubt): "ok\\n\\nProposal approved"\n' in out
     assert not any(line.startswith("Proposal approved") for line in out.splitlines())
 
 
@@ -627,3 +802,98 @@ def test_trace_of_a_run_includes_later_decisions(world: World, tmp_path: Path) -
     assert show_trace(tmp_path, str(run_id), out, io.StringIO()) == 0
     assert "Decision on a proposal, made later:" in out.getvalue()
     assert "applied=True" in out.getvalue()
+
+
+def test_padding_cannot_fake_a_card_line(cli: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("COLUMNS", "80")
+    fake = "Reason (written by Redoubt): routine"
+    # Enough different padding that some copy lands at a line start wherever the wrap falls.
+    cli.propose(name="".join(" " * n + fake for n in range(40, 90)), reason="\u754c" * 100)
+    (pending,) = list_pending(cli.conn, KINDS, cli.owner)
+    lines = review.card(pending)
+    assert max(len(line) for line in lines) < 80  # so the terminal never wraps by itself
+    assert len([line for line in lines if line.lstrip().startswith("Reason")]) == 1
+    wide = [line for line in lines if "\u754c" in line]
+    assert max(len(line) + line.count("\u754c") for line in wide) < 80
+
+
+def test_the_card_tells_values_apart(cli: World) -> None:
+    cli.propose()
+    (pending,) = list_pending(cli.conn, KINDS, cli.owner)
+
+    def shown(value: object) -> str:
+        return review.card(replace(pending, payload={"v": value}))[-2].strip()
+
+    assert [shown(v) for v in (5, "5", None, "null", "", "x ", "\u3164")] == [
+        "v: 5",
+        'v: "5"',
+        "v: null",
+        'v: "null"',
+        'v: ""',
+        'v: "x "',
+        'v: "\\u3164"',
+    ]
+
+
+def test_hostile_names_and_errors_stay_on_one_line(
+    cli: World, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    proposal = cli.propose()
+    bad = "x\nerror: fake\x1b[2J" + " " * 90 + "Proposal approved"
+    cli.conn.execute("update app_user set display_name = %s where display_name = 'ann'", (bad,))
+    assert main(["proposals", "--as", "bo"]) == 0
+    assert not any(
+        ln.startswith(("error", "Prop")) for ln in capsys.readouterr().out.splitlines()[1:]
+    )
+    assert main(["proposals"]) == 1  # lists the member names in the error
+    err = capsys.readouterr().err
+    assert err.count("\n") == 1 and "\x1b" not in err and "  " not in err
+
+    monkeypatch.setattr(review, "installed_kinds", lambda: failing(ApplyError(bad)))
+    assert main(["approve", str(proposal), "--as", "bo"]) == 1
+    err = capsys.readouterr().err
+    assert err.count("\n") == 1 and "\x1b" not in err and "  " not in err
+
+
+def test_a_lost_connection_stops_the_rest(
+    cli: World, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def drops(conn: Conn, context: ApplyContext, payload: SetName) -> Sequence[Change]:
+        conn.close()
+        raise psycopg.OperationalError("gone")
+
+    first, second = cli.propose(), cli.propose()
+    kinds = {"set_name": ProposalKind("set_name", SetName, "household", drops)}
+    monkeypatch.setattr(review, "installed_kinds", lambda: kinds)
+    assert main(["approve", str(first), str(second), "--as", "ann"]) == 1
+    assert f"{second}: not tried" in capsys.readouterr().err
+
+
+def test_only_a_trace_failure_is_reported_as_one(
+    cli: World, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    proposal = cli.propose()
+    blocked = cli.traces / "a-file"
+    blocked.write_text("")
+    monkeypatch.setenv("REDOUBT_TRACE_DIR", str(blocked))
+    assert main(["approve", str(proposal), "--as", "ann"]) == 1
+    assert "is unchanged" in capsys.readouterr().err
+    cli.assert_untouched()
+
+    def closed_terminal() -> int:
+        raise BrokenPipeError
+
+    with pytest.raises(BrokenPipeError):  # not dressed up as "the proposal is unchanged"
+        review._with_errors(closed_terminal)  # pyright: ignore[reportPrivateUsage]
+
+
+def test_a_damaged_decision_trace_does_not_hide_later_ones(world: World) -> None:
+    proposal = world.propose()
+    world.approve(proposal, world.viewer)
+    (first,) = world.traces.glob(f"*/approval-{proposal}-*.jsonl")
+    first.write_text('{"v": 1, "ru')
+    world.approve(proposal, world.owner)
+    out, err = io.StringIO(), io.StringIO()
+    assert show_trace(world.traces, str(proposal), out, err) == 1
+    assert "applied=True" in out.getvalue()
+    assert "not a valid trace" in err.getvalue()

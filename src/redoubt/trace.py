@@ -242,6 +242,11 @@ def approval_trace_path(root: Path, proposal_id: UUID, day: date) -> Path:
     return root / day.isoformat() / f"approval-{proposal_id}-{uuid4().hex[:12]}.jsonl"
 
 
+class TraceError(OSError):
+    """The trace itself can't be written. Its own type, so that a caller can tell it from any
+    other OSError, such as a closed terminal, and say truthfully what did not happen."""
+
+
 class TraceWriter:
     """Writes one run's events. Used as a context manager, so the file always closes."""
 
@@ -250,10 +255,16 @@ class TraceWriter:
         self.run_id = run_id
         self._seq = 0
         self._ended = False
-        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            raise TraceError(error.errno, error.strerror) from error
         # "x": never overwrite an existing trace. Unbuffered: a line is on disk when write returns,
         # and a failed write can't reappear later when the file closes.
-        self._file = path.open("xb", buffering=0)
+        try:
+            self._file = path.open("xb", buffering=0)
+        except OSError as error:
+            raise TraceError(error.errno, error.strerror) from error
 
     def __enter__(self) -> Self:
         return self
@@ -272,7 +283,10 @@ class TraceWriter:
             raise RuntimeError("run_end must be the last event in a run's trace")
         cleaned = {name: _clean(value) for name, value in fields.items()}
         event = event_type(run_id=self.run_id, seq=self._seq, ts=datetime.now(UTC), **cleaned)
-        self._file.write((event.model_dump_json() + "\n").encode("utf-8"))
+        try:
+            self._file.write((event.model_dump_json() + "\n").encode("utf-8"))
+        except OSError as error:
+            raise TraceError(error.errno, error.strerror) from error
         self._seq += 1
         self._ended = isinstance(event, RunEnd)
         return event

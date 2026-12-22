@@ -1,13 +1,15 @@
 """`redoubt proposals`, `approve` and `reject`: a person decides what gets written.
 
 The card is part of the attack surface. A model may have written the reason, and a merchant name
-may be in the payload. So every value is printed on one line after a label, with control characters
-removed and line breaks shown as escapes, and a model's reason is labelled as one.
+may be in the payload. So every value is printed as JSON after a label, with control characters
+removed and each continued line marked, and a model's reason is labelled as one.
 """
 
 import argparse
 import json
+import shutil
 import sys
+import unicodedata
 from collections.abc import Callable
 from typing import TextIO
 from uuid import UUID
@@ -20,10 +22,16 @@ from redoubt.ask import one_line, trace_dir
 from redoubt.db.bootstrap import APP_ROLE
 from redoubt.db.packs import discover_packs
 from redoubt.db.settings import SettingsError, load_settings
+from redoubt.injection import strip_controls_value
 from redoubt.members import MemberError, find_member
+from redoubt.trace import TraceError
 
 # `type` is evaluated only when used: at run time this argparse class can't take [...].
 type Commands = argparse._SubParsersAction[argparse.ArgumentParser]  # pyright: ignore[reportPrivateUsage]
+
+
+# Letters that draw as blank space, so a value could look empty. Shown as escapes instead.
+_BLANK_LETTERS = "\u115f\u1160\u2800\u3164\uffa0"
 
 
 def add_review_commands(commands: Commands) -> None:
@@ -58,22 +66,47 @@ def installed_kinds() -> Kinds:
     return registry.proposal_kinds
 
 
+def _width(char: str) -> int:
+    return 2 if unicodedata.east_asian_width(char) in "WF" else 1
+
+
+def _field(label: str, value: object) -> list[str]:
+    """One labelled value, as JSON, wrapped here rather than by the terminal.
+
+    Text padded with spaces to the terminal's width would otherwise wrap into what looks like
+    another line of the card. Wrapping here puts a `|` before every continued line. JSON quotes
+    show where text starts and ends, tell "5" from 5, and turn line breaks into \\n.
+    """
+    text = json.dumps(strip_controls_value(value), ensure_ascii=False)
+    for char in _BLANK_LETTERS:
+        text = text.replace(char, f"\\u{ord(char):04x}")
+    room = max(shutil.get_terminal_size().columns, 40) - 1
+    lines: list[str] = []
+    line, used = f"  {label}: ", len(label) + 4
+    for char in text:
+        if used + _width(char) > room:
+            lines.append(line)
+            line, used = "    | ", 6
+        line += char
+        used += _width(char)
+    return [*lines, line]
+
+
 def card(proposal: PendingProposal) -> list[str]:
-    rows = "unknown" if proposal.affected_rows is None else str(proposal.affected_rows)
+    rows = "not stated" if proposal.affected_rows is None else proposal.affected_rows
     author = "written by the model, not checked" if proposal.by_model else "written by Redoubt"
     lines = [
         f"Proposal {proposal.id}",
-        f"  Kind: {one_line(proposal.kind)}",
+        *_field("Kind", proposal.kind),
         f"  Rows it changes: {rows}",
-        f"  From: {one_line(proposal.source)}, for {one_line(proposal.proposed_by)}",
+        *_field("From", proposal.source),
+        *_field("Proposed by", proposal.proposed_by),
         f"  Expires: {proposal.expires_at.astimezone():%Y-%m-%d %H:%M}",
         "  What would be applied:",
     ]
     for name, value in proposal.payload.items():
-        text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
-        lines.append(f"    {one_line(name)}: {one_line(text)}")
-    lines.append(f"  Reason ({author}): {one_line(proposal.reason)}")
-    return lines
+        lines += _field(f"  {one_line(name)}", value)
+    return [*lines, *_field(f"Reason ({author})", proposal.reason)]
 
 
 def run_proposals(args: argparse.Namespace) -> int:
@@ -109,24 +142,33 @@ def _decide_all(
     # to own its transaction from start to finish.
     with load_settings().connect(APP_ROLE, autocommit=True) as conn:
         member = find_member(conn, args.member)
-        for proposal_id in args.ids:
+        for position, proposal_id in enumerate(args.ids):
             outcome = decide(conn, kinds, proposal_id, member.id, trace_dir(), args.note)
-            line = f"{proposal_id}: {one_line(outcome.message)}"
+            line = f"{proposal_id}: {_message(outcome.message)}"
             if outcome.status in ("done", "already"):
                 rows = f" ({outcome.changes} rows changed)" if outcome.changes else ""
                 print(f"{line}{rows}", file=out)
             else:
                 print(f"error: {line}", file=err)
                 worst = 1
+            if conn.closed:
+                for skipped in args.ids[position + 1 :]:
+                    print(f"error: {skipped}: not tried", file=err)
+                break
     return worst
+
+
+def _message(text: str) -> str:
+    """An error can quote data, so no line breaks and no padding that wraps into a fake line."""
+    return " ".join(one_line(text).split())
 
 
 def _with_errors(action: Callable[[], int]) -> int:
     try:
         return action()
     except (MemberError, RegistryError, SettingsError, psycopg.Error) as error:
-        print(f"error: {one_line(str(error))}", file=sys.stderr)
-    except OSError as error:
+        print(f"error: {_message(str(error))}", file=sys.stderr)
+    except TraceError as error:
         print(
             f"error: cannot write the trace under {trace_dir()}: {error.strerror}."
             " The proposal it was for is unchanged.",
