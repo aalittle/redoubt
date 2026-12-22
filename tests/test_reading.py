@@ -2,6 +2,7 @@
 Postgres. See docs/adr/0012-show-the-reading.md."""
 
 import io
+import time
 from collections.abc import Mapping
 from datetime import date
 from pathlib import Path
@@ -437,3 +438,266 @@ def test_this_year_runs_through_the_current_month(phrase: str) -> None:
     )
     assert {f.name: f.value for f in reading.fields}["months"].startswith("2026-01 to 2026-12")
     assert reading.sql is not None and "'2026-12'" in reading.sql
+
+
+# ---- category names (#88) -----------------------------------------------------------------------
+
+LONG_LIST = Vocabulary.from_names(
+    descriptions=["CORNER COFFEE HOUSE", "BELL INTERNET", "SEABIRD FUEL", "SOBEYS #412"],
+    categories=[
+        "Bank fees",
+        "Car insurance",
+        "Coffee",
+        "Gas",
+        "Gas & electricity",
+        "Gifts",
+        "Groceries",
+        "Income",
+        "Insurance",
+        "Other",
+        "Pets",
+        "Restaurants",
+        "Summer camp",
+        "Tax refund",
+        "Taxis",
+        "Work - Sam",
+    ],
+    accounts=["Visa"],
+)
+
+
+def long_list(question: str) -> tuple[dict[str, str], Reading]:
+    reading = FinanceReader(LONG_LIST, TODAY, FakeRun()).read(question, {})
+    return shown(reading), reading
+
+
+@pytest.mark.parametrize(
+    ("asked", "category"),
+    [
+        ("restaurant", "Restaurants"),
+        ("restaurants", "Restaurants"),
+        ("eating out", "Restaurants"),
+        ("a taxi", "Taxis"),
+        ("my pet", "Pets"),
+        ("gift", "Gifts"),
+        ("bank fee", "Bank fees"),
+        ("grocery", "Groceries"),
+        ("gas", "Gas"),
+        ("gas and electricity", "Gas & electricity"),
+        ("gas & electricity", "Gas & electricity"),
+        ("car insurance", "Car insurance"),
+        ("insurance", "Insurance"),
+        ("insurance and car insurance", "Car insurance, Insurance"),
+        ("work sam", "Work - Sam"),
+        ("tax refund", "Tax refund"),
+        ("summer camp", "Summer camp"),
+        ("other", "Other"),
+        ("groceries and restaurant", "Groceries, Restaurants"),
+        ("groceries, gas, and gifts", "Gas, Gifts, Groceries"),
+    ],
+)
+def test_a_category_is_read_by_its_name_and_nothing_else(asked: str, category: str) -> None:
+    fields, reading = long_list(f"How much did I spend on {asked} in October 2026?")
+    assert (fields["categories"], fields["merchants"]) == (category, "any")
+    assert fields["measure"].startswith("spending")
+    assert fields["months"].startswith("2026-10 ")
+    assert reading.sql is not None and reading.missing == ()
+
+
+def test_a_long_name_can_be_left_out_whole() -> None:
+    fields, _ = long_list("How much did I spend in 2026 excluding gas and electricity?")
+    assert (fields["categories"], fields["excluded_categories"]) == ("any", "Gas & electricity")
+    fields, _ = long_list("How much on insurance in 2026, not counting car insurance?")
+    assert (fields["categories"], fields["excluded_categories"]) == ("Insurance", "Car insurance")
+
+
+def test_a_common_word_that_is_a_category_is_not_read_from_other_uses() -> None:
+    for question in (
+        "How much did I spend on other things in 2026?",
+        "How much did I spend in 2026 other than groceries?",
+    ):
+        assert "Other" not in long_list(question)[0]["categories"]
+
+
+def test_a_store_in_full_beats_a_category_word_inside_it() -> None:
+    fields, _ = long_list("How much did I spend at Bell Internet and Seabird Fuel in 2026?")
+    assert (fields["categories"], fields["merchants"]) == ("any", "bell internet, seabird fuel")
+
+
+@pytest.mark.parametrize(
+    ("asked", "word"),
+    [
+        ("groceries and bookstores", "bookstores"),
+        ("bookstores and groceries", "bookstores"),
+        ("groceries, bookstores and gas", "bookstores"),
+        ("food and gas", "food"),
+    ],
+)
+def test_a_list_with_an_unknown_name_is_declined(asked: str, word: str) -> None:
+    _, reading = long_list(f"How much did I spend on {asked} in October 2026?")
+    assert reading.sql is None
+    assert any(f"'{word}'" in why for why in reading.missing)
+
+
+def test_words_after_a_name_that_are_not_names_do_not_decline_it() -> None:
+    for question in (
+        "Which month in 2026 did I spend the most on groceries, and how much was it?",
+        "How much did I spend on groceries and in total in October 2026?",
+        "In September and October 2026, how much on groceries and gas?",
+    ):
+        assert long_list(question)[1].sql is not None, question
+
+
+def test_not_a_name_is_declined_when_it_is_unclear_what_is_left_out() -> None:
+    _, reading = long_list("How much in 2026 on groceries that are not gifts?")
+    assert reading.sql is None and "'not'" in " ".join(reading.missing)
+
+
+def household(*extra: str) -> Vocabulary:
+    return Vocabulary.from_names(
+        descriptions=["LOBLAWS", "COSTCO WHSE #1", "PET VALU CANADA", "WHOLE FOODS MARKET"],
+        categories=[
+            *("Gas", "Groceries", "Income", "Insurance", "Other", "Pets", "Rent", "Transfer"),
+            *extra,
+        ],
+        accounts=["Savings", "Visa"],
+    )
+
+
+@pytest.mark.parametrize(
+    ("question", "extra", "categories", "merchants"),
+    [
+        # A general word next to a name is not a second category.
+        ("How much was my phone bill in 2026?", ["Bills", "Phone"], "Phone", "any"),
+        ("How much on my kid's shoes in 2026?", ["Kids", "Shoes"], "Shoes", "any"),
+        ("How much on grocery shopping in 2026?", ["Shopping"], "Groceries", "any"),
+        # The words of a store's name are not a category.
+        ("How much did I spend at Pet Valu in 2026?", [], "any", "pet valu canada"),
+        ("How much at Whole Foods in 2026?", ["Food"], "any", "whole foods market"),
+        # A comma separates names. It never joins them.
+        (
+            "How much on car, insurance and gas in 2026?",
+            ["Car", "Car insurance"],
+            "Car, Gas, Insurance",
+            "any",
+        ),
+        ("How much on food at Loblaws in 2026?", ["Food"], "Food", "loblaws"),
+        ("How much on other at Costco in 2026?", [], "Other", "costco whse"),
+        ("How much on the movie in 2026?", ["Movies"], "Movies", "any"),
+        ("How much on children\u2019s clothes in 2026?", ["Children's clothes"], None, "any"),
+        # Words inside a longer name don't mean a transfer or income.
+        ("How much on account transfers in 2026?", ["Account transfer"], None, "any"),
+        ("How much on salary advances in 2026?", ["Salary advance"], None, "any"),
+        ("How much on groceries and on my rent in 2026?", [], "Groceries, Rent", "any"),
+        # A category's own name beats a word that only suggests another one.
+        ("How much on takeout in 2026?", ["Dining", "Takeout"], "Takeout", "any"),
+        ("How much on breakdown cover in 2026?", ["Breakdown cover"], "Breakdown cover", "any"),
+        # Ordinary words after a name don't stop the answer.
+        ("How much on groceries, please?", [], "Groceries", "any"),
+        ("How much on groceries, broken down by month in 2026?", [], "Groceries", "any"),
+        ("Show me groceries and tell me the total for 2026", [], "Groceries", "any"),
+        ("How much on rent in 2026, with refunds taken off?", [], "Rent", "any"),
+        ("How much did my wife and kids spend on groceries in 2026?", [], "Groceries", "any"),
+        ("How much on groceries, year to date?", [], "Groceries", "any"),
+        ("How much on groceries, overall, in 2026?", [], "Groceries", "any"),
+        ("How much on groceries, net of refunds, in 2026?", [], "Groceries", "any"),
+        ("How much was my last Costco trip in 2026?", ["Trips"], "any", "costco whse"),
+        ("In Q3, groceries cost me how much?", [], "Groceries", "any"),
+        ("How much did my wife and I spend on groceries in 2026?", [], "Groceries", "any"),
+    ],
+)
+def test_names_in_ordinary_wording(
+    question: str, extra: list[str], categories: str | None, merchants: str
+) -> None:
+    reading = FinanceReader(household(*extra), TODAY, FakeRun()).read(question, {})
+    fields = shown(reading)
+    assert fields["categories"] == (categories or extra[0])
+    assert (fields["merchants"], fields["status"]) == (merchants, "posted and pending")
+    assert reading.sql is not None, reading.missing
+
+
+@pytest.mark.parametrize(
+    ("question", "extra", "why"),
+    [
+        # A name of one word never hides words the reading can't express.
+        ("What was my net income in 2026?", [], "'net income'"),
+        ("How much did I transfer to savings in 2026?", [], "'transfer'"),
+        ("How much salary did I get in 2026?", ["Salary"], "income has no spending category"),
+        ("How much on groceries over the holidays?", ["Holidays"], "'holidays'"),
+        ("How much on pet insurance in 2026?", [], "Pets, Insurance or both"),
+        ("How much on groceries and a gym membership in 2026?", [], "'gym membership'"),
+        ("How much on car payments and groceries in 2026?", [], "'car'"),
+        ("How much on groceries as well as books in 2026?", [], "'books'"),
+        ("How much on groceries, books in 2026?", [], "'books'"),
+        ("How much on groceries and on books in 2026?", [], "'books'"),
+        ("How much on groceries, gas, books in 2026?", [], "'books'"),
+        ("How much on groceries and taxes in 2026?", [], "'taxes'"),
+        ("How much on groceries and just books in 2026?", [], "'books'"),
+        ("How much on groceries and show tickets in 2026?", [], "'show tickets'"),
+        ("How much on groceries and a 401k in 2026?", [], "'401k'"),
+        ("How much on groceries and books using my Visa in 2026?", [], "'books'"),
+        ("Excluding rent, groceries in 2026?", [], "where the list"),
+        ("In 2026, excluding rent, groceries and gas cost how much?", [], "where the list"),
+        ("How much on groceries with books in 2026?", [], "'books'"),
+        ("How much on groceries / books in 2026?", [], "'books'"),
+        ('How much on groceries and "books" in 2026?', [], "'books'"),
+        ("How much on groceries and 3 books in 2026?", [], "'books'"),
+        ("How much on groceries in October and books?", [], "'books'"),
+    ],
+)
+def test_what_could_be_misread_is_declined(question: str, extra: list[str], why: str) -> None:
+    reading = FinanceReader(household(*extra), TODAY, FakeRun()).read(question, {})
+    assert reading.sql is None
+    assert why in " ".join(reading.missing)
+
+
+def test_correcting_the_category_settles_two_names_side_by_side() -> None:
+    reading = FinanceReader(household(), TODAY, FakeRun()).read(
+        "How much on pet insurance in 2026?", {"categories": "Insurance"}
+    )
+    assert reading.sql is not None and "'Pets'" not in reading.sql
+
+
+@pytest.mark.parametrize(
+    ("question", "included", "excluded"),
+    [
+        ("How much in 2026 excluding groceries and gas?", "any", "Gas, Groceries"),
+        ("How much in 2026 excluding rent, groceries and gas?", "any", "Gas, Groceries, Rent"),
+        ("How much in 2026 if you leave groceries and gas out?", "any", "Gas, Groceries"),
+        ("How much in 2026 excluding rent, gas, groceries?", "any", "Gas, Groceries, Rent"),
+        ("Excluding rent, gas and pets, how much in 2026?", "any", "Gas, Pets, Rent"),
+        ("How much, excluding rent, on groceries and gas in 2026?", "Gas, Groceries", "Rent"),
+        ("Excluding rent, how much on groceries in 2026?", "Groceries", "Rent"),
+        ("How much in 2026 excluding my rent and my groceries?", "any", "Groceries, Rent"),
+    ],
+)
+def test_a_list_is_left_out_whole(question: str, included: str, excluded: str) -> None:
+    fields = shown(FinanceReader(household(), TODAY, FakeRun()).read(question, {}))
+    assert (fields["categories"], fields["excluded_categories"]) == (included, excluded)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "a" * 2000,
+        "a-" * 1000,
+        "groceries and " * 140,
+        "and a " * 330,
+        "groceries " * 200,
+        "groceries, " * 180,
+    ],
+)
+def test_a_long_question_is_read_quickly(text: str) -> None:
+    started = time.monotonic()
+    read(text + "!")
+    assert time.monotonic() - started < 2
+
+
+def test_a_store_called_transfer_does_not_make_a_transfer_question_answerable() -> None:
+    vocab = Vocabulary.from_names(["TRANSFER TO SAVINGS"], ["Groceries"], ["Visa"])
+    reading = FinanceReader(vocab, TODAY, FakeRun()).read("How much did I transfer to savings?", {})
+    assert reading.sql is None and "'transfer'" in " ".join(reading.missing)
+
+
+def test_typing_a_placeholder_is_harmless() -> None:
+    assert read("How much on qxzaqxz qxzbqxz groceries in 2026?").sql is not None
