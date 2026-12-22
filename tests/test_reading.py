@@ -437,3 +437,116 @@ def test_this_year_runs_through_the_current_month(phrase: str) -> None:
     )
     assert {f.name: f.value for f in reading.fields}["months"].startswith("2026-01 to 2026-12")
     assert reading.sql is not None and "'2026-12'" in reading.sql
+
+
+# ---- category names (#88) -----------------------------------------------------------------------
+
+LONG_LIST = Vocabulary.from_names(
+    descriptions=["CORNER COFFEE HOUSE", "BELL INTERNET", "SEABIRD FUEL", "SOBEYS #412"],
+    categories=[
+        "Bank fees",
+        "Car insurance",
+        "Coffee",
+        "Gas",
+        "Gas & electricity",
+        "Gifts",
+        "Groceries",
+        "Income",
+        "Insurance",
+        "Other",
+        "Pets",
+        "Restaurants",
+        "Summer camp",
+        "Tax refund",
+        "Taxis",
+        "Work - Sam",
+    ],
+    accounts=["Visa"],
+)
+
+
+def long_list(question: str) -> tuple[dict[str, str], Reading]:
+    reading = FinanceReader(LONG_LIST, TODAY, FakeRun()).read(question, {})
+    return shown(reading), reading
+
+
+@pytest.mark.parametrize(
+    ("asked", "category"),
+    [
+        ("restaurant", "Restaurants"),
+        ("restaurants", "Restaurants"),
+        ("eating out", "Restaurants"),
+        ("a taxi", "Taxis"),
+        ("my pet", "Pets"),
+        ("gift", "Gifts"),
+        ("bank fee", "Bank fees"),
+        ("grocery", "Groceries"),
+        ("gas", "Gas"),
+        ("gas and electricity", "Gas & electricity"),
+        ("gas & electricity", "Gas & electricity"),
+        ("car insurance", "Car insurance"),
+        ("insurance", "Insurance"),
+        ("insurance and car insurance", "Car insurance, Insurance"),
+        ("work sam", "Work - Sam"),
+        ("tax refund", "Tax refund"),
+        ("summer camp", "Summer camp"),
+        ("other", "Other"),
+        ("groceries and restaurant", "Groceries, Restaurants"),
+        ("groceries, gas, and gifts", "Gas, Gifts, Groceries"),
+    ],
+)
+def test_a_category_is_read_by_its_name_and_nothing_else(asked: str, category: str) -> None:
+    fields, reading = long_list(f"How much did I spend on {asked} in October 2026?")
+    assert (fields["categories"], fields["merchants"]) == (category, "any")
+    assert fields["measure"].startswith("spending")
+    assert fields["months"].startswith("2026-10 ")
+    assert reading.sql is not None and reading.missing == ()
+
+
+def test_a_long_name_can_be_left_out_whole() -> None:
+    fields, _ = long_list("How much did I spend in 2026 excluding gas and electricity?")
+    assert (fields["categories"], fields["excluded_categories"]) == ("any", "Gas & electricity")
+    fields, _ = long_list("How much on insurance in 2026, not counting car insurance?")
+    assert (fields["categories"], fields["excluded_categories"]) == ("Insurance", "Car insurance")
+
+
+def test_a_common_word_that_is_a_category_is_not_read_from_other_uses() -> None:
+    for question in (
+        "How much did I spend on other things in 2026?",
+        "How much did I spend in 2026 other than groceries?",
+    ):
+        assert "Other" not in long_list(question)[0]["categories"]
+
+
+def test_a_store_in_full_beats_a_category_word_inside_it() -> None:
+    fields, _ = long_list("How much did I spend at Bell Internet and Seabird Fuel in 2026?")
+    assert (fields["categories"], fields["merchants"]) == ("any", "bell internet, seabird fuel")
+
+
+@pytest.mark.parametrize(
+    ("asked", "word"),
+    [
+        ("groceries and bookstores", "bookstores"),
+        ("bookstores and groceries", "bookstores"),
+        ("groceries, bookstores and gas", "bookstores"),
+        ("food and gas", "food"),
+    ],
+)
+def test_a_list_with_an_unknown_name_is_declined(asked: str, word: str) -> None:
+    _, reading = long_list(f"How much did I spend on {asked} in October 2026?")
+    assert reading.sql is None
+    assert any(f"'{word}'" in why for why in reading.missing)
+
+
+def test_words_after_a_name_that_are_not_names_do_not_decline_it() -> None:
+    for question in (
+        "Which month in 2026 did I spend the most on groceries, and how much was it?",
+        "How much did I spend on groceries and in total in October 2026?",
+        "In September and October 2026, how much on groceries and gas?",
+    ):
+        assert long_list(question)[1].sql is not None, question
+
+
+def test_not_a_name_is_declined_when_it_is_unclear_what_is_left_out() -> None:
+    _, reading = long_list("How much in 2026 on groceries that are not gifts?")
+    assert reading.sql is None and "'not'" in " ".join(reading.missing)

@@ -63,6 +63,8 @@ After each import, do steps 4 and 5 again.
 
 Type a question in plain words, such as "How much did I spend on groceries in October 2026?" **How it was read** shows each part of the question as it was understood, and whether that came from your words or was assumed. Check it before trusting the number. If a part is wrong, choose **Change**, type the right value, and ask again.
 
+Use your own category names. Singular or plural both work, and so does "and" for "&". If a list has a name it doesn't know, it says so instead of answering for the rest.
+
 Rows without a category are in no category total. If a total looks low, check **Categories to set** first.
 
 ## See what it did
