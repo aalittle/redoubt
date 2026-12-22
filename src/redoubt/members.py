@@ -21,13 +21,17 @@ class Member:
     role: str
 
 
-def find_member(conn: psycopg.Connection[TupleRow], name: str | None) -> Member:
-    """The named member. With no name, the only member, or an error if there are several."""
+def list_members(conn: psycopg.Connection[TupleRow]) -> list[Member]:
     rows = conn.execute(
         "select m.id, u.display_name, m.role from membership m"
         " join app_user u on u.id = m.user_id order by u.display_name"
     ).fetchall()
-    members = [Member(row[0], row[1], row[2]) for row in rows]
+    return [Member(row[0], row[1], row[2]) for row in rows]
+
+
+def find_member(conn: psycopg.Connection[TupleRow], name: str | None) -> Member:
+    """The named member. With no name, the only member, or an error if there are several."""
+    members = list_members(conn)
     if not members:
         raise MemberError("the household has no members yet; import a file first")
     if name is None:

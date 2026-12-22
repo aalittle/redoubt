@@ -1,0 +1,87 @@
+# Runbook
+
+How to run Redoubt on your own data. Everything stays on this Mac.
+
+## Start it
+
+Once, and again after pulling new code:
+
+```bash
+uv sync
+```
+
+```bash
+docker compose up -d
+```
+
+```bash
+uv run redoubt db setup
+```
+
+```bash
+uv run python web/build.py
+```
+
+`db setup` creates the tables or adds new ones. It never removes data, and it is safe to repeat. `build.py` builds the page, and downloads its pinned packages.
+
+Every time:
+
+```bash
+uv run redoubt web
+```
+
+Open the address it prints, http://127.0.0.1:8321. Ctrl-C stops it. Only this Mac can reach it. The profile switcher says who you are; it is not a login.
+
+## Import
+
+1. Download a CSV from your bank.
+2. Open **Import** and choose the file.
+3. Type the account's name. For a new account, also choose its type.
+4. Choose the file layout, then **Import**.
+
+Importing the same file again is safe: rows already stored are skipped. Read the summary. "Left unpaired" lists possible transfers between your accounts that it was not sure about, so they still count as spending or income.
+
+If your bank's layout isn't listed, the file is refused or the numbers look wrong. Don't keep the import: ask for a new layout, using made-up lines in the same shape.
+
+The first file decides whether the household is real or fictional. The two can't mix, so use a separate database for the demo.
+
+## Categorize
+
+A new household has no categories. On **Review**:
+
+1. Open **Add categories**, type your list with commas, choose **Propose**, then **Approve** the card that appears.
+2. Under **Categories to set**, the stores with the most rows come first. Choose a category and **Save**. This sets every row in that group, and proposes a rule for the next import.
+3. Approve the rule if it is right. The card shows what it matches today. For a store whose description changes each time (`FRESH MART #12`), reject it and add a `contains` rule for `fresh mart` instead.
+4. Choose **Look for suggestions**. Your rules suggest categories for the rest. A suggestion changes nothing yet.
+5. Open a group to see its rows. **Reject** the wrong ones: they won't be suggested by that rule again. Then approve all that are left at or above the confidence shown.
+
+A rule's suggestion always has confidence 1, because the rule is yours. The number will matter once a model makes suggestions too.
+
+After each import, do steps 4 and 5 again.
+
+## Ask
+
+Type a question in plain words, such as "How much did I spend on groceries in October 2026?" **How it was read** shows each part of the question as it was understood, and whether that came from your words or was assumed. Check it before trusting the number. If a part is wrong, choose **Change**, type the right value, and ask again.
+
+Rows without a category are in no category total. If a total looks low, check **Categories to set** first.
+
+## See what it did
+
+**Inspector** lists your runs. Each one shows every step. The small **i** beside each step says what it is.
+
+## If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| "the database can't be reached" | `docker compose up -d` |
+| "The screens are not built yet" | `uv run python web/build.py` |
+| "address already in use" | It is already running, or use `--port 8322` |
+| "the CSRF token is missing or wrong" | Reload the page. Another tab changed the profile, or 12 hours passed. |
+| "the Host header is not this server" | Use the address it printed, not another name |
+| A proposal says it expired | Make it again. Proposals last a day. |
+
+Traces are in `~/.redoubt/traces/`. They hold your questions and the SQL, so treat them as private.
+
+## The same from the terminal
+
+`redoubt import`, `category add`, `rule add`, `categorize`, `suggestions`, `correct`, `proposals`, `approve`, `reject`, `ask`, `trace`. Each explains itself with `--help`.

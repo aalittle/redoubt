@@ -28,7 +28,7 @@ import uuid
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import TextIO
@@ -44,8 +44,10 @@ from household_finance.generator.profiles import (
     ImportProfile,
     format_cents,
 )
+from redoubt.ask import trace_dir
 from redoubt.db.settings import SettingsError, load_settings
 from redoubt.signing import load_or_create_key
+from redoubt.trace import ErrorEvent, Notice, TraceError, TraceWriter, trace_path
 
 APP_ROLE = "redoubt_app"
 MAX_CENTS = 10**12  # numeric(12,2) holds up to 9,999,999,999.99
@@ -450,11 +452,18 @@ def import_rows(
     file_sha256: str,
     household_name: str = "Household",
     member_name: str = "owner",
+    imported_by: str | None = None,
+    must_be_first: bool = False,
 ) -> ImportSummary:
     """Write `rows` into the named account in one transaction. See the module docstring."""
     summary = ImportSummary(origin=origin, rows_seen=len(rows))
     with conn.transaction():
-        member = _household_member(conn, origin, household_name, member_name)
+        # Always run: it also creates the household, and refuses to mix real and synthetic data.
+        member = _household_member(
+            conn, origin, household_name, member_name, must_be_first=must_be_first
+        )
+        if imported_by is not None:
+            member = imported_by
         account = _account(conn, account_name, account_kind, profile_name)
         batch = _one(
             conn,
@@ -549,7 +558,12 @@ def import_rows(
 
 
 def _household_member(
-    conn: psycopg.Connection[TupleRow], origin: str, household_name: str, member_name: str
+    conn: psycopg.Connection[TupleRow],
+    origin: str,
+    household_name: str,
+    member_name: str,
+    *,
+    must_be_first: bool,
 ) -> str:
     """The owner who imports. The first import creates the household with the file's origin."""
     # Lock first, so two imports at once can't both create a household.
@@ -572,6 +586,8 @@ def _household_member(
             household,
             user,
         )
+    if must_be_first:
+        raise ImportFileError("another import has just created the household; reload the page")
     if existing[1] != origin:
         raise ImportFileError(
             f"this database holds {existing[1]} data and the file is {origin}; the two are never"
@@ -586,6 +602,9 @@ def _household_member(
 
 
 def _account(conn: psycopg.Connection[TupleRow], name: str, kind: str | None, profile: str) -> str:
+    # A hidden character would make a second account that looks the same as the first.
+    if name != strip_controls(name).strip() or not 1 <= len(name) <= 100 or "\n" in name:
+        raise ImportFileError("an account name is 1 to 100 visible characters on one line")
     found = conn.execute(b"select id, kind from account where name = %s", (name,)).fetchall()
     if len(found) > 1:
         raise ImportFileError(f"more than one account is named {name!r}")
@@ -606,7 +625,7 @@ def _account(conn: psycopg.Connection[TupleRow], name: str, kind: str | None, pr
             )
         return str(found[0][0])
     if kind is None:
-        raise ImportFileError(f"no account named {name!r}; add --kind to create it")
+        raise ImportFileError(f"no account named {name!r}; choose its type (--kind) to create it")
     household = _one(conn, b"select id from household")
     return _one(
         conn,
@@ -682,6 +701,64 @@ def _one(conn: psycopg.Connection[TupleRow], query: bytes, *params: object) -> s
 # --- the command ---
 
 
+def import_data(
+    conn: psycopg.Connection[TupleRow],
+    data: bytes,
+    trace_root: Path,
+    *,
+    profile_name: str,
+    account: str,
+    kind: str | None,
+    imported_by: str | None = None,
+    must_be_first: bool = False,
+) -> tuple[ImportSummary, list[str]]:
+    """One whole file, from bytes to rows, with a trace. Used by the command and the web UI."""
+    trace_id = uuid.uuid4()
+    path = trace_path(trace_root, trace_id, datetime.now(UTC).date())
+    digest = hashlib.sha256(data).hexdigest()
+    with TraceWriter(path, trace_id) as trace:
+        try:
+            summary, notes = _import_data(
+                conn, data, digest, profile_name, account, kind, imported_by, must_be_first
+            )
+        except ImportFileError:  # its message can quote the file, so it stays out of the trace
+            trace.emit(ErrorEvent, where="import", message=f"refused {digest}", recoverable=True)
+            raise
+        who = imported_by or "the household's first owner"
+        added = f"{summary.rows_added} of {summary.rows_seen} rows"
+        trace.emit(Notice, text=f"imported {added} from file {digest} as {who}")
+    return summary, notes
+
+
+def _import_data(
+    conn: psycopg.Connection[TupleRow],
+    data: bytes,
+    digest: str,
+    profile_name: str,
+    account: str,
+    kind: str | None,
+    imported_by: str | None,
+    must_be_first: bool,
+) -> tuple[ImportSummary, list[str]]:
+    if len(data) > MAX_FILE_BYTES:
+        raise ImportFileError(f"the file is {len(data)} bytes; the limit is {MAX_FILE_BYTES}")
+    profile = PROFILES[profile_name]
+    body, origin, notes = read_file(data, profile, load_or_create_key())
+    rows, decode_notes = parse_file(body, profile)
+    summary = import_rows(
+        conn,
+        rows,
+        origin=origin,
+        account_name=account,
+        account_kind=kind,
+        profile_name=profile.name,
+        file_sha256=digest,
+        imported_by=imported_by,
+        must_be_first=must_be_first,
+    )
+    return summary, notes + decode_notes
+
+
 def configure(parser: argparse.ArgumentParser) -> None:
     parser.description = "Import one bank CSV export into one account."
     parser.add_argument("file", type=Path)
@@ -699,33 +776,32 @@ def configure(parser: argparse.ArgumentParser) -> None:
 
 
 def run(args: argparse.Namespace) -> int:
-    profile = PROFILES[args.profile]
     path: Path = args.file
     try:
         size = path.stat().st_size
         if size > MAX_FILE_BYTES:
             raise ImportFileError(f"the file is {size} bytes; the limit is {MAX_FILE_BYTES}")
         data = path.read_bytes()
-        body, origin, notes = read_file(data, profile, load_or_create_key())
-        rows, decode_notes = parse_file(body, profile)
-        settings = load_settings()
-        with settings.connect(APP_ROLE) as conn:
-            summary = import_rows(
+        with load_settings().connect(APP_ROLE) as conn:
+            summary, notes = import_data(
                 conn,
-                rows,
-                origin=origin,
-                account_name=args.account,
-                account_kind=args.kind,
-                profile_name=profile.name,
-                file_sha256=hashlib.sha256(data).hexdigest(),
+                data,
+                trace_dir(),
+                profile_name=args.profile,
+                account=args.account,
+                kind=args.kind,
             )
     except (ImportFileError, SettingsError, psycopg.Error) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
+    except TraceError as error:
+        text = f"cannot write the trace under {trace_dir()}: {error.strerror}"
+        print(f"error: {text}", file=sys.stderr)
+        return 1
     except OSError as error:
         print(f"error: cannot read {path}: {error.strerror}", file=sys.stderr)
         return 1
-    print_summary(summary, notes + decode_notes, sys.stdout)
+    print_summary(summary, notes, sys.stdout)
     return 0
 
 

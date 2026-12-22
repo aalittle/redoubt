@@ -265,6 +265,17 @@ def list_pending(conn: Connection, kinds: Kinds, member: UUID) -> list[PendingPr
     return visible
 
 
+def visible_proposal(conn: Connection, kinds: Kinds, proposal_id: UUID, member: UUID) -> bool:
+    """May this member know this proposal exists? Whatever its status."""
+    row = conn.execute(
+        "select kind, proposed_by from proposal where id = %s", (proposal_id,)
+    ).fetchone()
+    if row is None or _role(conn, member) is None:
+        return False
+    kind = kinds.get(row[0])
+    return row[1] == member or (kind is not None and kind.scope == "household")
+
+
 def _summary(
     conn: Connection, kind: ProposalKind[Any] | None, payload: dict[str, Any]
 ) -> tuple[tuple[str, str], ...]:

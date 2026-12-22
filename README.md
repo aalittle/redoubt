@@ -14,9 +14,10 @@ Early development. One question works end to end on a fictional household: `redo
 | The agent loop: tools, limits, the one-repair rule, a trace for every run | Capability tokens, so an agent's own proposals can be stored (#76) |
 | Database setup: roles, grants, migrations, an audit after each migration | Category suggestions from a model |
 | Query isolation: the only path for model-written SQL | Memory |
-| `sanitize()`: one path for every string bound for the model | Routing, budgets, the eval suite, the web UI |
+| `sanitize()`: one path for every string bound for the model | Routing, budgets, the eval suite |
 | A deterministic synthetic household generator, and `redoubt import` for bank CSVs | The code-execution sandbox |
 | Approvals: `redoubt proposals`, `approve` and `reject` | |
+| `redoubt web`: import, categorize, review, ask and read traces in the browser. Its profile switcher is not a login ([runbook](docs/runbook.md)) | |
 | Categories from your own rules: `redoubt category`, `rule`, `categorize`, `suggestions`, `correct` | |
 
 **Accuracy is the open question.** On questions written independently of the prompt, the local model wrote correct SQL for 4 of 12. See [docs/spikes/r7b.md](docs/spikes/r7b.md). Don't rely on its answers about real money.

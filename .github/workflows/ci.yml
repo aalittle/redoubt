@@ -65,6 +65,11 @@ jobs:
         if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
         run: uv run --locked pyright
 
+      # Uses the Node inside pyright[nodejs]. Also type-checks the page.
+      - name: build the web page
+        if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
+        run: uv run --locked python web/build.py
+
       # -ra prints the reason for every skip. The golden tests skip here because the model files are
       # absent, and the log should say so. No database test should be in that list. -ra is also in
       # pyproject.toml; repeated so CI keeps it.
