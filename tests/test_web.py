@@ -9,7 +9,7 @@ import os
 import time
 from collections.abc import Iterator, Mapping
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -44,6 +44,7 @@ from redoubt.signing import derive_key
 from redoubt.surface import SurfaceError
 from redoubt.trace import (
     Blocked,
+    ErrorEvent,
     ModelCall,
     ProposalEvent,
     RouteEvent,
@@ -1195,9 +1196,93 @@ def test_a_refused_import_is_shown_as_blocked(
     assert facts["blocks"]["items"][0]["detail"] == "import refused, a file over the size limit"
 
 
-def test_the_promises_are_unknown_without_the_database(world: World, owner: Browser) -> None:
+def without_database(world: World, owner: Browser) -> Browser:
+    """The same browser and session, on a server whose database is not there."""
     down = create_app(replace(world.services, settings=replace(world.settings, port=1)))
-    http = TestClient(
+    owner.http = TestClient(
         down, base_url=HERE, raise_server_exceptions=False, cookies=owner.http.cookies
     )
-    assert http.get("/api/promises").status_code == 503
+    return owner
+
+
+def errors(world: World) -> list[ErrorEvent]:
+    events = [e for path in world.traces.glob("*/*.jsonl") for e in read_trace(path)]
+    return [e for e in events if isinstance(e, ErrorEvent)]
+
+
+def test_the_promises_are_unknown_without_the_database(world: World, owner: Browser) -> None:
+    assert without_database(world, owner).http.get("/api/promises").status_code == 503
+
+
+def test_a_question_with_the_database_down_leaves_a_trace(world: World, owner: Browser) -> None:
+    down = without_database(world, owner)
+    reply = down.post("/api/ask", {"question": "SECRET question"})
+    assert reply.status_code == 503 and "can't be reached" in reply.json()["error"]
+    down.post(f"/api/proposals/{uuid4()}/approve")
+    ask, approve = errors(world)
+    assert (ask.where, ask.message) == ("POST /api/ask", "the database can't be reached")
+    assert approve.where == "POST /api/proposals/{proposal_id}/{action}"  # no id
+    assert "SECRET" not in "".join(p.read_text() for p in world.traces.glob("*/*.jsonl"))
+
+
+def test_database_errors_stop_being_traced_until_the_next_day(
+    world: World, owner: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(app_module, "MAX_ERRORS_TRACED", 2)
+    down = without_database(world, owner)
+    for _ in range(4):
+        assert down.http.get("/api/runs").status_code == 503
+    assert [e.message.endswith("recorded today)") for e in errors(world)] == [False, True]
+    down.post("/api/ask", {"question": "q"})
+    assert len(errors(world)) == 3  # one endpoint does not hide another
+
+    class Tomorrow(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> datetime:
+            return datetime.now(tz) + timedelta(days=1)
+
+    monkeypatch.setattr(app_module, "datetime", Tomorrow)
+    down.http.get("/api/runs")
+    assert len(errors(world)) == 4
+
+
+def test_a_query_the_database_gives_up_on_is_traced(
+    world: World, owner: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def deadlock(*_: object) -> None:
+        raise psycopg.errors.DeadlockDetected("SECRET row")
+
+    monkeypatch.setattr(app_module, "list_pending", deadlock)
+    reply = owner.http.get("/api/proposals")
+    assert reply.status_code == 503 and "Try again" in reply.json()["error"]
+    (error,) = errors(world)
+    assert (error.where, error.message) == (
+        "GET /api/proposals",
+        "the database could not finish: 40P01",
+    )
+
+
+def test_an_outage_with_nowhere_to_trace_still_gets_its_message(
+    world: World, owner: Browser
+) -> None:
+    down = without_database(world, owner)
+    world.traces.rename(world.traces.with_name("gone"))
+    world.traces.write_text("a file where the folder should be")
+    reply = down.http.get("/api/runs")
+    assert reply.status_code == 503 and "can't be reached" in reply.json()["error"]
+
+
+def test_an_outage_does_not_count_as_a_refusal(
+    world: World, owner: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(app_module, "MAX_ERRORS_TRACED", 1)
+    monkeypatch.setattr(app_module, "list_pending", broken_connection)
+    for _ in range(2):
+        assert owner.http.get("/api/proposals").status_code == 503
+    facts = promises(owner)
+    assert facts["blocks"] == {"items": [], "total": 0, "more": False}
+    assert facts["not_checked"] == 0
+
+
+def broken_connection(*_: object) -> None:
+    raise psycopg.OperationalError("the connection was lost")

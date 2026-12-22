@@ -11,9 +11,9 @@ import binascii
 import threading
 from collections import Counter
 from collections.abc import Callable, Generator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
@@ -50,9 +50,10 @@ from redoubt.members import Member, list_members
 from redoubt.reading import Reader
 from redoubt.signing import derive_key
 from redoubt.surface import PackSurface, QueueChoice, SurfaceError
-from redoubt.trace import Blocked, Notice, TraceError, TraceWriter, trace_path
+from redoubt.trace import Blocked, ErrorEvent, Notice, TraceError, TraceWriter, trace_path
 
 MAX_BLOCKS_TRACED = 200  # for each reason: a page that keeps trying must not fill the disk
+MAX_ERRORS_TRACED = 20  # for each endpoint and reason, each day
 
 
 @dataclass(frozen=True)
@@ -124,7 +125,8 @@ class AskBody(_Body):
 
 
 class ServerLog:
-    """One trace file for what this server decided outside a run: refusals, and profile switches."""
+    """One trace file for what happened outside a run: refusals, profile switches, and requests
+    that failed because of the database."""
 
     def __init__(self, root: Path) -> None:
         self.id = uuid4()
@@ -132,6 +134,7 @@ class ServerLog:
         self._lock = threading.Lock()
         self._writer: TraceWriter | None = None
         self._counts: Counter[str] = Counter()
+        self._errors: Counter[tuple[date, str, str]] = Counter()
         self._last_lost: datetime | None = None
 
     def lost_since(self, since: datetime) -> bool:
@@ -158,6 +161,20 @@ class ServerLog:
                 self._open().emit(Blocked, what="web", detail=f"{why}{last}")
             except TraceError:
                 self._last_lost = datetime.now(UTC)
+
+    def failed(self, where: str, why: str) -> None:
+        """A request that failed. Limited by day, not for good, or one long outage would use up
+        the limit and every later one would leave nothing."""
+        with self._lock:
+            today = datetime.now(UTC).date()
+            self._errors[today, where, why] += 1
+            count = self._errors[today, where, why]
+            if count > MAX_ERRORS_TRACED:
+                return
+            last = " (no more of these are recorded today)" if count == MAX_ERRORS_TRACED else ""
+            # The person gets the message about the database either way.
+            with suppress(TraceError):
+                self._open().emit(ErrorEvent, where=where, message=f"{why}{last}", recoverable=True)
 
     def switched(self, member: Member) -> None:
         with self._lock:
@@ -451,9 +468,14 @@ def create_app(services: Services) -> Guard:
         return _error(500, f"the trace can't be written ({error.strerror}), so nothing was done")
 
     @app.exception_handler(psycopg.OperationalError)
-    def no_database(_: Request, error: psycopg.OperationalError) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+    def no_database(request: Request, error: psycopg.OperationalError) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+        # The endpoint as we wrote it, without the ids in the address. Not the question either, or
+        # the database's own words, which can quote data: nobody has checked who is asking.
+        where = f"{request.method} {request.scope['route'].path}"
         if error.sqlstate is not None:  # it answered, for example to end a deadlock
+            log.failed(where, f"the database could not finish: {error.sqlstate}")
             return _error(503, "the database could not finish that. Try again.")
+        log.failed(where, "the database can't be reached")
         return _error(503, "the database can't be reached. Is `docker compose up -d` running?")
 
     @app.exception_handler(Exception)
