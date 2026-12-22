@@ -96,7 +96,7 @@ CATEGORY_WORDS: dict[str, tuple[str, ...]] = {
     "Dining": EATING_OUT,
     "Restaurants": EATING_OUT,
     "Gas": ("gas", "fuel", "fill up", "filled up", "fill-up", "fill-ups", "fill ups"),
-    "Groceries": ("groceries", "grocery", "food shopping"),
+    "Groceries": ("grocery shopping", "groceries", "grocery", "food shopping"),
     "Health": ("health", "pharmacy", "drugstore", "drug store"),
     "Rent": ("rent",),
     "Shopping": ("shopping",),
@@ -395,26 +395,52 @@ EXCLUDE_AFTER = re.compile(
 )
 
 
-# Words that can stand next to a name in a list without being a name themselves: "groceries and
-# how much ...". Anything else there is a name the reader missed.
+# Words that name nothing themselves. In "groceries and how much was it", what follows "and" is not
+# a name the reader missed. Any other word in a list is.
 NOT_A_NAME = (COMMON_WORDS - {"cash", "food", "gift", "home", "house"}) | frozenset(
     """
-    a an all and any are as at be but by can category categories charge charges count did do does
-    excluding feb for go had has how i if in including is it its largest may me merchant merchants
-    minus my no not of off on or our out payments pending plus posted purchase purchases quarter
-    quarters refund refunds return returns so stuff the to total totals transaction transactions
-    up us was we who whose why without
+    a an all altogether and any are as at be bill bills but buy by can card category categories
+    charge charges combined count counted did do does everything excluded for fee fees go got had
+    has how i i've if in included including into is it it's its largest may me merchant merchants my
+    no not of off on or our payment payments pending plus posted purchase purchases quarter
+    quarters refund refunds return returns share so stuff sum taken tax taxes the to together too
+    total totals transaction transactions trip trips up us was we went who whose why
+    spring summer fall autumn winter christmas holiday holidays weekend weekends today yesterday
+    recently lately
     """.split()  # noqa: SIM905
     + list(MONTHS)
 )
 PLACEHOLDER = r"qxz[a-z]+qxz"
-_JOIN = r"\s*(?:,\s*(?:and|or)?|\band\b|\bor\b|\bplus\b|&)\s*"
-_SMALL = r"(?:(?:on|at|for|in|my|the|our|any)\s+)*"
-LISTED_AFTER = re.compile(rf"{PLACEHOLDER}{_JOIN}{_SMALL}(?!{PLACEHOLDER})([^\W\d_][\w'-]*)")
+_WORD_JOIN = r"(?:\band/or\b|\bas well as\b|\bwith\b|\band\b|\bor\b|\bplus\b|[&/;])"
+_JOIN = rf"\s*(?:,\s*{_WORD_JOIN}?|{_WORD_JOIN})\s*"
+_SMALL = r"(?:(?:on|at|for|in|my|the|our|any|a|an)\s+)*"
+NAME_LIST = rf"{PLACEHOLDER}(?:{_JOIN}{_SMALL}{PLACEHOLDER})*"
+# One item of a list runs to the next join, or to a word that starts another part of the question.
+_ENDS = r"(?:in|on|at|for|from|during|this|last|since|between|by|per|each|over|under|and|or|plus)"
+# The space between words is required. If it were optional, a long word could be split in endless
+# ways and the search would never finish.
+_ITEM_WORD = rf"(?!{_ENDS}\b)[\w'-]+(?![\w'-])"
+_ITEM = rf"{_ITEM_WORD}(?:\s+{_ITEM_WORD}){{0,7}}"
+ITEM_AFTER_NAME = re.compile(rf"{PLACEHOLDER}{_JOIN}{_SMALL}({_ITEM})")
+# Away from a name, "with" and ";" mostly start something else: "with refunds taken off".
+ITEM_AFTER_JOIN = re.compile(rf"(?:\b(?:and|or|plus|as well as)\b|[&/])\s*{_SMALL}({_ITEM})")
+ITEM_BEFORE_NAME = re.compile(rf"(?<![\w'-])({_ITEM}){_JOIN}{_SMALL}{PLACEHOLDER}")
+# Words that start an instruction or another question after a name: "groceries, broken down by".
+OPENER = re.compile(
+    r"(?:how|what|which|when|where|who|why|please|thanks?|tell|show|give|list|split|broken|break|"
+    r"grouped?|sort(?:ed)?|then|leav(?:e|ing)|ignor(?:e|ing)|except|excluding|apart|aside|"
+    r"other than|without|minus|not|but|only|just|i|we|did|do|does|is|are|was|were|can|could)\b"
+)
+SIDE_BY_SIDE = re.compile(rf"({PLACEHOLDER})(?:'s)?\s+({PLACEHOLDER})")
 NOT_THIS = re.compile(
     rf"\b(?:not|isn't|aren't|never)\s+(?:(?:an?|any|in|on|from|my)\s+)*{PLACEHOLDER}"
 )
-LISTED_BEFORE = re.compile(rf"\b([^\W\d_][\w'-]*){_JOIN}{_SMALL}{PLACEHOLDER}")
+LEFT_OUT_AFTER = re.compile(
+    rf"\bleav(?:e|ing) ({NAME_LIST}) out\b|({NAME_LIST}) (?:aside|excluded|not included|left out)\b"
+)
+# As the last word of a name these are too general for their singular to mean that name: "my phone
+# bill" is not about a category called Bills.
+ONLY_PLURAL = frozenset({"bills", "cards", "charges", "costs", "fees", "kids", "payments"})
 
 
 def _word_forms(word: str) -> set[str]:
@@ -422,7 +448,7 @@ def _word_forms(word: str) -> set[str]:
     types it."""
     forms = {word}
     if word.endswith("ies") and len(word) > 4:
-        forms.add(word[:-3] + "y")
+        forms |= {word[:-3] + "y", word[:-1]}  # groceries, movies
     elif re.search(r"(?:s|x|ch|sh)es$", word):
         forms |= {word[:-2], word[:-1]}
     elif word.endswith("s") and not word.endswith("ss") and len(word) > 3:
@@ -436,25 +462,45 @@ def _word_forms(word: str) -> set[str]:
 
 def _category_pattern(name: str, *, exact: bool) -> str:
     """The name as people type it: "&" or "and", any dash or none, and the last word singular or
-    plural unless `exact`."""
-    parts = re.findall(r"&|[^\W_]+(?:'[^\W_]+)*", name.lower())
-    if not parts:
-        return re.escape(name.lower())
-    pattern = ""
-    for at, part in enumerate(parts):
-        last = at == len(parts) - 1
-        forms = {part} if exact or not last else _word_forms(part)
+    plural unless `exact`. A comma or full stop never joins two words of a name: "car, insurance"
+    is two names."""
+    words = list(re.finditer(r"&|[^\W_]+(?:'[^\W_]+)*", name))
+    if not words:
+        return re.escape(name)
+    pattern, end = "", 0
+    for at, m in enumerate(words):
+        word = m.group(0)
+        forms = {word}
+        if not exact and at == len(words) - 1 and not (at == 0 and word in ONLY_PLURAL):
+            forms = _word_forms(word)
         piece = "(?:" + "|".join(re.escape(f) for f in sorted(forms, key=len, reverse=True)) + ")"
-        if part in ("&", "and"):
+        if word in ("&", "and"):
             piece = "(?:&|and)"
-        pattern += (r"[\s\W_]*" if "&" in (part, parts[at - 1]) else r"[\s\W_]+") if at else ""
+        if at:
+            as_written = re.escape(name[end : m.start()])
+            some = "*" if "&" in (word, words[at - 1].group(0)) else "+"
+            pattern += rf"(?:[\s/:()+\u2013\u2014-]{some}|{as_written})"
         pattern += piece
-    if set(parts) <= COMMON_WORDS:  # "Other", "Home": only a name where nothing follows it
+        end = m.end()
+    if name == "other":  # "other things", "other than": the name only where nothing follows it
         pattern += (
-            r"(?=\s*(?:$|[?.,!;]|(?:category|in|for|during|this|last|and|or|since|from|so|over"
-            r"|between|by|each|through)\b))"
+            r"(?=\s*(?:$|[?.,!;&/]|(?:category|in|on|at|with|per|for|during|this|last|and|or|since"
+            r"|from|so|over|between|by|each|through|spending|purchases)\b))"
         )
     return rf"(?<!\w){pattern}(?!\w)"
+
+
+def _store_starts(vocab: Vocabulary) -> dict[str, str]:
+    """ "whole foods" for "whole foods market": the first words of a store's name, where they are
+    enough to tell it from every other store."""
+    starts: dict[str, set[str]] = {}
+    for key in vocab.merchants:
+        words = key.split()
+        for size in range(2, len(words)):
+            last = words[size - 1]
+            if len(last) >= 3 and last.isalpha() and last not in NOT_A_NAME:
+                starts.setdefault(" ".join(words[:size]), set()).add(key)
+    return {start: next(iter(keys)) for start, keys in starts.items() if len(keys) == 1}
 
 
 def _spans(vocab: Vocabulary, text: str) -> list[tuple[int, int, str, str]]:
@@ -470,15 +516,18 @@ def _spans(vocab: Vocabulary, text: str) -> list[tuple[int, int, str, str]]:
     for account in vocab.accounts:
         look(rf"(?<![a-z]){re.escape(account.lower())}(?![a-z])", 0, "accounts", account)
     for category in vocab.categories:
-        look(_category_pattern(category, exact=True), 1, "categories", category)
+        look(_category_pattern(_plain(category), exact=True), 1, "categories", category)
         if category != "Income":
-            look(_category_pattern(category, exact=False), 2, "categories", category)
+            look(_category_pattern(_plain(category), exact=False), 2, "categories", category)
         for word in CATEGORY_WORDS.get(category, ()):
             look(rf"(?<![a-z]){re.escape(word)}(?![a-z])", 3, "categories", category)
     for key in vocab.merchants:
         for name in (key, *MERCHANT_WORDS.get(key, ())):
             if " " in name:  # one word could be anything, so those are looked for afterwards
                 look(rf"(?<![a-z]){re.escape(name)}(?![a-z])", 4, "merchants", key)
+
+    for start, key in _store_starts(vocab).items():
+        look(rf"(?<![a-z]){re.escape(start)}(?![a-z])", 5, "merchants", key)
 
     taken: list[tuple[int, int, str, str]] = []
     for negative, _, start, field_name, name in sorted(found):
@@ -488,21 +537,69 @@ def _spans(vocab: Vocabulary, text: str) -> list[tuple[int, int, str, str]]:
     return sorted(taken)
 
 
+def _plain(text: str) -> str:
+    """Lower case, with a phone keyboard's curly apostrophe made straight."""
+    return text.lower().replace("\u2019", "'")
+
+
+def _placeholder(index: int) -> str:
+    # Letters only, so the patterns above see one plain word.
+    return "qxz" + "".join(chr(ord("a") + int(digit)) for digit in str(index)) + "qxz"
+
+
+def _left_out(text: str) -> str:
+    """The parts of the question that say what to leave out, whole lists included."""
+    parts = [m.group(1) or m.group(2) for m in EXCLUDE_AFTER.finditer(text)]
+    parts += [m.group(1) or m.group(2) for m in LEFT_OUT_AFTER.finditer(text)]
+    for m in EXCLUDE.finditer(text):
+        parts.append(m.group(1))
+        # EXCLUDE stops at "and". "Excluding rent, gas and pets" goes on; but in "Excluding rent,
+        # groceries in May" the comma ends it, so a list with commas must also have an "and".
+        more = rf"\s*(?:and|or|&)\s+{_SMALL}{PLACEHOLDER}"
+        if text[: m.start()].strip():
+            more = rf"(?:\s*,\s*{_SMALL}{PLACEHOLDER})*\s*,?{more}"
+        if rest := re.match(rf"(?:{more})+", text[m.end() :]):
+            parts.append(rest.group(0))
+    return " ".join(parts)
+
+
+def _unknown_in_lists(text: str) -> list[str]:
+    """Words listed with a name that are no known name. Answering for the rest of the list would
+    be a wrong total that looks right."""
+    text = re.sub(r"[\"“”()]", " ", text)
+    found: list[str] = []
+    for pattern in (ITEM_AFTER_NAME, ITEM_AFTER_JOIN, ITEM_BEFORE_NAME):
+        for m in pattern.finditer(text):
+            item = m.group(1).strip()
+            if re.search(PLACEHOLDER, item):
+                continue
+            if pattern is not ITEM_BEFORE_NAME and OPENER.match(item):
+                continue
+            unknown = " ".join(
+                w for w in item.split() if w not in NOT_A_NAME and not re.search(r"\d", w)
+            )
+            if unknown and unknown not in found:
+                found.append(unknown)
+    return found
+
+
 def _read_names(q: str, vocab: Vocabulary, reading: FinanceReading) -> str:
-    """Fill in the names. Returns the question with a placeholder for each, so that no later step
-    reads the words of a name as something else: "Tax refund" is not a question about refunds."""
+    """Fill in the names. Returns the question with each name of several words hidden, so no later
+    step reads part of it as something else: "Tax refund" is not a question about refunds. A name
+    of one word stays, because "net income" and "this summer" mean what they say."""
     names: list[tuple[str, str]] = []
 
     def placeholder(field_name: str, name: str) -> str:
         names.append((field_name, name))
-        letters = "".join(chr(ord("a") + int(digit)) for digit in str(len(names) - 1))
-        return f"qxz{letters}qxz"  # letters only, so the patterns below see one plain word
+        return _placeholder(len(names) - 1)
 
-    text, at = "", 0
+    text, rest, at = "", "", 0
     for start, end, field_name, name in _spans(vocab, q):
-        text += q[at:start] + placeholder(field_name, name)
+        hidden = placeholder(field_name, name)
+        text += q[at:start] + hidden
+        rest += q[at:start] + (hidden if re.search(r"\w\W+\w", q[start:end]) else q[start:end])
         at = end
-    text += q[at:]
+    text, rest = text + q[at:], rest + q[at:]
 
     mains = {key: _main_word(key) for key in vocab.merchants}
     main_counts = Counter(word for word in mains.values() if word)
@@ -517,13 +614,12 @@ def _read_names(q: str, vocab: Vocabulary, reading: FinanceReading) -> str:
                 pattern = rf"(?<![a-z]){re.escape(name)}(?![a-z])"
                 text = re.sub(pattern, placeholder("merchants", key), text)
 
-    left_out = " ".join(m.group(1) for m in EXCLUDE.finditer(text))
-    left_out += " " + " ".join(m.group(1) or m.group(2) for m in EXCLUDE_AFTER.finditer(text))
-    excluded: set[tuple[str, str]] = set()
-    for index, pair in enumerate(names):
-        letters = "".join(chr(ord("a") + int(digit)) for digit in str(index))
-        if pair[0] != "accounts" and f"qxz{letters}qxz" in left_out:
-            excluded.add(pair)
+    left_out = _left_out(text)
+    excluded = {
+        pair
+        for index, pair in enumerate(names)
+        if pair[0] != "accounts" and _placeholder(index) in left_out
+    }
 
     def chosen(field_name: str, order: Iterable[str], *, out: bool) -> list[str]:
         return [
@@ -538,18 +634,22 @@ def _read_names(q: str, vocab: Vocabulary, reading: FinanceReading) -> str:
     reading.merchants = chosen("merchants", vocab.merchants, out=False)
     reading.excluded_merchants = chosen("merchants", vocab.merchants, out=True)
 
+    by_placeholder = {_placeholder(index): pair for index, pair in enumerate(names)}
+    for m in SIDE_BY_SIDE.finditer(text):
+        first, second = by_placeholder[m.group(1)], by_placeholder[m.group(2)]
+        if first != second and first[0] == second[0] == "categories":
+            reading.problems.append(
+                ("categories", f"could not tell if you mean {first[1]}, {second[1]} or both")
+            )
     # "Not a transfer" leaves something out in words EXCLUDE doesn't know.
     if NOT_THIS.search(EXCLUDE.sub(" ", text)):
         reading.problems.append(("", "could not tell which name the word 'not' leaves out"))
-    # A list with a name in it and a word that isn't one: answering for the rest would be a wrong
-    # total that looks right.
-    for pattern in (LISTED_AFTER, LISTED_BEFORE):
-        for m in pattern.finditer(text):
-            if m.group(1) not in NOT_A_NAME and not re.fullmatch(PLACEHOLDER, m.group(1)):
-                reading.problems.append(
-                    ("", f"'{m.group(1)}' is listed with a name, but it is not a known name")
-                )
-    return text
+    if names:
+        reading.problems += [
+            ("", f"'{word}' is listed with a name, but it is not a known name")
+            for word in _unknown_in_lists(text)
+        ]
+    return rest
 
 
 def _main_word(key: str) -> str | None:
@@ -701,7 +801,7 @@ def _group_by(q: str, kind: str) -> str | None:
 
 def read_question(question: str, vocab: Vocabulary, today: date) -> FinanceReading:
     """The reading of the question alone, before any correction."""
-    q = question.lower()
+    q = _plain(question)
     reading = FinanceReading()
     sources: dict[str, Source] = {}
 
@@ -719,7 +819,7 @@ def read_question(question: str, vocab: Vocabulary, today: date) -> FinanceReadi
         reading.problems.append(("months", unread))
     if months is not None:
         sources["months"] = "question"
-    reading.status = _read_status(q)
+    reading.status = _read_status(rest)
     if reading.status:
         sources["status"] = "question"
 
@@ -731,7 +831,7 @@ def read_question(question: str, vocab: Vocabulary, today: date) -> FinanceReadi
         sources["measure"] = "question"
         reading.categories = [c for c in reading.categories if c != "Income"]
 
-    kind = kind_from_words(q)
+    kind = kind_from_words(rest)
     if kind == "compare":
         reading.problems.append(("", "comparisons between two things can't be read yet"))
         kind = "total"
@@ -744,10 +844,10 @@ def read_question(question: str, vocab: Vocabulary, today: date) -> FinanceReadi
     reading.kind = kind
 
     if kind == "top_n":
-        reading.n = _top_n(q)
+        reading.n = _top_n(rest)
         if reading.n is not None:
             sources["n"] = "question"
-    reading.group_by = _group_by(q, kind)
+    reading.group_by = _group_by(rest, kind)
     if reading.group_by is not None:
         sources["group_by"] = "question" if kind in GROUPED else "default"
 
