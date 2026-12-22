@@ -323,7 +323,9 @@ def _proposed(proposal: UUID) -> int:
 
 
 def configure_category(parser: argparse.ArgumentParser) -> None:
-    parser.description = "Propose new categories. Nothing is added until you approve."
+    parser.description = (
+        "Propose new categories, or leave one out of totals. Nothing changes until you approve."
+    )
     actions = parser.add_subparsers(dest="action", required=True)
     add = actions.add_parser("add", help="propose one or more categories")
     add.add_argument("names", nargs="+", metavar="NAME")
@@ -346,6 +348,30 @@ def configure_category(parser: argparse.ArgumentParser) -> None:
         )
 
     add.set_defaults(handler=_command(run))
+
+    for action, in_totals, help_text in (
+        ("leave-out", False, "propose leaving a category out of spending totals"),
+        ("count", True, "propose counting a category in spending totals again"),
+    ):
+        _configure_totals(actions.add_parser(action, help=help_text), action, in_totals)
+
+
+def _configure_totals(parser: argparse.ArgumentParser, action: str, in_totals: bool) -> None:
+    """In its own function so each command keeps its own `in_totals`. A function defined inside
+    the loop would see the loop variable's last value (Python closures bind late)."""
+    parser.add_argument("name", metavar="NAME")
+    _add_member(parser)
+
+    def run(conn: Connection, member: Member, args: argparse.Namespace) -> int:
+        payload = {"category": args.name, "in_totals": in_totals}
+        source = f"category {action}"
+        return _proposed(
+            propose(
+                conn, member, trace_dir(), "set_category_totals", payload, "set by hand", source, 1
+            )
+        )
+
+    parser.set_defaults(handler=_command(run))
 
 
 def configure_rule(parser: argparse.ArgumentParser) -> None:

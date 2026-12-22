@@ -769,3 +769,23 @@ def test_a_run_records_who_asked(world: World, owner: Browser) -> None:
     _, path = run_reading("q", agent, reader, [], world.traces)
     start = read_trace(path)[0]
     assert start.type == "run_start" and start.membership_id == WEEK1_MEMBERSHIP
+
+
+def test_a_category_is_left_out_of_totals_from_the_browser(world: World, owner: Browser) -> None:
+    for name in ("Savings", "Income"):
+        owner.post(f"/api/proposals/{add_category(world, owner, name)}/approve")
+
+    def form() -> dict[str, Any]:
+        forms = owner.http.get("/api/pack").json()["forms"]
+        return next(f for f in forms if f["name"] == "totals")
+
+    category = form()["fields"][0]
+    assert category["options"] == ["Savings"]  # Income is never part of spending
+    values = {"category": "Savings", "totals": "Leave it out"}
+    assert owner.post("/api/forms/totals", {"values": {**values, "totals": "x"}}).status_code == 400
+    made = owner.post("/api/forms/totals", {"values": values})
+    assert made.status_code == 200, made.text
+    assert world.value("select in_totals from category where name = 'Savings'") is True
+    assert owner.post(f"/api/proposals/{made.json()['proposal']}/approve").status_code == 200
+    assert world.value("select in_totals from category where name = 'Savings'") is False
+    assert "Left out now: Savings." in form()["fields"][0]["help"]

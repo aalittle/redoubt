@@ -277,7 +277,8 @@ create table account (
 create table category (
   id         serial primary key,
   name       text not null unique,
-  parent_id  int references category(id)
+  parent_id  int references category(id),
+  in_totals  boolean not null default true    -- false: left out of spending totals (ADR 0016)
 );
 
 create table txn (
@@ -348,13 +349,14 @@ create view ask.transactions as
          extract(year from t.posted_on)::int as year,
          to_char(t.posted_on, 'YYYY-MM') as month,        -- '2026-08'
          to_char(t.posted_on, 'YYYY') || '-Q' || to_char(t.posted_on, 'Q') as quarter,  -- '2026-Q3'
-         case when t.transfer_pair_id is not null or c.name is not distinct from 'Income' then 0
+         case when t.transfer_pair_id is not null or c.name is not distinct from 'Income'
+                or c.in_totals is false then 0           -- a category left out of totals (ADR 0016)
               else (-t.amount_cents / 100.0)::numeric(12,2) end as spend   -- purchases +, refunds -
   from txn t
   join account a on a.id = t.account_id
   left join category c on c.id = t.category_id
   where t.superseded_by is null;               -- a pending row replaced by its posted version is hidden
-create view ask.categories as select id, name, parent_id from category;
+create view ask.categories as select id, name, parent_id, in_totals from category;
 ```
 
 `spend` counts a transfer with no other side (money sent to an account nobody imported) as spending, because the money left the household.
@@ -682,6 +684,7 @@ Conditions for Step 3, all required, each checked and traced:
 **Built so far** (`examples/household_finance/categorize.py`, `kinds.py`): steps 1, 4, 5 and 6 with rules only. The classifier and R7B steps are not built, so what no rule matches is listed for the person instead. Details the steps below leave out:
 
 - Categories start empty. The owner adds their own with `redoubt category add`, through an `add_category` proposal. The name `Income` must be spelled exactly so, because `ask.transactions` leaves that category out of spending.
+- A category can be left out of spending totals with `redoubt category leave-out NAME` (and `count NAME` to undo it) or the form in the web UI, through a `set_category_totals` proposal. Its card shows how much the spending total changes ([ADR 0016](adr/0016-categories-left-out-of-totals.md)).
 - Rules match the normalized description, ignoring case: `exact`, `prefix` or `contains`. Lower priority numbers run first, then older rules. A rule made from a correction is `exact` with priority 50, so it beats a broad rule at the default 100.
 - The job looks only at transactions with no category that are shown and not a paired transfer. Running it again replaces the suggestions still waiting.
 - A `set_category` proposal lists each transaction, its category now, and the new one. If any transaction's category changed since, the whole batch is refused.

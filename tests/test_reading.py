@@ -550,3 +550,42 @@ def test_words_after_a_name_that_are_not_names_do_not_decline_it() -> None:
 def test_not_a_name_is_declined_when_it_is_unclear_what_is_left_out() -> None:
     _, reading = long_list("How much in 2026 on groceries that are not gifts?")
     assert reading.sql is None and "'not'" in " ".join(reading.missing)
+
+
+# ---- categories left out of totals (#89) --------------------------------------------------------
+
+LEFT_OUT = Vocabulary.from_names(
+    descriptions=["SOBEYS #412"],
+    categories=["Card payments", "Groceries", "Income", "Savings"],
+    accounts=["Visa"],
+    left_out=["Card payments", "Savings"],
+)
+
+
+def left_out(question: str) -> tuple[str, str]:
+    reading = FinanceReader(LEFT_OUT, TODAY, FakeRun()).read(question, {})
+    assert reading.sql is not None, reading.missing
+    return shown(reading)["measure"], reading.sql
+
+
+def test_a_total_says_which_categories_it_leaves_out() -> None:
+    for question in (
+        "What was my total spending in 2026?",
+        "How much did I spend at Sobeys in 2026?",
+        "How much did I get in refunds in 2026?",
+        "What are my top 3 categories in 2026?",
+    ):
+        measure, sql = left_out(question)
+        assert measure.endswith("left out of totals: Card payments, Savings"), question
+        assert "CASE" not in sql
+
+
+def test_naming_a_left_out_category_counts_it_and_says_so() -> None:
+    measure, sql = left_out("How much did I spend on savings and groceries in 2026?")
+    assert measure.endswith("counted here because you named it: Savings")
+    assert sql.startswith("SELECT SUM((CASE WHEN is_transfer THEN 0 ELSE -amount END)) AS total")
+
+
+def test_nothing_is_said_when_it_makes_no_difference() -> None:
+    for question in ("How much on groceries in 2026?", "What did I earn in 2026?"):
+        assert "totals" not in left_out(question)[0]

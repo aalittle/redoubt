@@ -374,3 +374,99 @@ def test_hostile_descriptions_stay_on_their_line(
 def test_a_confidence_must_be_between_0_and_1(value: str) -> None:
     with pytest.raises(SystemExit):
         main(["suggestions", f"--approve-above={value}"])
+
+
+# --- leaving a category out of totals (#89) ---
+
+
+def in_totals(world: World, name: str = "Card payments") -> bool:
+    row = world.conn.execute("select in_totals from category where name = %s", (name,)).fetchone()
+    assert row is not None
+    return row[0]
+
+
+@pytest.fixture
+def card_payment(world: World) -> World:
+    """A payment to the card, which comes in as money received, in its own category."""
+    world.apply("add_category", {"names": ["Card payments", "Groceries", "Income"]}, 3)
+    payment, mart = world.txn("MYSTERY SHOP"), world.txn("FRESH MART #1 TORONTO")
+    world.conn.execute("update txn set amount_cents = 9900 where id = %s", (payment,))
+    items = [
+        {"txn": str(payment), "was": None, "category": "Card payments"},
+        {"txn": str(mart), "was": None, "category": "Groceries"},
+    ]
+    world.apply("set_category", {"items": items}, 2)
+    return world
+
+
+def test_a_left_out_category_changes_totals_but_still_answers_by_name(
+    card_payment: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    world, me = card_payment, ("--as", "owner")
+
+    def run(*argv: str) -> str:
+        capsys.readouterr()
+        assert main(list(argv)) == 0, capsys.readouterr().err
+        return capsys.readouterr().out
+
+    def decide(action: str) -> str:
+        found = re.search(r"redoubt approve (\S+)", run("category", action, "Card payments", *me))
+        assert found is not None
+        card = run("proposals", *me)
+        run("approve", found[1], *me)
+        return card
+
+    everything = "What was my total spending in December 2026?"
+    refunds = "How much did I get in refunds in December 2026?"
+    by_name = "How much did I spend on card payments in December 2026?"
+    assert "-49.25" in run("ask", everything)  # 49.75 spent, less the 99.00 payment
+    assert "99.00" in run("ask", refunds)
+
+    card = decide("leave-out")
+    assert "changes by 99.00" in card and "1, 0.00 out, 99.00 in" in card
+    out = run("ask", everything)
+    assert "49.75" in out and "-49.25" not in out
+    assert "left out of totals: Card payments" in out
+    assert "99.00" not in run("ask", refunds)
+    out = run("ask", by_name)
+    assert "-99.00" in out and "counted here because you named it" in out
+
+    assert "changes by -99.00" in decide("count")
+    out = run("ask", everything)
+    assert "-49.25" in out and "left out" not in out
+    logged = world.conn.execute(
+        "select before, after from write_log where target_table = 'category'"
+        " and before is not null order by id"
+    ).fetchall()
+    assert logged == [
+        ({"in_totals": True}, {"in_totals": False}),
+        ({"in_totals": False}, {"in_totals": True}),
+    ]
+
+
+def test_proposing_or_rejecting_leaves_totals_alone(card_payment: World) -> None:
+    world = card_payment
+    payload = {"category": "Card payments", "in_totals": False}
+    propose(world.conn, world.owner, world.traces, "set_category_totals", payload, "r", "test", 1)
+    assert in_totals(world)
+
+
+def test_totals_settings_that_change_nothing_are_refused(card_payment: World) -> None:
+    kind = "set_category_totals"
+    message = card_payment.apply(kind, {"category": "Groceries", "in_totals": True})
+    assert "already counted in totals" in message
+    message = card_payment.apply(kind, {"category": "Nope", "in_totals": False})
+    assert "no category named 'Nope'" in message
+    with pytest.raises(ProposalError, match="never part of spending"):
+        card_payment.apply(kind, {"category": "Income", "in_totals": False})
+
+
+def test_a_viewer_cannot_leave_a_category_out(card_payment: World) -> None:
+    world = card_payment
+    payload = {"category": "Card payments", "in_totals": False}
+    with pytest.raises(ProposalError):
+        proposal = propose(
+            world.conn, world.viewer, world.traces, "set_category_totals", payload, "r", "test", 1
+        )
+        approve(world.conn, KINDS, proposal, world.viewer.id, world.traces)
+    assert in_totals(world)

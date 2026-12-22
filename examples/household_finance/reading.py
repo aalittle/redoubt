@@ -16,7 +16,7 @@ quoted. It still runs only as the read role, through query isolation (rule 3 in 
 
 import re
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -172,10 +172,15 @@ class Vocabulary:
     merchants: dict[str, tuple[str, ...]]  # merchant key -> its raw descriptions
     categories: tuple[str, ...]
     accounts: tuple[str, ...]
+    left_out: tuple[str, ...] = ()  # categories the person left out of totals
 
     @classmethod
     def from_names(
-        cls, descriptions: list[str], categories: list[str], accounts: list[str]
+        cls,
+        descriptions: list[str],
+        categories: list[str],
+        accounts: list[str],
+        left_out: Sequence[str] = (),
     ) -> "Vocabulary":
         merchants: dict[str, list[str]] = {}
         for description in descriptions:
@@ -184,6 +189,7 @@ class Vocabulary:
             merchants={key: tuple(sorted(names)) for key, names in sorted(merchants.items())},
             categories=tuple(sorted(categories)),
             accounts=tuple(sorted(accounts)),
+            left_out=tuple(sorted(left_out)),
         )
 
 
@@ -978,15 +984,19 @@ def build_sql(reading: FinanceReading, vocab: Vocabulary) -> tuple[str | None, l
     if reading.excluded_merchants:
         where.append(f"NOT {_in(MERCHANT_SQL, reading.excluded_merchants)}")
 
+    # `spend` is 0 for a category left out of totals. Asked for by name, it still has an answer.
+    named_left_out = any(name in vocab.left_out for name in reading.categories)
+    spend = "(CASE WHEN is_transfer THEN 0 ELSE -amount END)" if named_left_out else "spend"
+
     # value: the money each row counts for. rows: which rows a total covers. items: which rows
     # count as one purchase, refund or payment for counts, averages and largest/smallest.
     if measure == "spend":
-        value = "spend"
+        value = spend
         rows = list(where)
-        items = [*where, "spend > 0"]
+        items = [*where, f"{spend} > 0"]
     elif measure == "refunds":
-        value = "-spend"
-        rows = [*where, "spend < 0"]
+        value = f"-{spend}"
+        rows = [*where, f"{spend} < 0"]
         items = rows
     else:
         value = "amount"
@@ -1041,7 +1051,20 @@ def _names(values: list[str], empty: str) -> str:
     return ", ".join(values) if values else empty
 
 
-def show_fields(reading: FinanceReading) -> tuple[ReadingField, ...]:
+def _measure_text(reading: FinanceReading, vocab: Vocabulary) -> str:
+    """The measure, and which categories left out of totals this answer leaves out or counts."""
+    text = MEASURE_HELP.get(reading.measure, reading.measure)
+    if reading.measure == "income" or not vocab.left_out:
+        return text
+    if not reading.categories:
+        return f"{text}; left out of totals: {', '.join(vocab.left_out)}"
+    named = [name for name in reading.categories if name in vocab.left_out]
+    if named:
+        return f"{text}; counted here because you named it: {', '.join(named)}"
+    return text
+
+
+def show_fields(reading: FinanceReading, vocab: Vocabulary) -> tuple[ReadingField, ...]:
     """Every field, in a fixed order, defaults included: a field left out is one the person
     can't check."""
     if reading.months:
@@ -1062,7 +1085,7 @@ def show_fields(reading: FinanceReading) -> tuple[ReadingField, ...]:
     kind_help = KIND_HELP.get(reading.kind, reading.kind)
     values = {
         "kind": f"{reading.kind} ({kind_help})",
-        "measure": MEASURE_HELP.get(reading.measure, reading.measure),
+        "measure": _measure_text(reading, vocab),
         "categories": _names(reading.categories, "any"),
         "merchants": _names(reading.merchants, "any"),
         "accounts": _names(reading.accounts, "any"),
@@ -1099,7 +1122,7 @@ class FinanceReader:
     def read(self, question: str, corrections: Mapping[str, str]) -> Reading:
         reading = self.structured(question, corrections)
         sql, missing = build_sql(reading, self.vocab)
-        return Reading(fields=show_fields(reading), sql=sql, missing=tuple(missing))
+        return Reading(fields=show_fields(reading, self.vocab), sql=sql, missing=tuple(missing))
 
     def run(self, sql: str) -> ToolResult:
         return self._run(sql)
