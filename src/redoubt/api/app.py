@@ -1,0 +1,451 @@
+"""The JSON API behind the web UI.
+
+Endpoints are plain `def`, so FastAPI runs each on a worker thread and the synchronous database
+code can't block the server. Every request opens its own connection, as the CLI does.
+
+Every value sent to the browser is data. The frontend shows it as text and nothing else.
+"""
+
+import base64
+import binascii
+import threading
+from collections.abc import Callable, Generator, Mapping
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Literal
+from uuid import UUID, uuid4
+
+import psycopg
+from fastapi import FastAPI, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.exceptions import HTTPException
+
+from redoubt.agents import AgentSpec
+from redoubt.api.guard import COOKIE, Guard, csrf_token, policy, read_cookie
+from redoubt.api.runs import list_runs, show_run
+from redoubt.api.session import LIFETIME, new_cookie, read_session
+from redoubt.api.static import StaticFile
+from redoubt.approvals import (
+    Connection,
+    Kinds,
+    Outcome,
+    PendingProposal,
+    ProposalError,
+    approve,
+    create_proposal,
+    list_pending,
+    reject,
+)
+from redoubt.ask import Caller, ReadingResult, run_reading
+from redoubt.db.bootstrap import APP_ROLE
+from redoubt.db.settings import DbSettings
+from redoubt.injection import strip_controls, strip_controls_value
+from redoubt.members import Member, list_members
+from redoubt.reading import Reader
+from redoubt.signing import derive_key
+from redoubt.surface import PackSurface, QueueChoice, SurfaceError
+from redoubt.trace import Blocked, TraceError, TraceWriter, trace_path
+
+MAX_BLOCKS_TRACED = 1000  # a page that keeps trying must not fill the disk
+
+
+@dataclass(frozen=True)
+class Services:
+    """Everything the server needs, passed in rather than looked up, so tests can supply it."""
+
+    settings: DbSettings
+    kinds: Kinds
+    surface: PackSurface
+    # Built for each question, because it holds the names in the data and an import adds some.
+    asker: Callable[[], tuple[AgentSpec, Reader]]
+    trace_root: Path
+    master_key: bytes
+    port: int
+    static: Mapping[str, StaticFile]
+
+
+class _Body(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ChooseMember(_Body):
+    member: UUID
+
+
+class Decision(_Body):
+    note: str | None = Field(default=None, max_length=500)
+
+
+class ChoiceBody(_Body):
+    id: str = Field(max_length=100)
+    current: str | None = Field(max_length=200)
+    choice: str = Field(max_length=200)
+
+    def value(self) -> QueueChoice:
+        return QueueChoice(self.id, self.current, self.choice)
+
+
+class DecideQueue(_Body):
+    items: list[ChoiceBody] = Field(min_length=1, max_length=20_000)
+
+
+class RejectQueue(_Body):
+    ids: list[str] = Field(min_length=1, max_length=20_000)
+
+
+class FormBody(_Body):
+    values: dict[str, str]
+
+
+class ImportBody(_Body):
+    values: dict[str, str]
+    data: str  # base64
+
+
+class AskBody(_Body):
+    question: str = Field(min_length=1, max_length=2000)
+    corrections: dict[str, str] = Field(default_factory=dict[str, str])
+
+
+class BlockLog:
+    """One trace file for what this server refused. Opened at the first refusal."""
+
+    def __init__(self, root: Path) -> None:
+        self.id = uuid4()
+        self._root = root
+        self._lock = threading.Lock()
+        self._writer: TraceWriter | None = None
+        self._count = 0
+
+    def __call__(self, why: str) -> None:
+        with self._lock:
+            self._count += 1
+            if self._count > MAX_BLOCKS_TRACED:
+                return
+            try:
+                if self._writer is None:
+                    path = trace_path(self._root, self.id, datetime.now(UTC).date())
+                    self._writer = TraceWriter(path, self.id)
+                last = " (no more are recorded)" if self._count == MAX_BLOCKS_TRACED else ""
+                self._writer.emit(Blocked, what="web", detail=f"{why}{last}")
+            except TraceError:
+                pass  # the request is refused either way
+
+
+def _error(status: int, message: str) -> JSONResponse:
+    return JSONResponse({"error": strip_controls(message)}, status_code=status)
+
+
+def create_app(services: Services) -> Guard:
+    """The whole server. Returns the guard, not the app inside it, so nothing can run it bare."""
+    cookie_key = derive_key(services.master_key, "redoubt/cookie/v1")
+    csrf_key = derive_key(services.master_key, "redoubt/csrf/v1")
+    # FastAPI's own docs pages load scripts from a CDN, so they are off.
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    surface = services.surface
+
+    @contextmanager
+    def database() -> Generator[Connection]:
+        with services.settings.connect(APP_ROLE, autocommit=True) as conn:
+            yield conn
+
+    def member_of(conn: Connection, request: Request) -> Member:
+        """The member this browser chose, with the role the database gives them now."""
+        session = read_session(cookie_key, read_cookie(request.headers.get("cookie", "")))
+        if session is not None and session.member is not None:
+            for member in list_members(conn):
+                if member.id == session.member:
+                    return member
+        raise HTTPException(401, "choose who you are first")
+
+    def set_cookie(response: Response, value: str) -> None:
+        # Not `secure`: that needs https, and this never leaves the machine.
+        response.set_cookie(
+            COOKIE, value, max_age=LIFETIME, httponly=True, samesite="strict", path="/"
+        )
+
+    # --- who is this ---
+
+    @app.get("/api/session")
+    def get_session(request: Request, response: Response) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        cookie = read_cookie(request.headers.get("cookie", ""))
+        session = read_session(cookie_key, cookie)
+        with database() as conn:
+            members = list_members(conn)
+        chosen = None if session is None else session.member
+        current = next((m for m in members if m.id == chosen), None)
+        if cookie is None or session is None or (current is None and len(members) == 1):
+            current = members[0] if len(members) == 1 else None  # only one person it could be
+            cookie = new_cookie(cookie_key, None if current is None else current.id)
+            set_cookie(response, cookie)
+        return {
+            "members": [_member(m) for m in members],
+            "member": None if current is None else _member(current),
+            "csrf": csrf_token(csrf_key, cookie),
+        }
+
+    @app.post("/api/session")
+    def choose_member(body: ChooseMember, response: Response) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        with database() as conn:
+            member = next((m for m in list_members(conn) if m.id == body.member), None)
+        if member is None:
+            raise HTTPException(404, "no such member")
+        cookie = new_cookie(cookie_key, member.id)
+        set_cookie(response, cookie)
+        return {"member": _member(member), "csrf": csrf_token(csrf_key, cookie)}
+
+    # --- proposals ---
+
+    @app.get("/api/proposals")
+    def proposals(request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        with database() as conn:
+            member = member_of(conn, request)
+            pending = list_pending(conn, services.kinds, member.id)
+        return {"proposals": [_proposal(p) for p in pending]}
+
+    @app.post("/api/proposals/{proposal_id}/{action}")
+    def decide(  # pyright: ignore[reportUnusedFunction]
+        proposal_id: UUID, action: Literal["approve", "reject"], body: Decision, request: Request
+    ) -> JSONResponse:
+        run = approve if action == "approve" else reject
+        with database() as conn:
+            member = member_of(conn, request)
+            root = services.trace_root
+            return _outcome(run(conn, services.kinds, proposal_id, member.id, root, body.note))
+
+    # --- the pack's queue, forms and importer ---
+
+    @app.get("/api/pack")
+    def pack(request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        importer = surface.importer
+        with database() as conn:
+            if list_members(conn):
+                member_of(conn, request)
+            result = {
+                "queue": None if surface.queue is None else {"title": surface.queue.title},
+                "forms": [
+                    {
+                        "name": form.name,
+                        "title": form.title,
+                        "fields": [asdict(f) for f in form.fields(conn)],
+                    }
+                    for form in surface.forms
+                ],
+                "importer": None
+                if importer is None
+                else {
+                    "title": importer.title,
+                    "fields": [asdict(f) for f in importer.fields(conn)],
+                },
+            }
+        return strip_controls_value(result)
+
+    def queue_of() -> Any:
+        if surface.queue is None:
+            raise HTTPException(404, "the installed packs have no review queue")
+        return surface.queue
+
+    @app.get("/api/queue")
+    def queue(request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        with database() as conn:
+            member_of(conn, request)
+            view = queue_of().view(conn)
+        # `id`, `current` and `suggested` come back in a decision, so they are sent as stored.
+        items = [
+            {**asdict(i), "label": strip_controls(i.label), "detail": strip_controls(i.detail)}
+            for i in view.items
+        ]
+        return {"items": items, "choices": list(view.choices)}
+
+    @app.post("/api/queue/refresh")
+    def refresh_queue(body: _Body, request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        with database() as conn:
+            member = member_of(conn, request)
+            return {"message": queue_of().refresh(conn, member, services.trace_root)}
+
+    @app.post("/api/queue/decide")
+    def decide_queue(body: DecideQueue, request: Request) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+        choices = [item.value() for item in body.items]
+        with database() as conn:
+            member = member_of(conn, request)
+            return _outcome(queue_of().decide(conn, member, services.trace_root, choices))
+
+    @app.post("/api/queue/correct")
+    def correct_queue(body: ChoiceBody, request: Request) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+        with database() as conn:
+            member = member_of(conn, request)
+            outcome, proposal = queue_of().correct(conn, member, services.trace_root, body.value())
+        return _outcome(outcome, proposal=None if proposal is None else str(proposal))
+
+    @app.post("/api/queue/reject")
+    def reject_queue(body: RejectQueue, request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        with database() as conn:
+            member = member_of(conn, request)
+            return {"rejected": queue_of().reject(conn, member, services.trace_root, body.ids)}
+
+    @app.post("/api/forms/{name}")
+    def submit_form(name: str, body: FormBody, request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        form = next((f for f in surface.forms if f.name == name), None)
+        if form is None:
+            raise HTTPException(404, "no such form")
+        trace_id = uuid4()
+        path = trace_path(services.trace_root, trace_id, datetime.now(UTC).date())
+        with database() as conn:
+            member = member_of(conn, request)
+            draft = form.draft(body.values)
+            with TraceWriter(path, trace_id) as trace:
+                proposal = create_proposal(
+                    conn,
+                    services.kinds,
+                    trace,
+                    kind=draft.kind,
+                    payload=draft.payload,
+                    reason="added by hand",
+                    proposed_by=member.id,
+                    source=f"web form: {form.name}",
+                    affected_rows=draft.affected_rows,
+                )
+        return {"proposal": str(proposal)}
+
+    @app.post("/api/import")
+    def import_file(body: ImportBody, request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        if surface.importer is None:
+            raise HTTPException(404, "the installed packs import no files")
+        try:
+            data = base64.b64decode(body.data, validate=True)
+        except binascii.Error:
+            raise HTTPException(400, "the file did not arrive whole") from None
+        with database() as conn:
+            # The first import creates the household, so nobody exists to be yet.
+            member = member_of(conn, request) if list_members(conn) else None
+            if member is not None and member.role != "owner":
+                raise HTTPException(403, "only an owner may import a file")
+            lines = surface.importer.run(conn, member, data, body.values)
+        return strip_controls_value({"lines": list(lines)})
+
+    # --- asking, and traces ---
+
+    @app.post("/api/ask")
+    def ask(body: AskBody, request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        with database() as conn:
+            member = member_of(conn, request)
+        agent, reader = services.asker()
+        caller = Caller(membership_id=member.id, role=member.role, surface="web")
+        pairs = [f"{name}={value}" for name, value in body.corrections.items()]
+        outcome, _ = run_reading(
+            body.question, agent, reader, pairs, services.trace_root, caller=caller
+        )
+        return _answer(outcome, reader.fields())
+
+    @app.get("/api/runs")
+    def runs(request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        with database() as conn:
+            member = member_of(conn, request)
+        return {"runs": list_runs(services.trace_root, member)}
+
+    @app.get("/api/runs/{run_id}")
+    def run(run_id: UUID, request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        with database() as conn:
+            member = member_of(conn, request)
+            sections = show_run(conn, services.kinds, services.trace_root, member, run_id)
+        if sections is None:
+            raise HTTPException(404, "no such run")
+        return {"sections": sections}
+
+    # --- the page itself ---
+
+    @app.get("/{path:path}")
+    def page(path: str) -> Response:  # pyright: ignore[reportUnusedFunction]
+        found = services.static.get(f"/{path}")
+        if found is None:
+            raise HTTPException(404, "not found")
+        headers = {"content-security-policy": policy(found.script_hashes)}
+        return Response(found.body, media_type=found.media_type, headers=headers)
+
+    # --- errors: one short line, never a stack trace or the request's own content ---
+
+    def refused(_: Request, error: Exception) -> JSONResponse:
+        return _error(400, str(error))
+
+    for kind in (SurfaceError, ProposalError):
+        app.add_exception_handler(kind, refused)
+
+    @app.exception_handler(HTTPException)
+    def http_error(_: Request, error: HTTPException) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+        return _error(error.status_code, str(error.detail))
+
+    @app.exception_handler(RequestValidationError)
+    def invalid(_: Request, error: RequestValidationError) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+        return _error(422, "the request is not in the expected form")
+
+    @app.exception_handler(TraceError)
+    def no_trace(_: Request, error: TraceError) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+        return _error(500, f"the trace can't be written ({error.strerror}), so nothing was done")
+
+    @app.exception_handler(psycopg.OperationalError)
+    def no_database(_: Request, error: psycopg.OperationalError) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+        return _error(503, "the database can't be reached. Is `docker compose up -d` running?")
+
+    return Guard(app, services.port, csrf_key, BlockLog(services.trace_root))
+
+
+def _member(member: Member) -> dict[str, str]:
+    return {"id": str(member.id), "name": strip_controls(member.name), "role": member.role}
+
+
+def _proposal(proposal: PendingProposal) -> dict[str, Any]:
+    return strip_controls_value(
+        {
+            "id": str(proposal.id),
+            "kind": proposal.kind,
+            "payload": proposal.payload,
+            "summary": [list(line) for line in proposal.summary],
+            "reason": proposal.reason,
+            "by_model": proposal.by_model,
+            "source": proposal.source,
+            "proposed_by": proposal.proposed_by,
+            "affected_rows": proposal.affected_rows,
+            "expires_at": proposal.expires_at.isoformat(),
+        }
+    )
+
+
+def _outcome(outcome: Outcome, **extra: Any) -> JSONResponse:
+    status = {"done": 200, "already": 200, "refused": 403, "failed": 409}[outcome.status]
+    message = strip_controls(outcome.message)
+    body = {"status": outcome.status, "message": message, "changes": outcome.changes, **extra}
+    if status != 200:
+        body["error"] = message
+    return JSONResponse(body, status_code=status)
+
+
+def _answer(outcome: ReadingResult, help_text: Mapping[str, str]) -> dict[str, Any]:
+    reading, result = outcome.reading, outcome.result
+    table = None if result is None else result.table
+    return strip_controls_value(
+        {
+            "run_id": str(outcome.run_id),
+            "error": outcome.error,
+            "fields": []
+            if reading is None
+            else [
+                {
+                    "name": field.name,
+                    "value": field.value,
+                    "source": field.source,
+                    "help": help_text.get(field.name, ""),
+                }
+                for field in reading.fields
+            ],
+            "missing": [] if reading is None else list(reading.missing),
+            "sql": None if reading is None else reading.sql,
+            "table": None
+            if table is None
+            else {"columns": list(table.columns), "rows": [list(row) for row in table.rows]},
+            "truncated": result is not None and result.truncated,
+        }
+    )

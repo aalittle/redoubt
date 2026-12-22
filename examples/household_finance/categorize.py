@@ -23,7 +23,7 @@ from redoubt.approvals import Outcome, ProposalError, approve, create_proposal
 from redoubt.ask import WEEK1_SESSION, one_line, trace_dir
 from redoubt.db.settings import SettingsError, load_settings
 from redoubt.members import Member, MemberError, find_member
-from redoubt.trace import RouteEvent, RunEnd, RunStart, TraceError, TraceWriter, trace_path
+from redoubt.trace import Notice, RouteEvent, RunEnd, RunStart, TraceError, TraceWriter, trace_path
 
 APP_ROLE = "redoubt_app"
 Connection = psycopg.Connection[TupleRow]
@@ -99,10 +99,17 @@ def run_job(conn: Connection, member: Member, trace_root: Path) -> JobResult:
                 "select id, norm_description from txn where category_id is null"
                 " and superseded_by is null and transfer_pair_id is null"
             ).fetchall()
+            # A rejected suggestion must not come back every time the job runs.
+            refused = {
+                (row[0], row[1])
+                for row in conn.execute(
+                    "select txn_id, rule_id from category_suggestion where status = 'rejected'"
+                ).fetchall()
+            }
             used: Counter[int] = Counter()
             for txn_id, description in rows:
                 rule = first_match(description, rules)
-                if rule is None:
+                if rule is None or (txn_id, rule.id) in refused:
                     continue
                 used[rule.id] += 1
                 conn.execute(
@@ -209,30 +216,58 @@ def approve_above(
     return set_categories(conn, member, trace_root, items, reason, "suggestions")
 
 
+def current_category(conn: Connection, txn: UUID) -> str | None:
+    row = conn.execute(
+        "select c.name from txn t join category c on c.id = t.category_id where t.id = %s", (txn,)
+    ).fetchone()
+    return None if row is None else str(row[0])
+
+
 def correct(
-    conn: Connection, member: Member, trace_root: Path, txn: UUID, category: str
+    conn: Connection,
+    member: Member,
+    trace_root: Path,
+    txn: UUID,
+    category: str,
+    seen: str | None = None,
 ) -> tuple[Outcome, UUID | None]:
     """Give one transaction the category the person chose, and propose a rule for next time.
-    Returns the outcome, and the rule's proposal if one was made."""
-    row = conn.execute(
-        "select c.name, t.norm_description from txn t"
-        " left join category c on c.id = t.category_id where t.id = %s",
-        (txn,),
-    ).fetchone()
+    Returns the outcome, and the rule's proposal if one was made. The caller says which category
+    the person saw (`seen`), so a change made since is not overwritten."""
+    row = conn.execute("select norm_description from txn where id = %s", (txn,)).fetchone()
     if row is None:
         raise CategorizeError(f"there is no transaction {txn}")
-    items = [{"txn": str(txn), "was": row[0], "category": category}]
+    items = [{"txn": str(txn), "was": seen, "category": category}]
     outcome = set_categories(conn, member, trace_root, items, "chosen by hand", "correct")
     if outcome.status != "done":
         return outcome, None
-    payload = {"pattern": row[1], "match": "exact", "category": category, "priority": 50}
+    payload = {"pattern": row[0], "match": "exact", "category": category, "priority": 50}
     known = conn.execute(
-        "select 1 from rule where pattern = %s and match_kind = 'exact'", (str(row[1]).upper(),)
+        "select 1 from rule where pattern = %s and match_kind = 'exact'", (str(row[0]).upper(),)
     ).fetchone()
-    if known is not None or len(str(row[1])) < 3:
+    if known is not None or len(str(row[0])) < 3:
         return outcome, None
     why = "one transaction with this exact description was categorized by hand"
     return outcome, propose(conn, member, trace_root, "add_rule", payload, why, "correct", 1)
+
+
+def reject_suggestions(
+    conn: Connection, member: Member, trace_root: Path, txns: Sequence[UUID]
+) -> int:
+    """Drop these transactions' waiting suggestions. Changes no transaction."""
+    if member.role != "owner":
+        raise CategorizeError("only an owner may reject suggestions")
+    trace_id = uuid4()
+    path = trace_path(trace_root, trace_id, datetime.now(UTC).date())
+    with TraceWriter(path, trace_id) as trace, conn.transaction():
+        rows = conn.execute(
+            "update category_suggestion set status = 'rejected', decided_by = %s,"
+            " decided_at = now() where status = 'pending' and txn_id = any(%s) returning id",
+            (member.id, list(txns)),
+        ).fetchall()
+        ids = ", ".join(str(row[0]) for row in rows)
+        trace.emit(Notice, text=f"{member.id} rejected category suggestions: {ids or 'none'}")
+    return len(rows)
 
 
 # --- the commands ---
@@ -407,7 +442,9 @@ def configure_correct(parser: argparse.ArgumentParser) -> None:
     _add_member(parser)
 
     def run(conn: Connection, member: Member, args: argparse.Namespace) -> int:
-        outcome, rule = correct(conn, member, trace_dir(), args.txn, args.category)
+        outcome, rule = correct(
+            conn, member, trace_dir(), args.txn, args.category, current_category(conn, args.txn)
+        )
         code = _report(outcome)
         return code if rule is None else _proposed(rule)
 

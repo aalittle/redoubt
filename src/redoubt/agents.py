@@ -13,6 +13,7 @@ from typing import Any, Literal, get_args
 from redoubt.approvals import ProposalKind
 from redoubt.providers.base import Route
 from redoubt.reading import Reader
+from redoubt.surface import PackSurface
 from redoubt.tools import Tool
 
 AnyTool = Tool[Any]
@@ -68,6 +69,7 @@ class PackSpec:
     migrations_dir: Path | None = None
     tools: Sequence[AnyTool] = ()
     proposal_kinds: Sequence[ProposalKind[Any]] = ()  # every write this pack can propose
+    surface: PackSurface | None = None  # what it adds to the web UI
     memory_types: Sequence[MemoryType] = ()
     agents: Sequence[AgentSpec] = ()
     supports_synthetic: bool = False  # may its agents use the API route at all?

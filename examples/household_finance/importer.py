@@ -450,11 +450,15 @@ def import_rows(
     file_sha256: str,
     household_name: str = "Household",
     member_name: str = "owner",
+    imported_by: str | None = None,
 ) -> ImportSummary:
     """Write `rows` into the named account in one transaction. See the module docstring."""
     summary = ImportSummary(origin=origin, rows_seen=len(rows))
     with conn.transaction():
+        # Always run: it also creates the household, and refuses to mix real and synthetic data.
         member = _household_member(conn, origin, household_name, member_name)
+        if imported_by is not None:
+            member = imported_by
         account = _account(conn, account_name, account_kind, profile_name)
         batch = _one(
             conn,
@@ -682,6 +686,34 @@ def _one(conn: psycopg.Connection[TupleRow], query: bytes, *params: object) -> s
 # --- the command ---
 
 
+def import_data(
+    conn: psycopg.Connection[TupleRow],
+    data: bytes,
+    *,
+    profile_name: str,
+    account: str,
+    kind: str | None,
+    imported_by: str | None = None,
+) -> tuple[ImportSummary, list[str]]:
+    """One whole file, from bytes to rows. Used by the command and by the web UI."""
+    if len(data) > MAX_FILE_BYTES:
+        raise ImportFileError(f"the file is {len(data)} bytes; the limit is {MAX_FILE_BYTES}")
+    profile = PROFILES[profile_name]
+    body, origin, notes = read_file(data, profile, load_or_create_key())
+    rows, decode_notes = parse_file(body, profile)
+    summary = import_rows(
+        conn,
+        rows,
+        origin=origin,
+        account_name=account,
+        account_kind=kind,
+        profile_name=profile.name,
+        file_sha256=hashlib.sha256(data).hexdigest(),
+        imported_by=imported_by,
+    )
+    return summary, notes + decode_notes
+
+
 def configure(parser: argparse.ArgumentParser) -> None:
     parser.description = "Import one bank CSV export into one account."
     parser.add_argument("file", type=Path)
@@ -699,25 +731,15 @@ def configure(parser: argparse.ArgumentParser) -> None:
 
 
 def run(args: argparse.Namespace) -> int:
-    profile = PROFILES[args.profile]
     path: Path = args.file
     try:
         size = path.stat().st_size
         if size > MAX_FILE_BYTES:
             raise ImportFileError(f"the file is {size} bytes; the limit is {MAX_FILE_BYTES}")
         data = path.read_bytes()
-        body, origin, notes = read_file(data, profile, load_or_create_key())
-        rows, decode_notes = parse_file(body, profile)
-        settings = load_settings()
-        with settings.connect(APP_ROLE) as conn:
-            summary = import_rows(
-                conn,
-                rows,
-                origin=origin,
-                account_name=args.account,
-                account_kind=args.kind,
-                profile_name=profile.name,
-                file_sha256=hashlib.sha256(data).hexdigest(),
+        with load_settings().connect(APP_ROLE) as conn:
+            summary, notes = import_data(
+                conn, data, profile_name=args.profile, account=args.account, kind=args.kind
             )
     except (ImportFileError, SettingsError, psycopg.Error) as error:
         print(f"error: {error}", file=sys.stderr)
@@ -725,7 +747,7 @@ def run(args: argparse.Namespace) -> int:
     except OSError as error:
         print(f"error: cannot read {path}: {error.strerror}", file=sys.stderr)
         return 1
-    print_summary(summary, notes + decode_notes, sys.stdout)
+    print_summary(summary, notes, sys.stdout)
     return 0
 
 

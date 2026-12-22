@@ -1,0 +1,90 @@
+"""`redoubt web`: start the local server."""
+
+import argparse
+import sys
+from pathlib import Path
+
+import psycopg
+
+from redoubt.agents import AgentSpec, Registry, RegistryError
+from redoubt.ask import choose_agent, trace_dir
+from redoubt.db.bootstrap import APP_ROLE
+from redoubt.db.packs import discover_packs
+from redoubt.db.settings import SettingsError, load_settings
+from redoubt.reading import Reader
+from redoubt.signing import load_or_create_key
+from redoubt.surface import PackSurface
+
+HOST = "127.0.0.1"  # not a setting, on purpose
+DEFAULT_PORT = 8321
+STATIC = Path(__file__).resolve().parents[3] / "web" / "out"
+
+
+def configure(parser: argparse.ArgumentParser) -> None:
+    parser.description = f"Serve the web UI on {HOST}. Nothing else on the network can reach it."
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT)
+    parser.set_defaults(handler=run)
+
+
+def run(args: argparse.Namespace) -> int:
+    # Imported here: only this command needs the web server, and the others should start fast.
+    import uvicorn
+
+    from redoubt.api.app import Services, create_app
+    from redoubt.api.static import load_static
+
+    try:
+        settings = load_settings()
+        settings.connect(APP_ROLE).close()  # say so now, rather than on the first click
+        packs = discover_packs()
+        registry = Registry()
+        surfaces: list[PackSurface] = []
+        for pack in packs:
+            if pack.build is not None:
+                spec = pack.build()
+                registry.add_pack(spec)
+                if spec.surface is not None:
+                    surfaces.append(spec.surface)
+        if len(surfaces) > 1:
+            raise RegistryError("the web UI shows one pack, and several offer screens")
+        key = load_or_create_key()
+    except (SettingsError, RegistryError, psycopg.Error, ValueError, OSError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+
+    def asker() -> tuple[AgentSpec, Reader]:
+        agent, _ = choose_agent(packs, None)
+        if agent.reader is None:
+            raise RegistryError(f"agent {agent.name} has no reader")
+        return agent, agent.reader
+
+    static = load_static(STATIC) if STATIC.is_dir() else {}
+    if "/" not in static:
+        print("The screens are not built yet. Run: uv run python web/build.py", file=sys.stderr)
+        return 1
+    app = create_app(
+        Services(
+            settings=settings,
+            kinds=registry.proposal_kinds,
+            surface=surfaces[0] if surfaces else PackSurface(),
+            asker=asker,
+            trace_root=trace_dir(),
+            master_key=key,
+            port=args.port,
+            static=static,
+        )
+    )
+    print(f"Redoubt is at http://{HOST}:{args.port}  (Ctrl-C stops it)")
+    print("The profile switcher says who you are. It is not a login.")
+    # proxy_headers would let a request claim another address. The access log would put ids from
+    # URLs in the terminal.
+    uvicorn.run(
+        app,
+        host=HOST,
+        port=args.port,
+        log_level="warning",
+        access_log=False,
+        proxy_headers=False,
+        server_header=False,
+    )
+    return 0

@@ -27,7 +27,7 @@ All documentation lives in `docs/`. `docs/README.md` is the index; update it whe
 
 ## Rules that must never break
 
-Some pieces named below are not built yet: the cloud API route, `web/`, `runner/`, and the FastAPI and httpx dependencies in the Stack section (`docs/architecture.md` shows where each fits). Every rule applies now. Where a rule names one of these pieces, it also says how that piece must work when it is built; until then nothing does that job, so do not rely on it.
+Some pieces named below are not built yet: the cloud API route, `web/`, and `runner/` (`docs/architecture.md` shows where each fits). Every rule applies now. Where a rule names one of these pieces, it also says how that piece must work when it is built; until then nothing does that job, so do not rely on it.
 
 1. **Nothing in `src/redoubt/` imports from `examples/`, and packs don't import each other.** No domain knowledge in the harness. Agents are `AgentSpec`s on top of one pack (ADR 0005). `tests/test_harness_boundary.py` enforces the import rules.
 2. **No implicit writes.** Tools have effect `read`, `propose_write`, or `exec`. A `propose_write` tool returns a proposal; only `approvals.approve()` writes, after a human approves.

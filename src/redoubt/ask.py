@@ -49,6 +49,18 @@ WEEK1_SESSION = UUID(int=1)
 WEEK1_MEMBERSHIP = UUID(int=2)
 
 
+@dataclass(frozen=True)
+class Caller:
+    """Who asked, and from where. The CLI has no identity for `ask` yet (#76)."""
+
+    membership_id: UUID = WEEK1_MEMBERSHIP
+    role: str = "owner"
+    surface: str = "cli"
+
+
+CLI_CALLER = Caller()
+
+
 def trace_dir() -> Path:
     return Path(os.environ.get("REDOUBT_TRACE_DIR", DEFAULT_TRACE_DIR))
 
@@ -129,6 +141,7 @@ def run_reading(
     pairs: Sequence[str],
     root: Path,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    caller: Caller = CLI_CALLER,
 ) -> tuple[ReadingResult, Path]:
     """Read the question, then run the SQL built from the reading, as the pack's read role.
 
@@ -145,9 +158,9 @@ def run_reading(
             trace.emit(
                 RunStart,
                 session_id=WEEK1_SESSION,
-                membership_id=WEEK1_MEMBERSHIP,
-                role="owner",
-                surface="cli",
+                membership_id=caller.membership_id,
+                role=caller.role,
+                surface=caller.surface,
                 agent=agent.name,
                 pack=agent.pack,
                 user_input=question,

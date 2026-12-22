@@ -9,6 +9,7 @@ from importlib.metadata import entry_points
 import psycopg
 
 from redoubt.agents import RegistryError
+from redoubt.api.command import configure as configure_web
 from redoubt.ask import (
     choose_agent,
     report,
@@ -59,6 +60,7 @@ def build_parser() -> argparse.ArgumentParser:
     trace.add_argument("run_id")
 
     add_review_commands(commands)
+    configure_web(commands.add_parser("web", help="open the web UI, on this machine only"))
 
     # The harness may not import a pack, so packs add commands through installed entry points.
     # A pack command named like a built-in one makes argparse raise, rather than silently win.
