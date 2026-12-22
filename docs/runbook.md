@@ -32,6 +32,8 @@ uv run redoubt web
 
 Open the address it prints, http://127.0.0.1:8321. Ctrl-C stops it. Only this Mac can reach it. The profile switcher says who you are; it is not a login.
 
+After an update (`git pull`), run `uv sync`, `uv run redoubt db setup` and `uv run python web/build.py` again, then restart `redoubt web`. If you skip `db setup`, the Review and Import screens can fail to load, and spending questions are declined.
+
 ## Import
 
 1. Download a CSV from your bank.

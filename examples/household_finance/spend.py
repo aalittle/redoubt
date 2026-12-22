@@ -161,16 +161,16 @@ def build_pack(
     categories: list[str] = []
     accounts: list[str] = []
     descriptions: list[str] = []
-    left_out: list[str] = []
+    left_out: list[str] | None = None  # unknown until read: an answer must not hide it
     try:  # one failure skips the rest: each lookup would wait for the database again
         categories = _names(settings, "select name from ask.categories order by name")
-        left_out = _names(settings, "select name from ask.categories where not in_totals")
         accounts = _names(
             settings, "select distinct account from ask.transactions order by account"
         )
         descriptions = _names(
             settings, "select distinct description from ask.transactions order by 1"
         )
+        left_out = _names(settings, "select name from ask.categories where not in_totals")
     except QueryError:
         pass
 

@@ -257,6 +257,14 @@ def describe_add_rule(conn: Connection, payload: AddRule) -> list[tuple[str, str
 def describe_set_category_totals(
     conn: Connection, payload: SetCategoryTotals
 ) -> list[tuple[str, str]]:
+    now = conn.execute(
+        "select in_totals from category where name = %s", (payload.category,)
+    ).fetchone()
+    if now is None:
+        return [("Effect", "none: there is no category with this exact name")]
+    if now[0] == payload.in_totals:
+        state = "counted in" if payload.in_totals else "left out of"
+        return [("Effect", f"none: it is already {state} totals")]
     row = conn.execute(
         "select count(*), coalesce(sum(t.amount_cents) filter (where t.amount_cents < 0), 0),"
         " coalesce(sum(t.amount_cents) filter (where t.amount_cents > 0), 0)"

@@ -444,10 +444,27 @@ def test_a_left_out_category_changes_totals_but_still_answers_by_name(
     ]
 
 
+LEAVE_OUT: dict[str, object] = {"category": "Card payments", "in_totals": False}
+
+
+def propose_leaving_out(world: World) -> UUID:
+    kind = "set_category_totals"
+    return propose(world.conn, world.owner, world.traces, kind, LEAVE_OUT, "r", "test", 1)
+
+
+def card(world: World, proposal: UUID) -> dict[str, str]:
+    kind = KINDS["set_category_totals"]
+    assert kind.describe is not None
+    row = world.conn.execute("select payload from proposal where id = %s", (proposal,)).fetchone()
+    assert row is not None
+    return dict(kind.describe(world.conn, kind.payload_model.model_validate(row[0])))
+
+
 def test_proposing_or_rejecting_leaves_totals_alone(card_payment: World) -> None:
     world = card_payment
-    payload = {"category": "Card payments", "in_totals": False}
-    propose(world.conn, world.owner, world.traces, "set_category_totals", payload, "r", "test", 1)
+    proposal = propose_leaving_out(world)
+    assert in_totals(world)
+    assert main(["reject", str(proposal), "--as", "owner"]) == 0
     assert in_totals(world)
 
 
@@ -463,10 +480,74 @@ def test_totals_settings_that_change_nothing_are_refused(card_payment: World) ->
 
 def test_a_viewer_cannot_leave_a_category_out(card_payment: World) -> None:
     world = card_payment
-    payload = {"category": "Card payments", "in_totals": False}
     with pytest.raises(ProposalError):
-        proposal = propose(
-            world.conn, world.viewer, world.traces, "set_category_totals", payload, "r", "test", 1
+        propose(
+            world.conn, world.viewer, world.traces, "set_category_totals", LEAVE_OUT, "r", "t", 1
         )
-        approve(world.conn, KINDS, proposal, world.viewer.id, world.traces)
+    proposal = propose_leaving_out(world)
+    outcome = approve(world.conn, KINDS, proposal, world.viewer.id, world.traces)
+    assert outcome.status == "refused"
     assert in_totals(world)
+
+
+def spending(settings: DbSettings) -> int:
+    with settings.connect("redoubt_ask") as conn:
+        row = conn.execute("select (sum(spend) * 100)::int from ask.transactions").fetchone()
+    assert row is not None
+    return row[0]
+
+
+def test_the_cards_numbers_are_what_approving_does(
+    card_payment: World, built_settings: DbSettings
+) -> None:
+    """A paired transfer and a replaced pending row are in the category, and count for nothing."""
+    world = card_payment
+    world.conn.execute(
+        "update txn set category_id = (select id from category where name = 'Card payments'),"
+        " transfer_pair_id = case when norm_description = 'CORNER BAKERY' then gen_random_uuid()"
+        " end, superseded_by = case when norm_description like 'FRESH MART #2%%' then %s::uuid end"
+        " where norm_description in ('CORNER BAKERY', 'FRESH MART #2 TORONTO')",
+        (world.txn("FRESH MART #1 TORONTO"),),
+    )
+    shown, before = card(world, propose_leaving_out(world)), spending(built_settings)
+    assert shown["Transactions today"].startswith("1, ")
+    world.apply("set_category_totals", LEAVE_OUT)
+    assert spending(built_settings) - before == 9900
+    assert shown["Spending, all dates"] == "changes by 99.00"
+
+
+def test_a_card_that_would_do_nothing_says_so(card_payment: World) -> None:
+    world = card_payment
+    second = propose_leaving_out(world)
+    world.apply("set_category_totals", LEAVE_OUT)
+    assert card(world, second) == {"Effect": "none: it is already left out of totals"}
+    kind = KINDS["set_category_totals"]
+    assert kind.describe is not None
+    wrong_case = kind.payload_model.model_validate({**LEAVE_OUT, "category": "card payments"})
+    assert "no category" in dict(kind.describe(world.conn, wrong_case))["Effect"]
+
+
+@pytest.mark.parametrize(
+    ("question", "answer"),
+    [
+        ("How many card payments did I make in December 2026?", "1"),
+        ("What was my average card payment in December 2026?", "99.00"),
+        ("What was my biggest card payment in December 2026?", "99.00"),
+        ("How many card payments over $50 in December 2026?", "1"),
+        # Income stays income when it is named next to a left-out category.
+        ("How much in refunds on card payments and income in December 2026?", "99.00"),
+    ],
+)
+def test_questions_about_a_left_out_category(
+    card_payment: World, capsys: pytest.CaptureFixture[str], question: str, answer: str
+) -> None:
+    world = card_payment
+    bakery = world.txn("CORNER BAKERY")
+    world.conn.execute("update txn set amount_cents = 100000 where id = %s", (bakery,))
+    items = [{"txn": str(bakery), "was": None, "category": "Income"}]
+    world.apply("set_category", {"items": items})
+    world.apply("set_category_totals", LEAVE_OUT)
+    capsys.readouterr()
+    assert main(["ask", question]) == 0
+    out = capsys.readouterr().out
+    assert re.search(rf"^\s*(?:MYSTERY SHOP\W+)?{re.escape(answer)}\s*$", out, re.MULTILINE), out
