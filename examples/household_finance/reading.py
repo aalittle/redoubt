@@ -15,6 +15,7 @@ quoted. It still runs only as the read role, through query isolation (rule 3 in 
 """
 
 import re
+from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date
@@ -134,6 +135,24 @@ STOPWORDS = frozenset(
         "acme",
         "payroll",
     }
+)
+
+
+# Words too common to stand for a merchant on their own. A store's first word becomes a short name
+# for it ("starbucks"), but real store names start with "This", "Best", "Home", "Each", and those
+# words turn up in questions that name no store at all (#73).
+COMMON_WORDS = frozenset(
+    """
+    about after again also always another average away back been before best better between big
+    biggest both bought came cash cost costs could daily dear each even ever every few first
+    food free from full gift give good great half have here high home house into just keep kind
+    last least less like little long look made main make many month monthly months more most
+    much must near need never next nice nothing often once only open other over paid part past
+    place plus pretty real right same shop shops since small some spend spending spent still
+    store stores such take than that them then there these they thing things this those three
+    through time times top total twice under until very want week weekly weeks well were what
+    when where which while whole will with within worth would year yearly years your
+    """.split()  # noqa: SIM905 -- a word list reads better as a block of text
 )
 
 
@@ -260,7 +279,8 @@ def read_period(question: str, today: date) -> tuple[list[str] | None, str, str 
     year_match = re.search(r"\b(20\d\d)\b", q)
 
     def year_months(year: int) -> list[str]:
-        end = last_full if year == today.year else (year, 12)
+        # This year runs through the current month, so far: on Dec 22, December counts (#73).
+        end = (today.year, today.month) if year == today.year else (year, 12)
         return _months_between((year, 1), end)
 
     if m := re.search(r"\b(?:q([1-4])|(first|second|third|fourth) quarter)\b", q):
@@ -392,17 +412,13 @@ def _read_names(question: str, vocab: Vocabulary, reading: FinanceReading) -> No
                 reading.categories.append(category)
                 break
 
+    mains = {key: _main_word(key) for key in vocab.merchants}
+    main_counts = Counter(word for word in mains.values() if word)
     for key in vocab.merchants:
         names = [key, *MERCHANT_WORDS.get(key, ())]
-        main = next(
-            (
-                w
-                for w in re.findall(r"[a-z0-9']+", key)
-                if w not in STOPWORDS and len(w) >= 4 and w.isalpha()
-            ),
-            None,
-        )
-        if main:
+        main = mains[key]
+        # A short name stands for a merchant only if no other merchant shares it.
+        if main and main_counts[main] == 1:
             names.append(main)
         for name in names:
             if _has(name, excluded):
@@ -411,6 +427,18 @@ def _read_names(question: str, vocab: Vocabulary, reading: FinanceReading) -> No
             if _has(name, q):
                 reading.merchants.append(key)
                 break
+
+
+def _main_word(key: str) -> str | None:
+    """A merchant's short name: its first word of 4+ letters that is not a common word."""
+    return next(
+        (
+            w
+            for w in re.findall(r"[a-z0-9']+", key)
+            if w not in STOPWORDS and w not in COMMON_WORDS and len(w) >= 4 and w.isalpha()
+        ),
+        None,
+    )
 
 
 def _read_status(q: str) -> str | None:
