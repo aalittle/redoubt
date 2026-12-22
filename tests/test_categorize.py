@@ -423,7 +423,7 @@ def test_a_left_out_category_changes_totals_but_still_answers_by_name(
     assert "99.00" in run("ask", refunds)
 
     card = decide("leave-out")
-    assert "changes by 99.00" in card and "1, 0.00 out, 99.00 in" in card
+    assert "goes up by 99.00" in card and "1, 0.00 out, 99.00 in" in card
     out = run("ask", everything)
     assert "49.75" in out and "-49.25" not in out
     assert "left out of totals: Card payments" in out
@@ -431,7 +431,7 @@ def test_a_left_out_category_changes_totals_but_still_answers_by_name(
     out = run("ask", by_name)
     assert "-99.00" in out and "counted here because you named it" in out
 
-    assert "changes by -99.00" in decide("count")
+    assert "goes down by 99.00" in decide("count")
     out = run("ask", everything)
     assert "-49.25" in out and "left out" not in out
     logged = world.conn.execute(
@@ -513,7 +513,7 @@ def test_the_cards_numbers_are_what_approving_does(
     assert shown["Transactions today"].startswith("1, ")
     world.apply("set_category_totals", LEAVE_OUT)
     assert spending(built_settings) - before == 9900
-    assert shown["Spending, all dates"] == "changes by 99.00"
+    assert shown["Spending, all dates"] == "goes up by 99.00"
 
 
 def test_a_card_that_would_do_nothing_says_so(card_payment: World) -> None:

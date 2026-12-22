@@ -278,13 +278,16 @@ def describe_set_category_totals(
     # payments received makes the total go up.
     counted = -(money_out + money_in)
     change = counted if payload.in_totals else -counted
+    moves = f"goes {'up' if change > 0 else 'down'} by {format_cents(abs(change))}"
+    if change == 0:
+        moves = "stays the same"
     return [
         ("Effect", "counted in totals" if payload.in_totals else "left out of totals"),
         (
             "Transactions today",
             f"{count}, {format_cents(money_out)} out, {format_cents(money_in)} in",
         ),
-        ("Spending, all dates", f"changes by {format_cents(change)}"),
+        ("Spending, all dates", moves),
         ("Later", "transactions given this category are treated the same way"),
     ]
 
