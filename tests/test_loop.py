@@ -44,7 +44,7 @@ from redoubt.messages import (
 )
 from redoubt.providers.base import ChatRequest, ChatResponse, ModelOutputError, ProviderError
 from redoubt.providers.r7b_template import v2_to_template
-from redoubt.tools import Proposal, Tool, ToolError, ToolResult
+from redoubt.tools import Proposal, Tool, ToolContext, ToolError, ToolResult
 from redoubt.trace import (
     FIELD_LIMIT,
     RAW_OUTPUT_LIMIT,
@@ -1207,6 +1207,24 @@ def test_a_failing_error_event_does_not_escape(harness: Harness, tmp_path: Path)
         harness, tmp_path, ErrorEvent, calls(("flaky", "{}")), calls(("flaky", "{}"))
     )
     assert result.stop_reason == "error"
+
+
+@pytest.mark.parametrize("private", [False, True])
+def test_a_tool_stopped_by_a_rule_is_traced_as_blocked(harness: Harness, private: bool) -> None:
+    def stopped(_: ToolContext, __: NoArgs) -> ToolResult:
+        raise ToolError("SECRET table", blocked="query")
+
+    harness.tools["flaky"] = replace(harness.tools["flaky"], handler=stopped, sensitive=private)
+    harness.run(calls(("flaky", "{}")), answer())
+    (block,) = harness.of_type(Blocked)
+    said = "ToolError" if private else "SECRET table"
+    assert (block.what, block.detail) == ("query", f"flaky: {said}")
+    assert ("SECRET" in harness.trace_text()) is not private
+
+
+def test_a_plain_tool_failure_is_not_blocked(harness: Harness) -> None:
+    harness.run(calls(("flaky", "{}")), answer())
+    assert harness.of_type(Blocked) == []
 
 
 def test_a_failing_clock_does_not_escape_or_lose_run_end(harness: Harness) -> None:

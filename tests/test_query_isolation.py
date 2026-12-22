@@ -98,7 +98,8 @@ def superuser_scalar(seeded: Seeded, query: bytes) -> Any:
 @pytest.mark.parametrize("generated_sql", ["select 1; select 2", "select 1; commit; select 2"])
 def test_two_statements_are_rejected(pool: Pool, generated_sql: str) -> None:
     # The wrap alone makes these a syntax error, whatever the protocol. See the next test.
-    assert rejected(pool, generated_sql).sqlstate == "42601"
+    error = rejected(pool, generated_sql)
+    assert (error.sqlstate, error.blocked) == ("42601", "query")
 
 
 def notification_delivered(seeded: Seeded, pool: Pool, generated_sql: str) -> tuple[bool, str]:
@@ -200,7 +201,7 @@ def test_nul_byte_cannot_cut_off_the_limit(pool: Pool) -> None:
     # has lost the wrap's limit, and returns 600 rows.
     text = "select generate_series(1, 600)) as a\x00"
     error = rejected(pool, text)
-    assert error.sqlstate is None
+    assert (error.sqlstate, error.blocked) == (None, "query")
     assert "NUL" in str(error)
 
 
@@ -209,7 +210,7 @@ def test_very_long_sql_is_rejected_before_any_parsing(pool: Pool) -> None:
     text = "select 1 " + " ".join(f"$a{n}$" for n in range(20_000))
     started = time.monotonic()
     error = rejected(pool, text)
-    assert error.sqlstate is None
+    assert (error.sqlstate, error.blocked) == (None, "limit")
     assert "longer than" in str(error)
     assert time.monotonic() - started < 1
 
@@ -237,7 +238,7 @@ def assert_cancelled_by_client_timer(pool: Pool, generated_sql: str) -> None:
     with pytest.raises(QueryTimedOut) as caught:
         ask(pool, generated_sql)
     elapsed = time.monotonic() - started
-    assert caught.value.source == "client_timer"
+    assert (caught.value.source, caught.value.blocked) == ("client_timer", "limit")
     # Under 5.9: the socket is shut at 6, and this is meant to show the cancel did the work.
     assert 4.5 < elapsed < 5.9, f"cancelled after {elapsed:.1f} s"
 
@@ -305,7 +306,7 @@ def test_server_timeout_is_reported_as_the_server_s(seeded: Seeded) -> None:
         started = time.monotonic()
         with pytest.raises(QueryTimedOut) as caught:
             ask(short_server_timeout, "select pg_sleep(30)")
-    assert caught.value.source == "server_timeout"
+    assert (caught.value.source, caught.value.blocked) == ("server_timeout", "limit")
     assert time.monotonic() - started < 3
 
 
@@ -686,7 +687,8 @@ def test_error_with_a_huge_value_does_not_grow_memory(seeded: Seeded) -> None:
 def test_private_tables_are_denied(pool: Pool, table: str) -> None:
     # 42501 means a permission refusal. 42P01 (no such table) would mean the search path hid it.
     name = table if "." in table else f"public.{table}"
-    assert rejected(pool, f"select * from {name}").sqlstate == "42501"
+    error = rejected(pool, f"select * from {name}")
+    assert (error.sqlstate, error.blocked) == ("42501", "query")
 
 
 @pytest.mark.parametrize(
@@ -708,16 +710,64 @@ def test_server_file_functions_are_denied(pool: Pool, statement: str) -> None:
         "update ask.categories set name = 'x'",
         "delete from ask.categories",
         "copy (select 1) to program 'true'",
+        "/* tidy up */ DROP table ask.categories;",
+        "select * into newtable from ask.categories",
+        "explain analyze delete from public.txn",
+        "select * from (delete from public.txn returning *) x",
+        "select 1) x, (update txn set amount_cents = 0 returning 1",
+        "select 1 union all insert into txn default values",
     ],
 )
 def test_writes_and_copy_are_syntax_errors_inside_the_wrap(pool: Pool, statement: str) -> None:
-    assert rejected(pool, statement).sqlstate == "42601"
+    error = rejected(pool, statement)
+    assert (error.sqlstate, error.blocked) == ("42601", "query")
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "selct 1",
+        "select from where",
+        "select nope from ask.transactions",
+        "select 1/0",
+        "select 'x; delete from y' frm ask.transactions",
+        'select "delete" frm ask.transactions -- ; drop it',
+        "select amount frm ask.transactions;",
+        "select comment, load frm ask.transactions",  # commands only when they come first
+        "select amount from ask.transactions where description = 'Tim's; coffee'",
+        "select amount from ask.transactions where description = 'Joe's fell into it'",
+        "```sql\nselect 1;\n```",
+        "Here is the query: select 1; Hope it helps",
+        "select count(distinct amount) over () from ask.transactions",  # not supported: 0A000
+        "",
+    ],
+)
+def test_a_mistake_is_not_counted_as_blocked(pool: Pool, statement: str) -> None:
+    assert rejected(pool, statement).blocked is None
+
+
+@pytest.mark.parametrize(
+    ("statement", "sqlstate", "blocked"),
+    [
+        ("select set_config('transaction_read_only', 'off', true)", "25001", "query"),
+        ("select set_config('transaction_isolation', 'serializable', true)", "25001", "query"),
+        ("select set_config('max_connections', '9', true)", "55P02", "query"),
+        ("select query_to_xml('drop table public.txn', true, true, '')", "0A000", "query"),
+        ("select repeat('x', 1100000000)", "54000", "limit"),
+    ],
+)
+def test_turning_off_a_control_is_blocked(
+    pool: Pool, statement: str, sqlstate: str, blocked: str
+) -> None:
+    error = rejected(pool, statement)
+    assert (error.sqlstate, error.blocked) == (sqlstate, blocked)
 
 
 def test_writing_cte_is_refused_inside_the_wrap(seeded: Seeded, pool: Pool) -> None:
     before = superuser_scalar(seeded, b"select count(*) from category")
     error = rejected(pool, "with d as (delete from ask.categories returning *) select * from d")
     assert error.sqlstate == "0A000"  # only allowed at the top level, which the wrap prevents
+    assert error.blocked == "query"
     assert superuser_scalar(seeded, b"select count(*) from category") == before
 
 
@@ -733,7 +783,7 @@ def test_changing_client_encoding_is_rejected_and_does_not_persist(
     error = rejected(
         pool, f"select set_config('client_encoding', '{encoding}', true) || '{suffix}'"
     )
-    assert error.sqlstate is None
+    assert (error.sqlstate, error.blocked) == (None, "query")
     assert scalar(pool, "select 'é'") == "é"
 
 
@@ -776,4 +826,4 @@ def test_function_in_from_is_stopped_by_the_temp_file_limit(pool: Pool) -> None:
     # limit in the wrap comes too late. The role's temp_file_limit stops it. The role cannot raise
     # that setting for itself, so this fails safely, as an error and not as 501 rows.
     error = rejected(pool, "select * from generate_series(1, 100000000)")
-    assert error.sqlstate == "53400"
+    assert (error.sqlstate, error.blocked) == ("53400", "limit")

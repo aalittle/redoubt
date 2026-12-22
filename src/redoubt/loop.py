@@ -351,6 +351,8 @@ class _Run:
             self.tool_failures[name] += 1
             message = _short(str(exc))
             recorded = "ToolError" if tool.sensitive else message
+            if exc.blocked is not None:
+                self.trace.emit(Blocked, what=exc.blocked, detail=f"{name}: {recorded}")
             self.trace.emit(ToolResultEvent, call_id=call.id, ok=False, error=recorded)
             if not tool.sensitive:
                 self.result.outcomes.append(ToolOutcome(name, error=message))

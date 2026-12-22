@@ -38,7 +38,15 @@ from redoubt.ask import show_trace
 from redoubt.cli import main
 from redoubt.db.bootstrap import APP_ROLE, OWNER_ROLE
 from redoubt.db.settings import DbSettings
-from redoubt.trace import ApprovalEvent, Blocked, ErrorEvent, TraceError, TraceWriter, read_trace
+from redoubt.trace import (
+    ApprovalEvent,
+    Blocked,
+    ErrorEvent,
+    Notice,
+    TraceError,
+    TraceWriter,
+    read_trace,
+)
 
 Conn = psycopg.Connection[TupleRow]
 
@@ -462,7 +470,11 @@ def test_a_failed_apply_changes_nothing(world: World, error: Exception, shown: s
     world.assert_untouched()
     assert world.status(proposal) == "failed"
     failure, decision = world.events(proposal)
-    assert isinstance(failure, ErrorEvent) and str(error) in failure.message  # the trace says why
+    if isinstance(error, ApplyError):  # someone said no: a refusal, not a fault
+        assert isinstance(failure, Blocked) and str(error) in failure.detail
+        assert (failure.what, failure.by, failure.private) == ("proposal", world.owner, False)
+    else:
+        assert isinstance(failure, ErrorEvent) and str(error) in failure.message
     assert isinstance(decision, ApprovalEvent) and not decision.applied
     # Failed is final: the same proposal can't be tried again.
     assert world.approve(proposal, world.owner).status == "refused"
@@ -501,6 +513,29 @@ def test_a_private_failure_keeps_its_text_out_of_the_trace(world: World) -> None
     assert isinstance(failure, ErrorEvent) and failure.message == "RuntimeError"
 
 
+def test_a_payload_the_pack_no_longer_accepts_is_a_refusal(world: World) -> None:
+    class Renamed(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        title: str
+
+    proposal = world.propose()
+    kinds = {"set_name": ProposalKind("set_name", Renamed, "household", lambda *_: [])}
+    assert "the pack has changed" in world.approve(proposal, world.owner, kinds).message
+    assert isinstance(world.events(proposal)[0], Blocked)
+
+
+def test_a_private_refusal_keeps_its_text_out_of_the_trace(world: World) -> None:
+    def says_no(conn: Conn, context: ApplyContext, payload: OwnNote) -> Sequence[Change]:
+        raise ApplyError("PRIVATE TEXT")
+
+    proposal = world.propose_note(world.viewer)
+    kinds = {"own_note": ProposalKind("own_note", OwnNote, "membership", says_no)}
+    assert "PRIVATE TEXT" in world.approve(proposal, world.viewer, kinds).message
+    failure = world.events(proposal)[0]
+    assert isinstance(failure, Blocked) and "PRIVATE" not in failure.detail
+    assert (failure.by, failure.private) == (world.viewer, True)
+
+
 def test_no_trace_means_no_decision(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     proposal = world.propose()
     blocked = world.traces / "a-file"
@@ -536,7 +571,7 @@ def test_a_failure_does_not_overwrite_a_decision_made_in_between(
 
     def approve_first(self: TraceWriter, event_type: type, **fields: object) -> object:
         # The failed apply has rolled back and let go of the row. Someone else approves now.
-        if event_type is ErrorEvent:
+        if event_type is Blocked:
             with world.settings.connect(APP_ROLE, autocommit=True) as other:
                 assert approve(other, KINDS, proposal, world.owner2, world.traces).status == "done"
         return real_emit(self, event_type, **fields)
@@ -701,9 +736,9 @@ def test_a_repeat_decision_is_traced(world: World) -> None:
     proposal = world.propose()
     world.approve(proposal, world.owner)
     world.approve(proposal, world.owner)
-    blocked = [event for event in world.events(proposal) if isinstance(event, Blocked)]
-    assert [event.detail for event in blocked] == [f"{proposal} is already applied"]
-    assert [(event.by, event.private) for event in blocked] == [(world.owner, False)]
+    assert not [event for event in world.events(proposal) if isinstance(event, Blocked)]
+    (notice,) = [event for event in world.events(proposal) if isinstance(event, Notice)]
+    assert notice.text == f"{proposal} is already applied; asked by {world.owner}"
 
 
 def test_creating_refuses_a_borrowed_transaction(world: World) -> None:

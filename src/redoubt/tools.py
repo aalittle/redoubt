@@ -19,12 +19,22 @@ from redoubt.messages import FunctionSpec, ToolSpec
 Effect = Literal["read", "propose_write", "exec"]
 Scope = Literal["household", "membership"]
 Role = Literal["owner", "viewer"]
+# Why a failed call counts as blocked: the SQL was not allowed, or it hit a limit.
+BlockedBy = Literal["query", "limit"]
 
 _TOOL_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
 
 class ToolError(Exception):
-    """An expected failure, such as a SQL error. Its message goes back to the model once."""
+    """An expected failure, such as a SQL error. Its message goes back to the model once.
+
+    `blocked` says the harness stopped the call, rather than the call being wrong. The trace then
+    holds a `blocked` event too.
+    """
+
+    def __init__(self, message: str, blocked: BlockedBy | None = None) -> None:
+        super().__init__(message)
+        self.blocked = blocked
 
 
 class ToolContractError(Exception):

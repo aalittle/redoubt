@@ -892,7 +892,7 @@ Common fields on every event:
 | `tool_call` | `call_id`, `tool`, `arguments`, `effect` |
 | `tool_result` | `call_id`, `ok`, `summary`, `row_count`, `truncated`, `duration_ms`, `error` |
 | `injection_check` | `call_id` (a tool call, `member_notes`, `user_input`, or `model_history`), `fields_checked`, `neutralized` (fields `sanitize()` changed), `flagged` (list of `{field, pattern, original}`; `original` is a hash for private data) |
-| `blocked` | `what` (capability/injection/sandbox/limit/budget/proposal/correction/web), `detail`, and for one outside a run `by` (the member refused) and `private` (about one member's own data) |
+| `blocked` | `what` (capability/injection/sandbox/limit/budget/proposal/correction/web/query/import/role), `detail`, and for one outside a run `by` (the member refused) and `private` (about one member's own data) |
 | `memory_read` | `entry_ids` |
 | `memory_write` | `proposal_id`, `memory_type`, `content_sha256` |
 | `proposal` | `proposal_id`, `kind`, `payload`, `reason` |
@@ -933,7 +933,11 @@ Why budget a local model at all? It costs nothing in money but it does cost time
 | Postgres down | "Database not reachable at localhost:5432. Is `docker compose up` running?" | `error` (trace file still written) | Exit non-zero. No retry loop. |
 | Model OOM / fails to load | "Local model unavailable: <reason>. Using rules only." | `error`, `route` degraded | Continue on rules. |
 | Malformed tool call | Answer or a clear "couldn't build a valid query" | `error` + repair attempt | One repair, then stop. |
-| SQL timeout | "Query took longer than 5 s and was stopped." | `tool_result ok=false` | One repair, then stop. |
+| SQL timeout | "Query took longer than 5 s and was stopped." | `blocked` (limit), `tool_result ok=false` | One repair, then stop. |
+| SQL not allowed (a private table, a write, several statements) | The database's message. | `blocked` (query), `tool_result ok=false` | One repair, then stop. |
+| An approved change can't be applied | Why, and "Nothing was changed." | `blocked` (proposal), `approval` with `applied=false` | The proposal is closed as failed. |
+| Import refused | Why. | `blocked` (import), with the file's hash (unless it is over the size limit) and never its text | Nothing is imported. |
+| A viewer runs an owner's command | "only an owner may ..." | `blocked` (role) | Nothing is done. |
 | Capability denied | "Not permitted for your role." | `blocked` | Never retried. |
 | API error | "Command A request failed; using local model." | `error`, `route` | Fall back to local. |
 

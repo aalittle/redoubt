@@ -25,11 +25,16 @@ The numbers also cross members. A refused attempt can concern another member's p
 
 ## Consequences
 
-- **The blocked count is too low until #99 is done.** SQL refused by query isolation, a change refused while being applied, and a refused import are recorded as errors, not blocks. Until then the page must not claim to show everything that was blocked.
+- What counts as blocked: anything a rule or a limit stopped. For SQL that is a private table, a write, a second statement, an attempt to change a protected setting, or a time or size limit. SQL that is only wrong is a failed tool call.
+- **For some SQL that is a guess.** Postgres reports a `delete` inside our wrap as a plain syntax error, so the harness looks at the words of the SQL. Odd SQL, or a model that answers "update me on ..." instead of writing SQL, can get the wrong label. Nothing is allowed or refused because of the label.
+- An approved change that can't be applied counts, whatever the reason, even a category name with a typo: a person said yes and the harness did not do it.
+- Not recorded as blocked: opening a run that is not yours, which looks the same as one that doesn't exist, and `redoubt demo-load` into a database that already has data.
+- A tool the model asks for by a name that doesn't exist, and arguments of the wrong shape, are counted as mistakes, not blocks.
+- An import run from the terminal does not say who ran it, so its refusal is shown to every member with no name.
 - An import writes without an approval, because a person runs it. It is counted apart, as `changes.imports`.
 - While a run is going, the page can't confirm. It can again once the run ends.
 - A run from the terminal does not record who asked, so only an owner sees it counted (#76).
-- Deciding the same proposal twice is counted as a block, though nothing was refused.
+- Deciding the same proposal twice the same way leaves a `notice`, not a block: what the person asked for has already happened.
 - If a pack is removed, its past decisions are shown only to whoever proposed them.
 - Trace files deleted one by one are not noticed. The harness can't know what is no longer there.
 

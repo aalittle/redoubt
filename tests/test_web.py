@@ -7,7 +7,7 @@ import base64
 import json
 import os
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -16,6 +16,7 @@ from uuid import UUID, uuid4
 
 import psycopg
 import pytest
+from fakes import FakeProvider, answer, calls
 from fastapi.testclient import TestClient
 from household_finance.categorize import propose
 from household_finance.kinds import KINDS
@@ -34,11 +35,11 @@ from redoubt.api.promises import PRIVATE_DETAIL, start_of_today
 from redoubt.api.session import new_cookie, read_session
 from redoubt.api.static import StaticFile, load_static, script_hashes
 from redoubt.approvals import ProposalError, ProposalKind, create_proposal, list_decided
-from redoubt.ask import WEEK1_MEMBERSHIP, Caller, run_reading
+from redoubt.ask import WEEK1_MEMBERSHIP, Caller, run_question, run_reading
 from redoubt.cli import main
 from redoubt.db.bootstrap import APP_ROLE
 from redoubt.db.settings import DbSettings
-from redoubt.reading import Reader
+from redoubt.reading import Reader, Reading, ReadingField
 from redoubt.signing import derive_key
 from redoubt.surface import SurfaceError
 from redoubt.trace import (
@@ -1121,11 +1122,77 @@ def test_the_promises_keep_members_apart(world: World, owner: Browser) -> None:
     assert details(owner) == ["the viewer's own run", PRIVATE_DETAIL, PRIVATE_DETAIL]
     assert owner.post(f"/api/proposals/{private}/reject").status_code == 200
     assert owner.post(f"/api/proposals/{private}/reject").json()["status"] == "already"
-    assert promises(owner)["blocks"]["items"][0]["by"] == "vic"
+    assert promises(owner)["blocks"]["total"] == 3  # a second click is not a refusal
     assert promises(owner)["changes"]["decided_total"] == 1
     owner.become(str(world.owner()))
     assert promises(owner)["changes"]["decided_total"] == 0
     assert promises(owner)["blocks"]["total"] == 2  # only the owner's own two tries
+
+
+PRIVATE_SQL = "select * from public.txn"
+
+
+def test_sql_the_database_refuses_is_shown_as_blocked(world: World, owner: Browser) -> None:
+    """A model's SQL, through the real tool, query isolation and read role."""
+
+    def ask(sql: str) -> dict[str, Any]:
+        pack = build_pack(world.settings)
+        script = FakeProvider(calls(("ask_spending", json.dumps({"sql": sql}))), answer())
+        run_question("q", pack.agents[0], pack, script, world.traces)
+        return promises(owner)["blocks"]
+
+    assert ask("selct amount")["total"] == 0  # a typo is only a typo
+    blocks = ask(PRIVATE_SQL)
+    assert blocks["total"] == 1 and blocks["items"][0]["what"] == "query"
+    assert blocks["items"][0]["detail"] == "ask_spending: permission denied for schema public"
+    assert blocks["items"][0]["run_id"] is not None
+    assert ask("delete from ask.transactions")["total"] == 2
+
+
+def test_refused_sql_from_a_reading_is_shown_as_blocked(world: World, owner: Browser) -> None:
+    agent, reader = world.services.asker()
+
+    class Bad:
+        fields, run = reader.fields, reader.run
+
+        def read(self, question: str, corrections: Mapping[str, str]) -> Reading:
+            return Reading((ReadingField("kind", "total", "question"),), PRIVATE_SQL)
+
+    run_reading("q", agent, Bad(), [], world.traces)
+    (block,) = promises(owner)["blocks"]["items"]
+    assert (block["what"], block["detail"]) == (
+        "query",
+        "reading_sql: permission denied for schema public",
+    )
+
+
+def test_a_change_that_cannot_be_applied_is_shown_as_blocked(world: World, owner: Browser) -> None:
+    first, second = add_category(world, owner), add_category(world, owner)
+    assert owner.post(f"/api/proposals/{first}/approve").status_code == 200
+    assert owner.post(f"/api/proposals/{second}/approve").status_code == 409
+    (block,) = promises(owner)["blocks"]["items"]
+    assert "there is already a category named" in block["detail"]
+    assert block["by"] == owner.reload()["member"]["name"]
+
+
+def test_a_refused_import_is_shown_as_blocked(
+    world: World, owner: Browser, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    bad = {**IMPORT, "data": base64.b64encode(b"SECRET").decode()}
+    assert owner.post("/api/import", bad).status_code == 400
+    # The same from the terminal, which does not say who ran it, and a file that is too big.
+    monkeypatch.setattr("household_finance.importer.load_settings", lambda: world.settings)
+    monkeypatch.setenv("REDOUBT_TRACE_DIR", str(world.traces))
+    monkeypatch.setattr("household_finance.importer.MAX_FILE_BYTES", 10)
+    (tmp_path / "big.csv").write_bytes(b"SECRET" * 10)
+    argv = ["import", str(tmp_path / "big.csv"), "--account", "Visa"]
+    assert main([*argv, "--profile", "card_debit_credit"]) == 1
+    facts = promises(owner)
+    assert facts["not_checked"] == 0
+    assert [item["what"] for item in facts["blocks"]["items"]] == ["import", "import"]
+    assert [item["by"] is None for item in facts["blocks"]["items"]] == [True, False]
+    assert "SECRET" not in json.dumps(facts)
+    assert facts["blocks"]["items"][0]["detail"] == "import refused, a file over the size limit"
 
 
 def test_the_promises_are_unknown_without_the_database(world: World, owner: Browser) -> None:
