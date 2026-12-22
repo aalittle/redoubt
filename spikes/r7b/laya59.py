@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from route57 import KINDS
+from route57 import KIND_PROMPT, KINDS
 
 LAYA_DIR = Path.home() / ".redoubt" / "models" / "laya"
 LAYA_REVISION = "ed6524f5ce8961e6b8dbd25004fa9b8ac8e80ec5"
@@ -170,6 +170,32 @@ class Laya:
         return reading_from(a["kind"]["choice"], float(a["kind"]["confidence"]), p)
 
 
+START_RESPONSE = "<|START_RESPONSE|>"
+
+
+def prompt_ids(tokenizer: Any, system: str, user: str) -> list[int]:
+    """The prompt exactly as #57's measure.Runner.generate built it for the kind label (the
+    tool_use template, no tools), encoded the way mlx_lm's stream_generate encodes a string
+    (adding BOS unless the text already starts with it), then the reply opener R7B always
+    produced first. The options are scored as what follows it."""
+    from measure import v2_to_template
+
+    from redoubt.messages import SystemMessage, UserMessage
+
+    template_input = v2_to_template([SystemMessage(content=system), UserMessage(content=user)], [])
+    text = tokenizer.apply_chat_template(
+        template_input.messages,
+        tools=None,
+        chat_template="tool_use",
+        add_generation_prompt=True,
+        tokenize=False,
+    )
+    if not text.endswith(START_RESPONSE):
+        text += START_RESPONSE
+    bos = tokenizer.bos_token
+    return tokenizer.encode(text, add_special_tokens=bos is None or not text.startswith(bos))
+
+
 class R7BScorer:
     """Scores each option's text as R7B's whole reply; the likeliest option wins."""
 
@@ -181,12 +207,7 @@ class R7BScorer:
         self.biases: dict[str, float] = {}
 
     def _prompt(self, system: str, user: str) -> list[int]:
-        text = self.tokenizer.apply_chat_template(
-            [{"role": "system", "content": system}, {"role": "user", "content": user}],
-            add_generation_prompt=True,
-            tokenize=False,
-        )
-        return self.tokenizer.encode(text + "<|START_RESPONSE|>", add_special_tokens=False)
+        return prompt_ids(self.tokenizer, system, user)
 
     def _logprobs(self, prompt: list[int], options: list[str]) -> list[float]:
         import mlx.core as mx
@@ -203,7 +224,7 @@ class R7BScorer:
     def _yes_minus_no(self, key: str, text: str) -> float:
         q = QUALIFIERS[key].replace("`question`", "question")
         yes, no = self._logprobs(
-            self._prompt("Reply with yes or no and nothing else.", f"{q}\nquestion: {text}"),
+            self._prompt("Reply with yes or no and nothing else.", f"{q}\nQuestion: {text}"),
             ["yes", "no"],
         )
         return yes - no
@@ -218,11 +239,7 @@ class R7BScorer:
     def read(self, text: str) -> dict[str, Any]:
         import math
 
-        system = "Reply with exactly one option and nothing else.\nOptions:\n" + "\n".join(
-            f"{k}: {v}" for k, v in KIND_OPTIONS.items()
-        )
-        user = f"{KIND_INSTRUCTIONS.replace('`question`', 'question')}\nquestion: {text}"
-        lp = self._logprobs(self._prompt(system, user), list(KIND_OPTIONS))
+        lp = self._logprobs(self._prompt(KIND_PROMPT, f"Question: {text}"), list(KIND_OPTIONS))
         top = max(lp)
         probs = [math.exp(x - top) for x in lp]
         best = lp.index(top)
