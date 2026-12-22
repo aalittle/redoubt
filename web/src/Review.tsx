@@ -99,9 +99,10 @@ export function Review({ pack, owner, onChanged }: { pack: Pack; owner: boolean;
   return (
     <>
       <Message note={note} />
-      <section>
+      <section className="band blue">
         <Heading about="proposal">Waiting for approval ({proposals.length})</Heading>
-        {proposals.length === 0 && <p className="quiet">Nothing is waiting.</p>}
+        {!owner && <p>You are a viewer. Only an owner can approve or change anything here.</p>}
+        {proposals.length === 0 && <p>Nothing is waiting.</p>}
         {proposals.map((proposal) => (
           <article key={proposal.id} className="card">
             <h3>{proposal.kind.replaceAll("_", " ")}</h3>
@@ -154,13 +155,15 @@ export function Review({ pack, owner, onChanged }: { pack: Pack; owner: boolean;
             </div>
           </article>
         ))}
-        {pack.forms.map((form) => (
-          <AddForm key={form.name} form={form} disabled={busy || !owner} change={change} />
-        ))}
+        <div className="forms">
+          {pack.forms.map((form) => (
+            <AddForm key={form.name} form={form} disabled={busy || !owner} change={change} />
+          ))}
+        </div>
       </section>
 
       {pack.queue && (
-        <section>
+        <section className="band">
           <Heading about="queue">
             {pack.queue.title} to set ({queue.items.length})
           </Heading>

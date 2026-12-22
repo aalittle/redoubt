@@ -15,10 +15,12 @@ function read(file: File): Promise<string> {
 export function Import({
   importer,
   first,
+  owner,
   onChanged,
 }: {
   importer: NonNullable<Pack["importer"]>;
   first: boolean;
+  owner: boolean;
   onChanged: () => void;
 }) {
   const [values, setValues] = useState<Record<string, string>>({});
@@ -26,9 +28,12 @@ export function Import({
   const [lines, setLines] = useState<string[]>([]);
   const { busy, note, act } = useAction();
   return (
-    <section>
+    <section className="band amber">
       <Heading about="import">{importer.title}</Heading>
       {first && <p>Nothing is stored yet. Your first file creates the household, with you as its owner.</p>}
+      <p>An import writes its rows at once. It doesn’t wait in Review, because you chose the file.</p>
+      {!owner && <p>You are a viewer. Only an owner can import.</p>}
+      <div className="two">
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -47,16 +52,21 @@ export function Import({
           <input type="file" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
         </label>
         <Fields fields={importer.fields} values={values} onChange={setValues} />
-        <button className="main" disabled={busy || !file}>
+        <button className="main" disabled={busy || !file || !owner}>
           {busy ? "Importing…" : "Import"}
         </button>
       </form>
-      <Message note={note} />
-      <ul>
-        {lines.map((line, index) => (
-          <li key={index}>{line}</li>
-        ))}
-      </ul>
+      <div className="card">
+        <h3>{busy ? "Importing…" : lines.length > 0 ? "What it did" : "Nothing imported yet"}</h3>
+        <Message note={note} />
+        {lines.length === 0 && !busy && !note && <p>The result shows here.</p>}
+        <ul>
+          {lines.map((line, index) => (
+            <li key={index}>{line}</li>
+          ))}
+        </ul>
+      </div>
+      </div>
     </section>
   );
 }
