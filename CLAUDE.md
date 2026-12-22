@@ -27,6 +27,8 @@ All documentation lives in `docs/`. `docs/README.md` is the index; update it whe
 
 ## Rules that must never break
 
+Some pieces named below are not built yet: `approvals.apply()`, the cloud API route, `web/`, `runner/`, and the FastAPI and httpx dependencies in the Stack section (`docs/architecture.md` shows where each fits). Every rule applies now. Where a rule names one of these pieces, it also says how that piece must work when it is built; until then nothing does that job, so do not rely on it.
+
 1. **Nothing in `src/redoubt/` imports from `examples/`, and packs don't import each other.** No domain knowledge in the harness. Agents are `AgentSpec`s on top of one pack (ADR 0005). `tests/test_harness_boundary.py` enforces the import rules.
 2. **No implicit writes.** Tools have effect `read`, `propose_write`, or `exec`. A `propose_write` tool returns a proposal; only `approvals.apply()` writes, after a human approves.
 3. **Generated SQL runs only as its pack's read role** (`redoubt_ask` for finance), through `query_isolation.py`. Never run model-written SQL on the app connection.
@@ -42,7 +44,7 @@ All documentation lives in `docs/`. `docs/README.md` is the index; update it whe
 
 ## Stack
 
-Python 3.12, uv, ruff, pyright (strict on `src/`), pytest, pydantic v2, psycopg 3 (no ORM), FastAPI with sync `def` endpoints, mlx-lm, httpx. Postgres 16 in Docker. Next.js static export in `web/`. Go in `runner/`. No LangChain or other agent framework (ADR 0003). New dependencies need a reason in the PR description, and are pinned.
+Python 3.12, uv, ruff, pyright (strict on `src/` and `examples/`), pytest, pydantic v2, psycopg 3 (no ORM), FastAPI with sync `def` endpoints, mlx-lm, httpx. Postgres 16 in Docker. Next.js static export in `web/`. Go in `runner/`. No LangChain or other agent framework (ADR 0003). New dependencies need a reason in the PR description, and are pinned.
 
 The harness runs natively on the Mac (MLX needs Metal). `compose.yaml` runs Postgres only.
 
