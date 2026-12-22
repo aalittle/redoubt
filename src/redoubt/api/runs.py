@@ -18,7 +18,7 @@ from redoubt.members import Member
 from redoubt.trace import ProposalEvent, RunStart, TraceEvent, read_trace
 
 LISTED = 50
-SCANNED = 500  # newest files looked at, so an old, full trace folder can't slow every request
+SCANNED = 20_000  # newest files looked at, so an old, full trace folder can't slow every request
 
 
 def _may_see(start: RunStart, member: Member) -> bool:
@@ -34,11 +34,23 @@ def _read(path: Path) -> list[TraceEvent]:
         return []
 
 
+def _starts_a_run(path: Path, member: Member) -> bool:
+    """A cheap look at the first line. Most trace files are not runs, or not this member's."""
+    try:
+        with path.open(encoding="utf-8", errors="replace") as file:
+            first = file.readline()
+    except OSError:
+        return False
+    return '"run_start"' in first and (str(member.id) in first or str(WEEK1_MEMBERSHIP) in first)
+
+
 def list_runs(root: Path, member: Member) -> list[dict[str, Any]]:
     paths = [p for p in root.glob("*/*.jsonl") if not p.name.startswith("approval-")]
     paths.sort(key=lambda p: (p.parent.name, p.stat().st_mtime_ns), reverse=True)
     found: list[tuple[datetime, dict[str, Any]]] = []
     for path in paths[:SCANNED]:
+        if not _starts_a_run(path, member):
+            continue
         events = _read(path)
         if not events or not isinstance(events[0], RunStart) or not _may_see(events[0], member):
             continue

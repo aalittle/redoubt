@@ -8,7 +8,7 @@ import argparse
 import sys
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, get_args
@@ -18,7 +18,7 @@ import psycopg
 from psycopg.rows import TupleRow
 
 import redoubt
-from household_finance.kinds import KINDS, MatchKind, matches
+from household_finance.kinds import KINDS, MatchKind, fold, matches
 from redoubt.approvals import Outcome, ProposalError, approve, create_proposal
 from redoubt.ask import WEEK1_SESSION, one_line, trace_dir
 from redoubt.db.settings import SettingsError, load_settings
@@ -57,6 +57,7 @@ class JobResult:
     job_id: UUID
     suggested: int
     unmatched: int
+    rejected: int = 0  # every rule that matches was rejected for that transaction earlier
 
 
 def first_match(description: str, rules: Sequence[Rule]) -> Rule | None:
@@ -80,7 +81,7 @@ def run_job(conn: Connection, member: Member, trace_root: Path, surface: str = "
             surface=surface,
             agent="categorizer",
             pack="household_finance",
-            user_input="redoubt categorize",
+            user_input="look for category suggestions",
             harness_version=redoubt.__version__,
             eval_mode=False,
         )
@@ -107,9 +108,12 @@ def run_job(conn: Connection, member: Member, trace_root: Path, surface: str = "
                 ).fetchall()
             }
             used: Counter[int] = Counter()
+            rejected = 0
             for txn_id, description in rows:
-                rule = first_match(description, rules)
-                if rule is None or (txn_id, rule.id) in refused:
+                open_rules = [r for r in rules if (txn_id, r.id) not in refused]
+                rule = first_match(description, open_rules)
+                if rule is None:
+                    rejected += first_match(description, rules) is not None
                     continue
                 used[rule.id] += 1
                 conn.execute(
@@ -119,12 +123,15 @@ def run_job(conn: Connection, member: Member, trace_root: Path, surface: str = "
                     (txn_id, job_id, rule.category_id, rule.id),
                 )
             suggested = sum(used.values())
-            unmatched = len(rows) - suggested
+            unmatched = len(rows) - suggested - rejected
             for rule_id, count in sorted(used.items()):
                 reason = f"rule_match:rule_{rule_id} ({count} transactions)"
                 trace.emit(RouteEvent, route="rules", provider="rules", reason=reason)
             if unmatched:
                 reason = f"no_rule_match ({unmatched} transactions)"
+                trace.emit(RouteEvent, route="rules", provider="rules", reason=reason)
+            if rejected:
+                reason = f"rejected_before ({rejected} transactions)"
                 trace.emit(RouteEvent, route="rules", provider="rules", reason=reason)
             trace.emit(
                 RunEnd,
@@ -136,7 +143,7 @@ def run_job(conn: Connection, member: Member, trace_root: Path, surface: str = "
                 tokens_out=0,
                 latency_ms=int((datetime.now(UTC) - started).total_seconds() * 1000),
             )
-    return JobResult(job_id, suggested, unmatched)
+    return JobResult(job_id, suggested, unmatched, rejected)
 
 
 def pending_suggestions(conn: Connection) -> list[Suggestion]:
@@ -241,14 +248,24 @@ def correct(
     outcome = set_categories(conn, member, trace_root, items, "chosen by hand", "correct")
     if outcome.status != "done":
         return outcome, None
-    payload = {"pattern": row[0], "match": "exact", "category": category, "priority": 50}
-    known = conn.execute(
-        "select 1 from rule where pattern = %s and match_kind = 'exact'", (str(row[0]).upper(),)
-    ).fetchone()
-    if known is not None or len(str(row[0])) < 3:
-        return outcome, None
-    why = "one transaction with this exact description was categorized by hand"
-    return outcome, propose(conn, member, trace_root, "add_rule", payload, why, "correct", 1)
+    # The category is stored now. Whatever goes wrong with the rule must not read as "nothing
+    # was done", so it is added to a message that says the first part worked.
+    try:
+        payload = {"pattern": row[0], "match": "exact", "category": category, "priority": 50}
+        pattern = fold(str(row[0]))
+        known = conn.execute(
+            "select 1 from rule where pattern = %s and match_kind = 'exact'", (pattern,)
+        ).fetchone()
+        if known is not None or len(pattern) < 3:
+            return outcome, None
+        why = "one transaction with this exact description was categorized by hand"
+        rule = propose(conn, member, trace_root, "add_rule", payload, why, "correct", 1)
+    except (ProposalError, TraceError, psycopg.Error) as error:
+        what = "its trace can't be written" if isinstance(error, TraceError) else str(error)
+        return replace(
+            outcome, message=f"{outcome.message}, but no rule was proposed: {what}"
+        ), None
+    return outcome, rule
 
 
 def reject_suggestions(
@@ -362,6 +379,8 @@ def configure_categorize(parser: argparse.ArgumentParser) -> None:
     def run(conn: Connection, member: Member, args: argparse.Namespace) -> int:
         result = run_job(conn, member, trace_dir())
         print(f"{result.suggested} suggested by rules, {result.unmatched} matched no rule")
+        if result.rejected:
+            print(f"{result.rejected} matched only rules you rejected for them")
         print("Nothing is changed yet. Review with `redoubt suggestions`.")
         print(f"Trace: {result.job_id}")
         return 0

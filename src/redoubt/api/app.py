@@ -9,25 +9,26 @@ Every value sent to the browser is data. The frontend shows it as text and nothi
 import base64
 import binascii
 import threading
+from collections import Counter
 from collections.abc import Callable, Generator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
 import psycopg
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException
 
 from redoubt.agents import AgentSpec
-from redoubt.api.guard import COOKIE, Guard, csrf_token, policy, read_cookie
+from redoubt.api.guard import COOKIE, Guard, csrf_token, policy, read_cookies
 from redoubt.api.runs import list_runs, show_run
-from redoubt.api.session import LIFETIME, new_cookie, read_session
+from redoubt.api.session import LIFETIME, Session, new_cookie, read_session
 from redoubt.api.static import StaticFile
 from redoubt.approvals import (
     Connection,
@@ -48,9 +49,9 @@ from redoubt.members import Member, list_members
 from redoubt.reading import Reader
 from redoubt.signing import derive_key
 from redoubt.surface import PackSurface, QueueChoice, SurfaceError
-from redoubt.trace import Blocked, TraceError, TraceWriter, trace_path
+from redoubt.trace import Blocked, Notice, TraceError, TraceWriter, trace_path
 
-MAX_BLOCKS_TRACED = 1000  # a page that keeps trying must not fill the disk
+MAX_BLOCKS_TRACED = 200  # for each reason: a page that keeps trying must not fill the disk
 
 
 @dataclass(frozen=True)
@@ -68,6 +69,16 @@ class Services:
     static: Mapping[str, StaticFile]
 
 
+def _storable(text: str) -> str:
+    """Postgres can't store NUL, and half a surrogate pair can't be encoded at all."""
+    if "\0" in text or any("\ud800" <= char <= "\udfff" for char in text):
+        raise ValueError("the text holds a character that can't be stored")
+    return text
+
+
+Text = Annotated[str, AfterValidator(_storable)]
+
+
 class _Body(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -77,13 +88,13 @@ class ChooseMember(_Body):
 
 
 class Decision(_Body):
-    note: str | None = Field(default=None, max_length=500)
+    note: Text | None = Field(default=None, max_length=500)
 
 
 class ChoiceBody(_Body):
-    id: str = Field(max_length=100)
-    current: str | None = Field(max_length=200)
-    choice: str = Field(max_length=200)
+    id: Text = Field(max_length=100)
+    current: Text | None = Field(max_length=200)
+    choice: Text = Field(max_length=200)
 
     def value(self) -> QueueChoice:
         return QueueChoice(self.id, self.current, self.choice)
@@ -94,46 +105,54 @@ class DecideQueue(_Body):
 
 
 class RejectQueue(_Body):
-    ids: list[str] = Field(min_length=1, max_length=20_000)
+    ids: list[Text] = Field(min_length=1, max_length=20_000)
 
 
 class FormBody(_Body):
-    values: dict[str, str]
+    values: dict[Text, Text]
 
 
 class ImportBody(_Body):
-    values: dict[str, str]
+    values: dict[Text, Text]
     data: str  # base64
 
 
 class AskBody(_Body):
-    question: str = Field(min_length=1, max_length=2000)
-    corrections: dict[str, str] = Field(default_factory=dict[str, str])
+    question: Text = Field(min_length=1, max_length=2000)
+    corrections: dict[Text, Text] = Field(default_factory=dict[str, str])
 
 
-class BlockLog:
-    """One trace file for what this server refused. Opened at the first refusal."""
+class ServerLog:
+    """One trace file for what this server decided outside a run: refusals, and profile switches."""
 
     def __init__(self, root: Path) -> None:
         self.id = uuid4()
         self._root = root
         self._lock = threading.Lock()
         self._writer: TraceWriter | None = None
-        self._count = 0
+        self._counts: Counter[str] = Counter()
 
-    def __call__(self, why: str) -> None:
+    def blocked(self, why: str) -> None:
+        """Counted per reason, so that a page sending one kind of junk can't hide the others."""
         with self._lock:
-            self._count += 1
-            if self._count > MAX_BLOCKS_TRACED:
+            self._counts[why] += 1
+            count = self._counts[why]
+            if count > MAX_BLOCKS_TRACED:
                 return
-            try:
-                if self._writer is None:
-                    path = trace_path(self._root, self.id, datetime.now(UTC).date())
-                    self._writer = TraceWriter(path, self.id)
-                last = " (no more are recorded)" if self._count == MAX_BLOCKS_TRACED else ""
-                self._writer.emit(Blocked, what="web", detail=f"{why}{last}")
-            except TraceError:
-                pass  # the request is refused either way
+            last = " (no more of these are recorded)" if count == MAX_BLOCKS_TRACED else ""
+            # The request is refused either way, so a failed trace is no reason to let it through.
+            with suppress(TraceError):
+                self._open().emit(Blocked, what="web", detail=f"{why}{last}")
+
+    def switched(self, member: Member) -> None:
+        with self._lock:
+            self._open().emit(Notice, text=f"this browser is now {member.id} ({member.role})")
+
+    def _open(self) -> TraceWriter:
+        if self._writer is None:
+            path = trace_path(self._root, self.id, datetime.now(UTC).date())
+            self._writer = TraceWriter(path, self.id)
+        return self._writer
 
 
 def _error(status: int, message: str) -> JSONResponse:
@@ -147,15 +166,30 @@ def create_app(services: Services) -> Guard:
     # FastAPI's own docs pages load scripts from a CDN, so they are off.
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     surface = services.surface
+    log = ServerLog(services.trace_root)
 
     @contextmanager
     def database() -> Generator[Connection]:
         with services.settings.connect(APP_ROLE, autocommit=True) as conn:
             yield conn
 
+    def session_of(request: Request) -> tuple[str | None, Session | None]:
+        """The first cookie that we signed, whatever else came with it."""
+        for cookie in read_cookies(request.headers.get("cookie", "")):
+            session = read_session(cookie_key, cookie)
+            if session is not None:
+                return cookie, session
+        return None, None
+
+    def owner_of(conn: Connection, request: Request, action: str) -> Member:
+        member = member_of(conn, request)
+        if member.role != "owner":
+            raise HTTPException(403, f"only an owner may {action}")
+        return member
+
     def member_of(conn: Connection, request: Request) -> Member:
         """The member this browser chose, with the role the database gives them now."""
-        session = read_session(cookie_key, read_cookie(request.headers.get("cookie", "")))
+        _, session = session_of(request)
         if session is not None and session.member is not None:
             for member in list_members(conn):
                 if member.id == session.member:
@@ -172,8 +206,7 @@ def create_app(services: Services) -> Guard:
 
     @app.get("/api/session")
     def get_session(request: Request, response: Response) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
-        cookie = read_cookie(request.headers.get("cookie", ""))
-        session = read_session(cookie_key, cookie)
+        cookie, session = session_of(request)
         with database() as conn:
             members = list_members(conn)
         chosen = None if session is None else session.member
@@ -194,6 +227,7 @@ def create_app(services: Services) -> Guard:
             member = next((m for m in list_members(conn) if m.id == body.member), None)
         if member is None:
             raise HTTPException(404, "no such member")
+        log.switched(member)
         cookie = new_cookie(cookie_key, member.id)
         set_cookie(response, cookie)
         return {"member": _member(member), "csrf": csrf_token(csrf_key, cookie)}
@@ -264,7 +298,7 @@ def create_app(services: Services) -> Guard:
     @app.post("/api/queue/refresh")
     def refresh_queue(body: _Body, request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         with database() as conn:
-            member = member_of(conn, request)
+            member = owner_of(conn, request, "look for suggestions")
             return {"message": queue_of().refresh(conn, member, services.trace_root)}
 
     @app.post("/api/queue/decide")
@@ -284,7 +318,7 @@ def create_app(services: Services) -> Guard:
     @app.post("/api/queue/reject")
     def reject_queue(body: RejectQueue, request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         with database() as conn:
-            member = member_of(conn, request)
+            member = owner_of(conn, request, "reject suggestions")
             return {"rejected": queue_of().reject(conn, member, services.trace_root, body.ids)}
 
     @app.post("/api/forms/{name}")
@@ -321,10 +355,8 @@ def create_app(services: Services) -> Guard:
             raise HTTPException(400, "the file did not arrive whole") from None
         with database() as conn:
             # The first import creates the household, so nobody exists to be yet.
-            member = member_of(conn, request) if list_members(conn) else None
-            if member is not None and member.role != "owner":
-                raise HTTPException(403, "only an owner may import a file")
-            lines = surface.importer.run(conn, member, data, body.values)
+            member = owner_of(conn, request, "import a file") if list_members(conn) else None
+            lines = surface.importer.run(conn, member, services.trace_root, data, body.values)
         return strip_controls_value({"lines": list(lines)})
 
     # --- asking, and traces ---
@@ -376,6 +408,8 @@ def create_app(services: Services) -> Guard:
 
     @app.exception_handler(HTTPException)
     def http_error(_: Request, error: HTTPException) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+        if error.status_code in (401, 403):
+            log.blocked(str(error.detail))
         return _error(error.status_code, str(error.detail))
 
     @app.exception_handler(RequestValidationError)
@@ -388,9 +422,15 @@ def create_app(services: Services) -> Guard:
 
     @app.exception_handler(psycopg.OperationalError)
     def no_database(_: Request, error: psycopg.OperationalError) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+        if error.sqlstate is not None:  # it answered, for example to end a deadlock
+            return _error(503, "the database could not finish that. Try again.")
         return _error(503, "the database can't be reached. Is `docker compose up -d` running?")
 
-    return Guard(app, services.port, csrf_key, BlockLog(services.trace_root))
+    @app.exception_handler(Exception)
+    def unexpected(_: Request, error: Exception) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+        return _error(500, "the server failed. Its terminal shows why.")
+
+    return Guard(app, services.port, csrf_key, log.blocked, log.id)
 
 
 def _member(member: Member) -> dict[str, str]:

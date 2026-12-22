@@ -112,10 +112,16 @@ class FileImporter(Protocol):
     def title(self) -> str: ...
     def fields(self, conn: Connection) -> Sequence[FormField]: ...
     def run(
-        self, conn: Connection, member: Member | None, data: bytes, values: Mapping[str, str]
+        self,
+        conn: Connection,
+        member: Member | None,
+        trace_root: Path,
+        data: bytes,
+        values: Mapping[str, str],
     ) -> Sequence[str]:
-        """Import one file, and return a summary as lines. `member` is None only for the very
-        first import, which creates the household. Raises SurfaceError if it refuses the file."""
+        """Import one file, trace it, and return a summary as lines. `member` is None only for the
+        very first import, which creates the household, and must fail if one exists by then.
+        Raises SurfaceError if it refuses the file."""
         ...
 
 

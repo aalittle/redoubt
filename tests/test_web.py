@@ -4,6 +4,7 @@ Every request goes through `create_app`, the whole production server, as raw HTT
 """
 
 import base64
+import json
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -14,6 +15,7 @@ from uuid import UUID, uuid4
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
+from household_finance.categorize import propose
 from household_finance.kinds import KINDS
 from household_finance.screens import SURFACE
 from household_finance.spend import build_pack
@@ -25,7 +27,7 @@ from redoubt.agents import AgentSpec
 from redoubt.api import app as app_module
 from redoubt.api import command
 from redoubt.api.app import Services, create_app
-from redoubt.api.guard import COOKIE, Guard, csrf_token
+from redoubt.api.guard import COOKIE, Guard, csrf_token, read_cookies
 from redoubt.api.session import new_cookie, read_session
 from redoubt.api.static import StaticFile, load_static, script_hashes
 from redoubt.approvals import ProposalKind, create_proposal
@@ -35,7 +37,8 @@ from redoubt.db.bootstrap import APP_ROLE
 from redoubt.db.settings import DbSettings
 from redoubt.reading import Reader
 from redoubt.signing import derive_key
-from redoubt.trace import TraceWriter, read_trace, trace_path
+from redoubt.surface import SurfaceError
+from redoubt.trace import ProposalEvent, RunStart, TraceError, TraceWriter, read_trace, trace_path
 
 PORT = 8321
 HERE = f"http://127.0.0.1:{PORT}"
@@ -232,7 +235,7 @@ def test_every_endpoint_that_changes_something_is_guarded(world: World, owner: B
         assert route.methods <= {"GET", "POST"}
 
 
-def test_a_form_post_and_a_huge_or_unsized_body_are_refused(owner: Browser) -> None:
+def test_a_form_post_and_a_huge_or_unsized_body_are_refused(world: World, owner: Browser) -> None:
     url = "/api/queue/refresh"
     form = owner.http.post(url, data={"a": "b"}, headers=owner.headers())
     assert form.status_code == 415
@@ -241,6 +244,16 @@ def test_a_form_post_and_a_huge_or_unsized_body_are_refused(owner: Browser) -> N
     assert huge.status_code == 413
     unsized = owner.http.post(url, headers=json_type, content=iter([b"{}"]))
     assert unsized.status_code == 411
+    # The test client always sends one or the other, so ask the guard about neither.
+    sent = {**owner.headers(), "content-type": "application/json", "host": f"127.0.0.1:{PORT}"}
+    sent["cookie"] = f"{COOKIE}={owner.http.cookies[COOKIE]}"
+    scope = {"type": "http", "method": "POST", "path": url}
+    raw = [(k.encode(), v.encode()) for k, v in sent.items()]
+    assert world.app.refusal({**scope, "headers": raw}) == (411, "the request has no length")
+    assert world.app.refusal({**scope, "headers": [*raw, (b"content-length", b"2")]}) is None
+    # Chunked wins over a length, so a small stated length would let any size through.
+    both = {**json_type, "content-length": "2", "transfer-encoding": "chunked"}
+    assert owner.http.post(url, headers=both, content=b"{}").status_code == 411
 
 
 def test_a_repeated_header_is_refused(owner: Browser) -> None:
@@ -272,6 +285,7 @@ def test_every_reply_carries_the_security_headers(world: World, owner: Browser) 
         assert reply.headers["x-frame-options"] == "DENY"
         assert reply.headers["x-content-type-options"] == "nosniff"
         assert reply.headers["cache-control"] == "no-store"
+        assert reply.headers["cross-origin-resource-policy"] == "same-origin"
     assert "script-src 'self' 'sha256-abc'" in replies[0].headers["content-security-policy"]
 
 
@@ -290,7 +304,9 @@ def test_refusals_stop_being_traced_at_a_limit(
     monkeypatch.setattr(app_module, "MAX_BLOCKS_TRACED", 3)
     for _ in range(6):
         assert owner.http.get("/", headers={"host": "evil.example"}).status_code == 421
-    assert world.blocks().count('"what":"web"') == 3
+    assert world.blocks().count("Host header") == 3
+    owner.http.post("/api/queue/refresh", json={}, headers={"origin": "http://evil.example"})
+    assert "Origin header" in world.blocks()  # one kind of junk does not hide another
 
 
 def test_the_server_binds_to_this_machine_only(
@@ -361,6 +377,19 @@ def test_several_members_must_choose(world: World, owner: Browser) -> None:
     assert fresh.reload()["member"]["name"] == "vic"
 
 
+def test_other_cookies_on_localhost_do_no_harm(world: World, owner: Browser) -> None:
+    """Every port on localhost shares one cookie jar."""
+    ours = owner.http.cookies[COOKIE]
+    owner.http.cookies.clear()
+    for junk in ('prefs={"theme":"dark"}', "flag", "x=a b", "a[b]=1", "n=\u00e9", f"{COOKIE}=junk"):
+        for cookie in (f"{junk}; {COOKIE}={ours}", f"{COOKIE}={ours}; {junk}"):
+            raw = [(b"cookie", cookie.encode("latin-1"))]
+            assert owner.http.get("/api/proposals", headers=raw).status_code == 200, junk
+            raw += [(k.encode(), v.encode()) for k, v in owner.headers().items()]
+            assert owner.http.post("/api/queue/refresh", json={}, headers=raw).status_code == 200
+    assert read_cookies("a=1; my_redoubt_session=x") == []
+
+
 # --- who may do what ---
 
 
@@ -385,6 +414,41 @@ def test_a_viewer_can_look_but_change_nothing(world: World, owner: Browser) -> N
     assert world.value("select count(*) from category") == 0
     assert world.value("select count(*) from import_batch") == 1
     assert world.value("select status from proposal") == "pending"
+    for refusal in ("import a file", "look for suggestions", "reject suggestions"):
+        assert f"only an owner may {refusal}" in world.blocks()
+
+
+def test_reading_needs_a_chosen_member(world: World, owner: Browser) -> None:
+    world.add_viewer()
+    nobody = Browser(world.app)
+    for path in ("/api/pack", "/api/queue", "/api/proposals", "/api/runs", f"/api/runs/{uuid4()}"):
+        assert nobody.http.get(path).status_code == 401, path
+    assert "choose who you are" in world.blocks()
+
+
+def test_a_switch_an_import_and_a_rejection_are_traced(world: World, owner: Browser) -> None:
+    def traces() -> str:
+        return "".join(path.read_text() for path in world.traces.glob("*/*.jsonl"))
+
+    assert "imported 3 of 3 rows from file" in traces()
+    assert owner.post("/api/import", {**IMPORT, "data": base64.b64encode(b"SECRET").decode()})
+    assert "refused" in traces() and "SECRET" not in traces()
+    viewer = world.add_viewer()
+    owner.become(viewer)
+    assert f"this browser is now {viewer} (viewer)" in traces()
+    owner.become(str(world.owner()))
+    owner.post("/api/queue/reject", {"ids": [str(uuid4())]})
+    assert f"{world.owner()} rejected category suggestions: none" in traces()
+
+
+def test_a_busy_household_does_not_hide_a_members_runs(
+    world: World, owner: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = owner.post("/api/ask", {"question": "total for 2026?"}).json()["run_id"]
+    for n in range(5):
+        add_category(world, owner, f"C{n}")
+    monkeypatch.setattr("redoubt.api.runs.LISTED", 1)
+    assert [r["id"] for r in owner.http.get("/api/runs").json()["runs"]] == [run]
 
 
 def test_a_demoted_owner_is_a_viewer_at_once(world: World, owner: Browser) -> None:
@@ -430,11 +494,115 @@ def test_a_private_proposals_trace_is_hidden(world: World, owner: Browser) -> No
     assert owner.post(f"/api/proposals/{proposal}/approve").json()["error"] == "no such proposal"
     assert owner.http.get("/api/proposals").json()["proposals"] == []
     assert owner.http.get(f"/api/runs/{proposal}").status_code == 404
+    # Even from a run of the owner's own that names it.
+    run_id = uuid4()
+    with TraceWriter(trace_path(world.traces, run_id, datetime.now(UTC).date()), run_id) as run:
+        start = {"session_id": uuid4(), "membership_id": world.owner(), "role": "owner"}
+        about = {"surface": "web", "agent": "a", "pack": "p", "user_input": "q"}
+        run.emit(RunStart, **start, **about, harness_version="0", eval_mode=False)
+        run.emit(ProposalEvent, proposal_id=proposal, kind="own_note", payload={}, reason="r")
     owner.become(viewer)
-    assert owner.http.get(f"/api/runs/{proposal}").status_code == 200
+    assert owner.post(f"/api/proposals/{proposal}/reject").status_code == 200
+    assert owner.http.get(f"/api/runs/{proposal}").json()["sections"]
+    owner.become(str(world.owner()))
+    assert len(owner.http.get(f"/api/runs/{run_id}").json()["sections"]) == 1
 
 
 # --- the flows the screens use ---
+
+
+def test_a_correction_that_worked_never_reads_as_undone(
+    world: World, owner: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owner.post(f"/api/proposals/{add_category(world, owner)}/approve")
+    ids = [i["id"] for i in owner.http.get("/api/queue").json()["items"]]
+
+    def full_disk(*args: Any) -> UUID:  # room for the category's traces, but not the rule's
+        if args[3] == "add_rule":
+            raise TraceError(28, "No space left on device")
+        return propose(*args)
+
+    with monkeypatch.context() as patched:
+        patched.setattr("household_finance.categorize.propose", full_disk)
+        reply = owner.post(
+            "/api/queue/correct", {"id": ids[0], "current": None, "choice": "Groceries"}
+        )
+    assert reply.status_code == 200 and "no rule was proposed" in reply.json()["message"]
+    assert world.value("select count(*) from txn where category_id is not null") == 1
+
+    # Upper-casing this undoes its normalizing, which once made the rule invalid.
+    world.conn.execute(
+        "update txn set norm_description = %s", ("\u03c4\u03b1\u0390\u03b6\u03c9 shop",)
+    )
+    reply = owner.post("/api/queue/correct", {"id": ids[1], "current": None, "choice": "Groceries"})
+    assert reply.json()["proposal"]
+    owner.post(f"/api/proposals/{reply.json()['proposal']}/approve")
+    assert owner.post("/api/queue/refresh").json()["message"].startswith("1 suggested")
+
+
+def test_rejecting_one_rule_leaves_the_next_one(world: World, owner: Browser) -> None:
+    owner.post(f"/api/proposals/{add_category(world, owner, 'Odd, Groceries')}/approve")
+    for category, pattern, priority in (("Odd", "fresh", "9"), ("Groceries", "fresh mart", "50")):
+        rule = {"pattern": pattern, "match": "contains", "category": category}
+        made = owner.post("/api/forms/rule", {"values": {**rule, "priority": priority}}).json()
+        owner.post(f"/api/proposals/{made['proposal']}/approve")
+    owner.post("/api/queue/refresh")
+    for expected in ("Odd", "Groceries", None):
+        items = owner.http.get("/api/queue").json()["items"]
+        assert {i["suggested"] for i in items if i["label"].startswith("FRESH")} == {expected}
+        owner.post("/api/queue/reject", {"ids": [i["id"] for i in items]})
+        owner.post("/api/queue/refresh")
+    assert "rejected_before (2 transactions)" in "".join(
+        path.read_text() for path in world.traces.glob("*/*.jsonl")
+    )
+
+
+def test_a_decision_carries_what_the_page_showed(world: World, owner: Browser) -> None:
+    owner.post(f"/api/proposals/{add_category(world, owner, 'Odd, Groceries')}/approve")
+    txn = owner.http.get("/api/queue").json()["items"][0]["id"]
+    owner.post("/api/queue/decide", {"items": [{"id": txn, "current": None, "choice": "Odd"}]})
+    seen = {"id": txn, "current": "Odd", "choice": "Groceries"}
+    assert owner.post("/api/queue/decide", {"items": [seen]}).status_code == 200
+
+
+def test_a_paired_transfer_gets_no_category(world: World, owner: Browser) -> None:
+    owner.post(f"/api/proposals/{add_category(world, owner)}/approve")
+    txn = str(world.value("select id from txn limit 1"))
+    world.conn.execute("update txn set transfer_pair_id = %s where id = %s", (uuid4(), txn))
+    item = {"id": txn, "current": None, "choice": "Groceries"}
+    reply = owner.post("/api/queue/decide", {"items": [item]})
+    assert reply.status_code == 409 and "transfer" in reply.json()["error"]
+
+
+def test_only_one_first_import_can_have_nobody_behind_it(world: World) -> None:
+    importer = world.services.surface.importer
+    assert importer is not None
+    values: dict[str, str] = IMPORT["values"]  # type: ignore[assignment]
+    importer.run(world.conn, None, world.traces, FILE, values)
+    with pytest.raises(SurfaceError, match="just created the household"):
+        importer.run(world.conn, None, world.traces, FILE, values)
+    assert world.value("select count(*) from import_batch") == 1
+
+
+def test_accounts_that_look_alike_or_never_end_are_refused(world: World, owner: Browser) -> None:
+    for name in ("Vi\u200bsa", "x" * 101, "a\nb"):
+        values = {**IMPORT["values"], "account": name}  # type: ignore[dict-item]
+        reply = owner.post("/api/import", {**IMPORT, "values": values})
+        assert (reply.status_code, "visible characters" in reply.json()["error"]) == (400, True)
+    for name in ("a\0b", "a\ud800b"):
+        values = {**IMPORT["values"], "account": name}  # type: ignore[dict-item]
+        body = json.dumps({**IMPORT, "values": values}).encode()
+        headers = {**owner.headers(), "content-type": "application/json"}
+        assert owner.http.post("/api/import", content=body, headers=headers).status_code == 422
+    assert world.value("select count(*) from account") == 1
+
+
+def test_a_file_over_the_limit_is_refused(
+    world: World, owner: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("household_finance.importer.MAX_FILE_BYTES", 10)
+    reply = owner.post("/api/import", IMPORT)
+    assert reply.status_code == 400 and "the limit is 10" in reply.json()["error"]
 
 
 def test_import_categorize_approve_ask_and_inspect(world: World, owner: Browser) -> None:
@@ -530,6 +698,33 @@ def test_errors_say_little(world: World, owner: Browser) -> None:
     client = TestClient(create_app(down), base_url=HERE)
     reply = client.get("/api/session")
     assert reply.status_code == 503 and "docker compose" in reply.text
+
+
+def test_an_unexpected_failure_is_still_json_and_says_nothing(
+    world: World, owner: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_: object) -> None:
+        raise ValueError("SECRET")
+
+    monkeypatch.setattr(app_module, "list_pending", broken)
+    reply = owner.http.get("/api/proposals")
+    assert reply.status_code == 500 and "terminal" in reply.json()["error"]
+    assert "SECRET" not in reply.text and "content-security-policy" in reply.headers
+
+
+def test_every_reply_loses_control_characters(world: World, owner: Browser) -> None:
+    dirty = "fresh\x1b[2J\u202e mart 2026"
+    asked = owner.post("/api/ask", {"question": dirty}).json()
+    answer = owner.post("/api/ask", {"question": "x", "corrections": {dirty: "1"}})
+    listed = owner.http.get("/api/runs")
+    shown = owner.http.get(f"/api/runs/{asked['run_id']}")
+    owner.post("/api/forms/category", {"values": {"names": "Odd"}})
+    world.conn.execute("update app_user set display_name = %s", ("a\x1b[2J\u202eb",))
+    pending = owner.http.get("/api/proposals")
+    assert pending.json()["proposals"][0]["proposed_by"] == "ab"
+    for reply in (answer, listed, shown, pending):
+        assert "\\u001b" not in reply.text and "\u202e" not in reply.text
+        assert "\x1b" not in reply.text
 
 
 def test_text_loses_its_control_characters(world: World, owner: Browser) -> None:

@@ -78,7 +78,8 @@ class CategoryQueue:
             result = run_job(conn, member, trace_root, surface="web")
         except CategorizeError as error:
             raise SurfaceError(str(error)) from None
-        return f"{result.suggested} suggested by rules, {result.unmatched} still need a choice"
+        left = result.unmatched + result.rejected
+        return f"{result.suggested} suggested by rules, {left} still need a choice"
 
     def decide(
         self, conn: Connection, member: Member, trace_root: Path, choices: Sequence[QueueChoice]
@@ -154,7 +155,12 @@ class CsvImporter:
         ]
 
     def run(
-        self, conn: Connection, member: Member | None, data: bytes, values: Mapping[str, str]
+        self,
+        conn: Connection,
+        member: Member | None,
+        trace_root: Path,
+        data: bytes,
+        values: Mapping[str, str],
     ) -> Sequence[str]:
         account = values.get("account", "").strip()
         kind, profile = values.get("kind", NEW_ACCOUNT), values.get("profile", "")
@@ -164,10 +170,12 @@ class CsvImporter:
             summary, notes = import_data(
                 conn,
                 data,
+                trace_root,
                 profile_name=profile,
                 account=account,
                 kind=None if kind == NEW_ACCOUNT else kind,
                 imported_by=None if member is None else str(member.id),
+                must_be_first=member is None,
             )
         except ImportFileError as error:
             raise SurfaceError(str(error)) from None

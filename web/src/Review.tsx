@@ -79,9 +79,21 @@ export function Review({ pack, owner, onChanged }: { pack: Pack; owner: boolean;
     const [first, ...rest] = group.items;
     if (!first) return "";
     const fixed = await post<Outcome>("/api/queue/correct", choices([first], () => choice)[0]);
-    if (rest.length > 0) await decide(rest, () => choice);
-    const rule = fixed.proposal ? " A rule for next time is waiting for approval." : "";
-    return `${plural(group.items.length, "transaction")} set to ${choice}.${rule}`;
+    if (rest.length > 0) {
+      try {
+        await decide(rest, () => choice);
+      } catch (error) {
+        const why = error instanceof Error ? error.message : String(error);
+        throw new Error(`One was set to ${choice}, but not the other ${rest.length}: ${why}`);
+      }
+    }
+    // Without a rule, the server's message says so if something went wrong.
+    const rule = fixed.proposal
+      ? "A rule for next time is waiting for approval."
+      : fixed.message === "applied"
+        ? ""
+        : `Note: ${fixed.message}.`;
+    return `${plural(group.items.length, "transaction")} set to ${choice}. ${rule}`;
   }
 
   return (
