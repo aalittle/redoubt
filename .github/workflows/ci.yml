@@ -45,6 +45,12 @@ jobs:
             echo "$name=$(openssl rand -hex 24)"
           done > .env
 
+      # compose.yaml rather than a `services:` container: a service starts before the first step, so
+      # it could not use a password generated here, and this way CI and the Mac run the same Postgres
+      # setup. --wait returns once the health check passes, and fails if it never does.
+      - name: start Postgres
+        run: docker compose up --detach --wait --wait-timeout 60 postgres
+
       # GitHub stops a job at the first failed step. Each check below still runs after an earlier
       # check fails, so one push reports every problem. None of them run if the sync failed.
       - name: ruff check
