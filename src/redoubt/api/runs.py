@@ -1,0 +1,100 @@
+"""Which traces a member may see in the browser, and in what form.
+
+The CLI shows any trace to whoever runs it, because everyone at that shell can read the files
+anyway. The browser has a profile, so it filters: a member sees their own runs, and an owner also
+sees runs from the CLI, which does not record who asked.
+"""
+
+from collections.abc import Sequence
+from datetime import datetime
+from pathlib import Path
+from typing import Any, cast
+from uuid import UUID
+
+from redoubt.approvals import Connection, Kinds, visible_proposal
+from redoubt.ask import WEEK1_MEMBERSHIP, find_decision_traces, find_trace
+from redoubt.injection import strip_controls_value
+from redoubt.members import Member
+from redoubt.trace import ProposalEvent, RunStart, TraceEvent, read_trace
+
+LISTED = 50
+SCANNED = 20_000  # newest files looked at, so an old, full trace folder can't slow every request
+
+
+def _may_see(start: RunStart, member: Member) -> bool:
+    if start.membership_id == member.id:
+        return True
+    return start.membership_id == WEEK1_MEMBERSHIP and member.role == "owner"
+
+
+def _read(path: Path) -> list[TraceEvent]:
+    try:
+        return read_trace(path)
+    except (OSError, ValueError):  # damaged, or written by another version: not worth a failure
+        return []
+
+
+def _starts_a_run(path: Path, member: Member) -> bool:
+    """A cheap look at the first line. Most trace files are not runs, or not this member's."""
+    try:
+        with path.open(encoding="utf-8", errors="replace") as file:
+            first = file.readline()
+    except OSError:
+        return False
+    return '"run_start"' in first and (str(member.id) in first or str(WEEK1_MEMBERSHIP) in first)
+
+
+def list_runs(root: Path, member: Member) -> list[dict[str, Any]]:
+    paths = [p for p in root.glob("*/*.jsonl") if not p.name.startswith("approval-")]
+    paths.sort(key=lambda p: (p.parent.name, p.stat().st_mtime_ns), reverse=True)
+    found: list[tuple[datetime, dict[str, Any]]] = []
+    for path in paths[:SCANNED]:
+        if not _starts_a_run(path, member):
+            continue
+        events = _read(path)
+        if not events or not isinstance(events[0], RunStart) or not _may_see(events[0], member):
+            continue
+        start, last = events[0], events[-1]
+        summary = {
+            "id": str(start.run_id),
+            "at": start.ts.isoformat(),
+            "agent": start.agent,
+            "surface": start.surface,
+            "input": start.user_input,
+            "stop_reason": last.stop_reason if last.type == "run_end" else None,
+        }
+        found.append((start.ts, summary))
+        if len(found) == LISTED:
+            break
+    found.sort(key=lambda pair: pair[0], reverse=True)
+    return cast(list[dict[str, Any]], strip_controls_value([summary for _, summary in found]))
+
+
+def show_run(
+    conn: Connection, kinds: Kinds, root: Path, member: Member, run_id: UUID
+) -> list[dict[str, Any]] | None:
+    """A run and the later decisions on its proposals, as sections of events. None if there is no
+    such run, or it is not this member's to see: the two look the same from outside."""
+    sections: list[dict[str, Any]] = []
+    proposals: list[UUID] = []
+    path = find_trace(root, str(run_id))
+    if path is not None:
+        events = _read(path)
+        if not events or not isinstance(events[0], RunStart) or not _may_see(events[0], member):
+            return None
+        sections.append(_section("Run", events))
+        proposals = [event.proposal_id for event in events if isinstance(event, ProposalEvent)]
+    elif visible_proposal(conn, kinds, run_id, member.id):
+        proposals = [run_id]
+    else:
+        return None
+    for proposal in proposals:
+        if visible_proposal(conn, kinds, proposal, member.id):
+            for decision in find_decision_traces(root, str(proposal)):
+                sections.append(_section("Decision on a proposal", _read(decision)))
+    return sections
+
+
+def _section(title: str, events: Sequence[TraceEvent]) -> dict[str, Any]:
+    rows = [event.model_dump(mode="json", exclude={"v", "run_id"}) for event in events]
+    return {"title": title, "events": strip_controls_value(rows)}

@@ -1,0 +1,195 @@
+"""What this pack adds to the web UI: the category queue, two forms, and CSV import.
+
+These only translate between the harness's shapes and the functions the commands already use, so
+the browser and the terminal follow the same rules.
+"""
+
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import get_args
+from uuid import UUID
+
+import psycopg
+from psycopg.rows import TupleRow
+
+from household_finance.categorize import (
+    CategorizeError,
+    correct,
+    reject_suggestions,
+    run_job,
+    set_categories,
+)
+from household_finance.generator.profiles import format_cents
+from household_finance.importer import ACCOUNT_KINDS, PROFILES, ImportFileError, import_data
+from household_finance.kinds import MatchKind, category_ids
+from redoubt.approvals import Outcome
+from redoubt.members import Member
+from redoubt.surface import (
+    Draft,
+    FormField,
+    PackSurface,
+    QueueChoice,
+    QueueItem,
+    QueueView,
+    SurfaceError,
+)
+
+Connection = psycopg.Connection[TupleRow]
+NEW_ACCOUNT = "(already exists)"
+
+
+def _txn_id(text: str) -> UUID:
+    try:
+        return UUID(text)
+    except ValueError:
+        raise SurfaceError("that is not a transaction id") from None
+
+
+class CategoryQueue:
+    title = "Categories"
+
+    def view(self, conn: Connection) -> QueueView:
+        """Every shown transaction without a category, suggested ones first."""
+        rows = conn.execute(
+            "select t.id, t.norm_description, t.posted_on, t.amount_cents, a.name, c.name,"
+            " s.source, s.confidence from txn t join account a on a.id = t.account_id"
+            " left join category_suggestion s on s.txn_id = t.id and s.status = 'pending'"
+            " left join category c on c.id = s.category_id"
+            " where t.category_id is null and t.superseded_by is null"
+            " and t.transfer_pair_id is null"
+            " order by c.name nulls last, t.norm_description, t.posted_on, t.id"
+        ).fetchall()
+        items = [
+            QueueItem(
+                id=str(row[0]),
+                label=row[1],
+                detail=f"{row[2].isoformat()}  {format_cents(row[3])}  {row[4]}",
+                current=None,
+                suggested=row[5],
+                source=row[6] or "",
+                confidence=row[7],
+            )
+            for row in rows
+        ]
+        return QueueView(items, sorted(category_ids(conn)))
+
+    def refresh(self, conn: Connection, member: Member, trace_root: Path) -> str:
+        try:
+            result = run_job(conn, member, trace_root, surface="web")
+        except CategorizeError as error:
+            raise SurfaceError(str(error)) from None
+        left = result.unmatched + result.rejected
+        return f"{result.suggested} suggested by rules, {left} still need a choice"
+
+    def decide(
+        self, conn: Connection, member: Member, trace_root: Path, choices: Sequence[QueueChoice]
+    ) -> Outcome:
+        items = [
+            {"txn": str(_txn_id(c.id)), "was": c.current, "category": c.choice} for c in choices
+        ]
+        reason = "chosen in the review screen"
+        return set_categories(conn, member, trace_root, items, reason, "web review")
+
+    def correct(
+        self, conn: Connection, member: Member, trace_root: Path, choice: QueueChoice
+    ) -> tuple[Outcome, UUID | None]:
+        try:
+            return correct(
+                conn, member, trace_root, _txn_id(choice.id), choice.choice, seen=choice.current
+            )
+        except CategorizeError as error:
+            raise SurfaceError(str(error)) from None
+
+    def reject(self, conn: Connection, member: Member, trace_root: Path, ids: Sequence[str]) -> int:
+        try:
+            return reject_suggestions(conn, member, trace_root, [_txn_id(i) for i in ids])
+        except CategorizeError as error:
+            raise SurfaceError(str(error)) from None
+
+
+class CategoryForm:
+    name = "category"
+    title = "Add categories"
+
+    def fields(self, conn: Connection) -> Sequence[FormField]:
+        help_text = "Separate several with commas. Money coming in belongs in one named Income."
+        return [FormField("names", "Names", help_text)]
+
+    def draft(self, values: Mapping[str, str]) -> Draft:
+        names = [name.strip() for name in values.get("names", "").split(",") if name.strip()]
+        return Draft("add_category", {"names": names}, len(names))
+
+
+class RuleForm:
+    name = "rule"
+    title = "Add a rule"
+
+    def fields(self, conn: Connection) -> Sequence[FormField]:
+        return [
+            FormField("pattern", "Description", "At least 3 characters. Case is ignored."),
+            FormField("match", "Match", options=get_args(MatchKind), default="contains"),
+            FormField("category", "Category", options=tuple(sorted(category_ids(conn)))),
+            FormField("priority", "Priority", "Lower runs first.", default="100"),
+        ]
+
+    def draft(self, values: Mapping[str, str]) -> Draft:
+        names = ("pattern", "match", "category", "priority")
+        return Draft("add_rule", {name: values.get(name, "") for name in names}, 1)
+
+
+class CsvImporter:
+    title = "Import a bank CSV"
+
+    def fields(self, conn: Connection) -> Sequence[FormField]:
+        rows = conn.execute("select name from account order by name").fetchall()
+        known = ", ".join(str(row[0]) for row in rows)
+        profiles = "; ".join(f"{p.name}: {p.help}" for p in PROFILES.values())
+        return [
+            FormField(
+                "account",
+                "Account",
+                f"Existing: {known}." if known else "A name such as 'Visa ...1234'.",
+            ),
+            FormField("kind", "New account's type", options=(NEW_ACCOUNT, *ACCOUNT_KINDS)),
+            FormField("profile", "File layout", profiles, options=tuple(sorted(PROFILES))),
+        ]
+
+    def run(
+        self,
+        conn: Connection,
+        member: Member | None,
+        trace_root: Path,
+        data: bytes,
+        values: Mapping[str, str],
+    ) -> Sequence[str]:
+        account = values.get("account", "").strip()
+        kind, profile = values.get("kind", NEW_ACCOUNT), values.get("profile", "")
+        if not account or profile not in PROFILES or kind not in (NEW_ACCOUNT, *ACCOUNT_KINDS):
+            raise SurfaceError("choose an account, its type and a file layout")
+        try:
+            summary, notes = import_data(
+                conn,
+                data,
+                trace_root,
+                profile_name=profile,
+                account=account,
+                kind=None if kind == NEW_ACCOUNT else kind,
+                imported_by=None if member is None else str(member.id),
+                must_be_first=member is None,
+            )
+        except ImportFileError as error:
+            raise SurfaceError(str(error)) from None
+        return [
+            f"{summary.rows_seen} rows read; {summary.rows_added} added,"
+            f" {summary.duplicates} already imported",
+            f"{summary.rows_superseded} pending rows replaced by their posted version",
+            f"{summary.transfers_paired} transfers paired",
+            *(f"Left unpaired: {line}" for line in summary.ambiguous_transfers),
+            f"Data origin: {summary.origin}",
+            *(f"Note: {note}" for note in notes + summary.notes),
+        ]
+
+
+SURFACE = PackSurface(
+    queue=CategoryQueue(), forms=(CategoryForm(), RuleForm()), importer=CsvImporter()
+)

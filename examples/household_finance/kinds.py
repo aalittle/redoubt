@@ -35,8 +35,21 @@ def category_name(text: str) -> str:
     return name
 
 
+def fold(text: str) -> str:
+    """One form for comparing. Upper-casing can undo the normalizing (Greek accents do), so repeat
+    until nothing changes: a stored pattern must come back the same when it is checked again."""
+    if text.isascii():
+        return normalize(text).upper()
+    for _ in range(5):
+        folded = normalize(normalize(text).upper())
+        if folded == text:
+            break
+        text = folded
+    return text
+
+
 def rule_pattern(text: str) -> str:
-    pattern = normalize(text).upper()
+    pattern = fold(text)
     if len(pattern) < 3:  # the table checks this too; short patterns match nearly everything
         raise ValueError("a pattern needs at least 3 characters")
     return pattern
@@ -85,7 +98,7 @@ class SetCategory(BaseModel):
 
 
 def matches(description: str, pattern: str, match: str) -> bool:
-    text = description.upper()
+    text = fold(description)
     if match == "exact":
         return text == pattern
     return text.startswith(pattern) if match == "prefix" else pattern in text
@@ -152,7 +165,8 @@ def apply_set_category(
     # In one order, so two batches approved at once can't each hold a row the other needs.
     for item in sorted(payload.items, key=lambda item: item.txn):
         row = conn.execute(
-            "select c.name, t.superseded_by is not null, t.category_source from txn t"
+            "select c.name, t.superseded_by is not null, t.transfer_pair_id is not null,"
+            " t.category_source from txn t"
             " left join category c on c.id = t.category_id where t.id = %s for no key update of t",
             (item.txn,),
         ).fetchone()
@@ -160,6 +174,8 @@ def apply_set_category(
             raise ApplyError(f"there is no transaction {item.txn}")
         if row[1]:
             raise ApplyError(f"transaction {item.txn} was replaced by its posted version")
+        if row[2]:
+            raise ApplyError(f"transaction {item.txn} is a transfer between your own accounts")
         if row[0] != item.was:
             raise ApplyError(f"transaction {item.txn} has been given another category since")
         if item.category not in ids:
@@ -184,7 +200,7 @@ def apply_set_category(
             Change(
                 "txn",
                 str(item.txn),
-                {"category": row[0], "source": row[2]},
+                {"category": row[0], "source": row[3]},
                 {"category": item.category, "source": source},
             )
         )

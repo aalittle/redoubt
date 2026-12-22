@@ -283,6 +283,10 @@ def test_bad_category_names(name: str) -> None:
 
 def test_patterns_and_matching() -> None:
     assert rule_pattern("  fresh   mart ") == "FRESH MART"
+    greek = "\u03c4\u03b1\u0390\u03b6\u03c9 shop"  # upper-casing this undoes its normalizing
+    assert rule_pattern(rule_pattern(greek)) == rule_pattern(greek)
+    assert matches(greek, rule_pattern(greek), "exact")
+    assert matches("CAF\u00c9 ROMA", rule_pattern("caf\u00e9"), "prefix")
     for short in ("", "ab", " a "):
         with pytest.raises(ValueError):
             rule_pattern(short)

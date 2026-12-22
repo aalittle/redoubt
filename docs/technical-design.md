@@ -844,7 +844,10 @@ The harness listens on localhost, but any website you visit runs code in the sam
 - **Origin check plus CSRF token** on every request that changes state: profile switch, approve, reject, memory delete.
 - **Bind to 127.0.0.1 only**, never `0.0.0.0`.
 - **Render model text and data as plain text.** No markdown images, no raw HTML, no auto-linking, in the chat pane and the inspector. React escapes text by default; the rule is "never use a markdown renderer or `dangerouslySetInnerHTML` on model or data text."
-- **Content Security Policy** on every page: `default-src 'self'; img-src 'self'; connect-src 'self'`. Even if rendering slips, the browser refuses to load anything from elsewhere.
+- **Content Security Policy** on every reply: `default-src 'none'`, then `'self'` for scripts, styles, images, fonts and connections, with the page's own inline scripts named by hash. Even if rendering slips, the browser refuses to load anything from elsewhere.
+- **No framing**, so another page can't put this one in an invisible frame and borrow a click.
+
+**Built so far** (`src/redoubt/api/`, ADR 0015): the server, its guard and the JSON API. The guard is one ASGI class around the whole app. It also refuses API requests the browser marks as coming from another site, bodies that aren't JSON or have no length, repeated headers, and WebSockets. Refusals are traced. The Host check is our own, because `TrustedHostMiddleware` ignores the port.
 
 ## 8. Memory
 
@@ -886,7 +889,7 @@ Common fields on every event:
 | `tool_call` | `call_id`, `tool`, `arguments`, `effect` |
 | `tool_result` | `call_id`, `ok`, `summary`, `row_count`, `truncated`, `duration_ms`, `error` |
 | `injection_check` | `call_id` (a tool call, `member_notes`, `user_input`, or `model_history`), `fields_checked`, `neutralized` (fields `sanitize()` changed), `flagged` (list of `{field, pattern, original}`; `original` is a hash for private data) |
-| `blocked` | `what` (capability/injection/sandbox/limit/budget/proposal/correction), `detail` |
+| `blocked` | `what` (capability/injection/sandbox/limit/budget/proposal/correction/web), `detail` |
 | `memory_read` | `entry_ids` |
 | `memory_write` | `proposal_id`, `memory_type`, `content_sha256` |
 | `proposal` | `proposal_id`, `kind`, `payload`, `reason` |
