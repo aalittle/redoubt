@@ -405,3 +405,35 @@ def test_the_command_line_passes_corrections_and_refuses_them_with_model_sql(
     assert cli.main(["ask", "groceries in October", "--set", "kind=count", "--model-sql"]) == 1
     assert "Use one." in capsys.readouterr().err
     assert len(run.sqls) == 1  # nothing ran the second time
+
+
+# --- found on the first real data (#73); every store name here is made up ---
+
+
+def test_a_store_whose_name_starts_with_a_common_word_is_not_read_from_that_word() -> None:
+    vocab = Vocabulary.from_names(
+        ["THIS IS A BAKERY TORONTO, ON", "BEST HARDWARE #12", "STARBUCKS #7781"], [], ["Visa"]
+    )
+    reading = FinanceReader(vocab, TODAY, FakeRun()).read(
+        "what's the best month this year for spending", {}
+    )
+    fields = {f.name: f.value for f in reading.fields}
+    assert fields["merchants"] == "any"
+    # A distinctive first word still works as a short name.
+    starbucks = FinanceReader(vocab, TODAY, FakeRun()).read("starbucks this year", {})
+    assert {f.name: f.value for f in starbucks.fields}["merchants"] == "starbucks"
+
+
+def test_a_short_name_two_stores_share_stands_for_neither() -> None:
+    vocab = Vocabulary.from_names(["MAPLEWOOD DELI", "MAPLEWOOD GARAGE #4"], [], ["Visa"])
+    reading = FinanceReader(vocab, TODAY, FakeRun()).read("maplewood last month", {})
+    assert {f.name: f.value for f in reading.fields}["merchants"] == "any"
+
+
+@pytest.mark.parametrize("phrase", ["this year", "so far this year", "year to date"])
+def test_this_year_runs_through_the_current_month(phrase: str) -> None:
+    reading = FinanceReader(VOCAB, date(2026, 12, 22), FakeRun()).read(
+        f"how much did I spend in total {phrase}", {}
+    )
+    assert {f.name: f.value for f in reading.fields}["months"].startswith("2026-01 to 2026-12")
+    assert reading.sql is not None and "'2026-12'" in reading.sql
