@@ -471,6 +471,7 @@ dev = [
     { name = "pyright", extra = ["nodejs"] },
     { name = "pytest" },
     { name = "ruff" },
+    { name = "sqlglot" },
 ]
 
 [package.metadata]
@@ -487,6 +488,7 @@ dev = [
     { name = "pyright", extras = ["nodejs"], specifier = ">=1.1.414" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "ruff", specifier = ">=0.17.3" },
+    { name = "sqlglot", specifier = "==30.41.0" },
 ]
 
 [[package]]
@@ -563,6 +565,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/58/15/8b3609fd3830ef7b27b655beb4b4e9c62313a4e8da8c676e142cc210d58e/shellingham-1.5.4.tar.gz", hash = "sha256:8dbca0739d487e5bd35ab3ca4b36e11c4078f3a234bfce294b0a0291363404de", size = 10310, upload-time = "2023-10-24T04:13:40.426Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/e0/f9/0595336914c5619e5f28a1fb793285925a8cd4b432c9da0a987836c7f822/shellingham-1.5.4-py2.py3-none-any.whl", hash = "sha256:7ecfff8f2fd72616f7481040475a65b2bf8af90a56c89140852d1120324e8686", size = 9755, upload-time = "2023-10-24T04:13:38.866Z" },
+]
+
+[[package]]
+name = "sqlglot"
+version = "30.41.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/6c/81/f3df947b2da58b47e6e69d6af742d801e6152ab97a599a9ade13320319d7/sqlglot-30.41.0.tar.gz", hash = "sha256:82c34854caa8a70e8d7eb0527fed35a093a0625caa88537dee4ef9bee3d82fec", size = 6391389, upload-time = "2026-12-17T20:45:39.729Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f2/22/c0e526d34dfbc370daf1813558f023c412b71b0d088a6fee375cb58b289d/sqlglot-30.41.0-py3-none-any.whl", hash = "sha256:fe974bf4560d68a748c2defe14eba2873af6308a16fb43aa482d7539d86ae502", size = 900607, upload-time = "2026-12-17T20:45:38.151Z" },
 ]
 
 [[package]]
