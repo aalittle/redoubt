@@ -35,3 +35,4 @@ Start with the PRD, then the architecture, then the technical design.
 | [0014](adr/0014-stored-proposals-are-fixed.md) | A stored proposal can't be edited, and every decision has its own trace (proposed) |
 | [0015](adr/0015-local-web-server.md) | The web server has one guard, and packs offer screens as data (proposed) |
 | [0016](adr/0016-categories-left-out-of-totals.md) | A category can be left out of totals, and every answer says so (proposed) |
+| [0017](adr/0017-promises-report-what-they-cannot-check.md) | The three promises report what they could not check (proposed) |
