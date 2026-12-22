@@ -24,9 +24,10 @@ from redoubt.db.packs import PackDb
 from redoubt.injection import strip_controls
 from redoubt.loop import Decision, RunResult, run_agent
 from redoubt.providers.base import ModelProvider
-from redoubt.reading import Reader, Reading
+from redoubt.reading import CorrectionError, Reader, Reading, parse_corrections
 from redoubt.tools import Table, ToolContext, ToolError, ToolResult
 from redoubt.trace import (
+    Blocked,
     ErrorEvent,
     ReadingEvent,
     RouteEvent,
@@ -104,36 +105,40 @@ def run_question(
 READING_CALL_ID = "reading"
 
 
+class _NoReading(Exception):
+    """Internal: nothing was read (a refused correction or an error), so nothing runs."""
+
+
 @dataclass
 class ReadingResult:
     """One question answered (or declined) from a reading, with no model involved."""
 
     run_id: UUID
-    reading: Reading
+    reading: Reading | None  # None when a correction was refused before anything was read
     corrections: dict[str, str]
     result: ToolResult | None = None
-    error: str | None = None  # the query failed, or the trace could not be written
+    error: str | None = None  # a refused correction, a failed query, or an internal error
+    refused: bool = False
 
 
 def run_reading(
     question: str,
     agent: AgentSpec,
     reader: Reader,
-    corrections: Mapping[str, str],
+    pairs: Sequence[str],
     root: Path,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> tuple[ReadingResult, Path]:
     """Read the question, then run the SQL built from the reading, as the pack's read role.
 
-    The reader raises CorrectionError for a correction it can't check; that happens before the
-    trace is opened, so a refused correction leaves no run. Every decision after that is traced:
-    the reading, the corrections, the query, and the decline or the answer.
+    `pairs` are the person's corrections as typed, "field=value". Every decision is traced: a
+    refused correction (a block), the reading, the query, and the decline or the answer.
     """
-    reading = reader.read(question, corrections)
     run_id = uuid4()
     path = trace_path(root, run_id, now().date())
-    outcome = ReadingResult(run_id, reading, dict(corrections))
+    outcome = ReadingResult(run_id, None, {})
     started = time.monotonic()
+    stop = "error"
     with TraceWriter(path, run_id) as trace:
         try:
             trace.emit(
@@ -149,17 +154,35 @@ def run_reading(
                 eval_mode=False,
             )
             trace.emit(RouteEvent, route="rules", provider="reader", reason="agent has a reader")
+            try:
+                corrections = parse_corrections(pairs, reader.fields())
+                outcome.corrections = corrections
+                reading = reader.read(question, corrections)
+            except CorrectionError as error:
+                outcome.error, outcome.refused, stop = str(error), True, "refused"
+                trace.emit(Blocked, what="correction", detail=f"{list(pairs)}: {error}")
+                reading = None
+            outcome.reading = reading
+        except Exception as exc:  # end the run with a record, as the agent loop does
+            outcome.error = f"internal error: {type(exc).__name__}"
+            trace.emit(ErrorEvent, where="reading", message=repr(exc), recoverable=False)
+            reading = None
+        try:
+            if reading is None:
+                raise _NoReading
             trace.emit(
                 ReadingEvent,
                 fields={f.name: f.value for f in reading.fields},
                 sources={f.name: f.source for f in reading.fields},
-                corrections=dict(corrections),
+                corrections=outcome.corrections,
                 sql=reading.sql,
                 missing=list(reading.missing),
             )
             if reading.sql is not None:
                 _run_reading_sql(reader, reading.sql, trace, outcome)
             stop = "declined" if reading.sql is None else ("error" if outcome.error else "answered")
+        except _NoReading:
+            pass
         except Exception as exc:  # end the run with a record, as the agent loop does
             outcome.result, stop = None, "error"
             outcome.error = f"internal error: {type(exc).__name__}"
@@ -170,7 +193,7 @@ def run_reading(
             error=outcome.error,
             answer=None,
             steps=0,
-            tool_calls=0 if reading.sql is None else 1,
+            tool_calls=1 if reading is not None and reading.sql is not None else 0,
             tokens_in=0,
             tokens_out=0,
             latency_ms=int((time.monotonic() - started) * 1000),
@@ -221,6 +244,11 @@ def report_reading(
     outcome: ReadingResult, path: Path, fields: Mapping[str, str], out: TextIO, err: TextIO
 ) -> int:
     """Print the reading first, then the answer, or why there is none. Exit 0 only with rows."""
+    if outcome.reading is None:
+        print(f"error: {one_line(outcome.error or 'nothing was read')}", file=err)
+        print(f"Fields: {', '.join(fields)}", file=err)
+        print(f"Trace: {outcome.run_id} ({path})", file=err)
+        return 1
     print("How the question was read (check every line):", file=out)
     for line in _reading_lines(outcome.reading):
         print(line, file=out)
@@ -237,8 +265,12 @@ def report_reading(
         print(f"Trace: {outcome.run_id} ({path})", file=err)
         return 1
     print("\nAnswer, from the database:", file=out)
-    for line in _table_lines(outcome.result.table):
-        print(line, file=out)
+    table = outcome.result.table
+    if len(table.rows) == 1 and all(value is None for value in table.rows[0]):
+        print("  No matching rows: nothing in the data fits this reading.", file=out)
+    else:
+        for line in _table_lines(table):
+            print(line, file=out)
     if outcome.result.truncated:
         print("  (cut short: a total over these rows may be incomplete)", file=out)
     print(f"SQL, built from the reading above:\n  {one_line(outcome.reading.sql)}", file=out)

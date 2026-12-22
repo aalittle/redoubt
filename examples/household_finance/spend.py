@@ -86,6 +86,8 @@ def _names(settings: DbSettings, sql: str) -> list[str]:
         result = run_generated_sql(pool, READ_ROLE, sql)
     finally:
         pool.close()
+    if result.truncated:  # a cut list would hide names; fail and let the caller go without
+        raise QueryError(f"name list cut short: {sql}")
     return [row[0] for row in result.rows if row[0] is not None]
 
 

@@ -131,7 +131,7 @@ class InjectionCheck(_Event):
 
 class Blocked(_Event):
     type: Literal["blocked"] = "blocked"
-    what: Literal["capability", "injection", "sandbox", "limit", "budget", "proposal"]
+    what: Literal["capability", "injection", "sandbox", "limit", "budget", "proposal", "correction"]
     detail: str
 
 

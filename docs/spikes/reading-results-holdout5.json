@@ -1026,5 +1026,300 @@
         "final": "wrong"
       }
     ]
+  },
+  "r7b_baseline": {
+    "summary": {
+      "correct": 23,
+      "wrong": 17
+    },
+    "rows": [
+      {
+        "id": 501,
+        "outcome": "correct",
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE category ILIKE 'Dining' AND month = '2026-08' "
+        ]
+      },
+      {
+        "id": 502,
+        "outcome": "correct",
+        "sql": [
+          "SELECT SUM(spend) AS total\nFROM ask.transactions\nWHERE description ILIKE '%sobeys%' AND year = 2026;"
+        ]
+      },
+      {
+        "id": 503,
+        "outcome": "correct",
+        "sql": [
+          "SELECT COUNT(*) \r\nFROM ask.transactions \r\nWHERE category ILIKE 'Gas' \r\nAND quarter = '2026-Q3';"
+        ]
+      },
+      {
+        "id": 504,
+        "outcome": "correct",
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE description ILIKE 'amazon%';"
+        ]
+      },
+      {
+        "id": 505,
+        "outcome": "correct",
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE month = '2026-03' AND category != 'Rent';"
+        ]
+      },
+      {
+        "id": 506,
+        "outcome": "wrong",
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE category ILIKE 'Utilities' AND year = 2026;"
+        ]
+      },
+      {
+        "id": 507,
+        "outcome": "correct",
+        "sql": [
+          "SELECT MAX(spend) FROM ask.transactions WHERE category = 'Groceries' AND month = '2026-07' "
+        ]
+      },
+      {
+        "id": 508,
+        "outcome": "wrong",
+        "sql": [
+          "SELECT AVG(spend) FROM ask.transactions WHERE category = 'Groceries' AND year = 2026;"
+        ]
+      },
+      {
+        "id": 509,
+        "outcome": "wrong",
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE description ILIKE '%tims%' AND quarter = '2026-Q2';"
+        ]
+      },
+      {
+        "id": 510,
+        "outcome": "correct",
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE category = 'Subscriptions' AND year = 2025"
+        ]
+      },
+      {
+        "id": 511,
+        "outcome": "correct",
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE account = 'Travel Visa' AND month = '2026-09' "
+        ]
+      },
+      {
+        "id": 512,
+        "outcome": "wrong",
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE description ILIKE '%NETFLIX%' AND description ILIKE '%SPOTIFY%'\n"
+        ]
+      },
+      {
+        "id": 513,
+        "outcome": "wrong",
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE category = 'Shopping' AND posted_on >= '2026-06-01' AND posted_on < '2026-07-01';"
+        ]
+      },
+      {
+        "id": 514,
+        "outcome": "correct",
+        "sql": [
+          "SELECT COUNT(*) FROM ask.transactions WHERE description ILIKE 'STARBUCKS%' AND month IN ('2026-10')"
+        ]
+      },
+      {
+        "id": 515,
+        "outcome": "correct",
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE description ILIKE '%westjet%'"
+        ]
+      },
+      {
+        "id": 516,
+        "outcome": "correct",
+        "sql": [
+          "SELECT SUM(spend) AS total_spending\r\nFROM ask.transactions\r\nWHERE\r\n    month = '2026-10';"
+        ]
+      },
+      {
+        "id": 517,
+        "outcome": "correct",
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE category ILIKE 'Health%'\nAND posted_on >= '2026-01-01' AND posted_on < '2026-04-01';"
+        ]
+      },
+      {
+        "id": 518,
+        "outcome": "correct",
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE spend < 0 AND year = 2026"
+        ]
+      },
+      {
+        "id": 519,
+        "outcome": "correct",
+        "sql": [
+          "SELECT SUM(amount) FROM ask.transactions WHERE category = 'Income' AND month = '2026-09' "
+        ]
+      },
+      {
+        "id": 520,
+        "outcome": "correct",
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE posted_on >= '2026-10-01' AND posted_on < '2026-11-01' AND description ILIKE '%costco%';"
+        ]
+      },
+      {
+        "id": 521,
+        "outcome": "correct",
+        "sql": [
+          "SELECT category, SUM(spend) AS total\nFROM ask.transactions\nWHERE quarter = '2026-Q3'\nAND category != 'Rent'\nGROUP BY category\nORDER BY total DESC\nLIMIT 1;"
+        ]
+      },
+      {
+        "id": 522,
+        "outcome": "correct",
+        "sql": [
+          "SELECT month, SUM(spend) AS total\nFROM ask.transactions\nWHERE category = 'Groceries' AND year = 2026\nGROUP BY month\nORDER BY month;"
+        ]
+      },
+      {
+        "id": 523,
+        "outcome": "correct",
+        "sql": [
+          "SELECT description, SUM(spend) AS total_spent\nFROM ask.transactions\nWHERE year = 2026\nGROUP BY description\nORDER BY total_spent DESC\nLIMIT 3;"
+        ]
+      },
+      {
+        "id": 524,
+        "outcome": "wrong",
+        "sql": [
+          "SELECT AVG(spend) AS average_monthly_spend\r\nFROM ask.transactions\r\nWHERE category ILIKE 'Dining' AND year = 2026\r\nGROUP BY month;"
+        ]
+      },
+      {
+        "id": 525,
+        "outcome": "correct",
+        "sql": [
+          "SELECT month, SUM(spend) AS total\nFROM ask.transactions\nWHERE category = 'Gas'\nGROUP BY month\nORDER BY total DESC\nLIMIT 1;"
+        ]
+      },
+      {
+        "id": 526,
+        "outcome": "wrong",
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE description ILIKE '%Hilton%' AND spend < 0"
+        ]
+      },
+      {
+        "id": 527,
+        "outcome": "correct",
+        "sql": [
+          "SELECT MIN(spend) FROM ask.transactions WHERE description ILIKE '%pizza delight%' AND year = 2026"
+        ]
+      },
+      {
+        "id": 528,
+        "outcome": "correct",
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE description ILIKE '%canadian tire%' AND year = 2026"
+        ]
+      },
+      {
+        "id": 529,
+        "outcome": "wrong",
+        "sql": [
+          "SELECT SUM(spend) AS dining_spend, SUM(spend) AS groceries_spend\nFROM ask.transactions\nWHERE category ILIKE 'Dining' OR category ILIKE 'Groceries'\nAND month = '2026-09';"
+        ]
+      },
+      {
+        "id": 530,
+        "outcome": "wrong",
+        "sql": [
+          "SELECT SUM(spend) AS july_total, SUM(spend) AS august_total\nFROM ask.transactions\nWHERE category = 'Groceries'\nAND month = '2026-07'\nAND month = '2026-08';"
+        ]
+      },
+      {
+        "id": 531,
+        "outcome": "wrong",
+        "sql": [
+          "SELECT COUNT(*) FROM ask.transactions WHERE spend > 100 AND year = 2026 AND month = '2026-11'\n"
+        ]
+      },
+      {
+        "id": 532,
+        "outcome": "wrong",
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE category ILIKE 'Visa' AND amount > 150 AND year = 2026"
+        ]
+      },
+      {
+        "id": 533,
+        "outcome": "wrong",
+        "sql": [
+          "SELECT category, SUM(spend) AS total\r\nFROM ask.transactions\r\nWHERE quarter = '2026-Q2'\r\nGROUP BY category;"
+        ]
+      },
+      {
+        "id": 534,
+        "outcome": "correct",
+        "sql": [
+          "SELECT category, SUM(spend) AS total\nFROM ask.transactions\nWHERE year = 2025\nGROUP BY category\nORDER BY total DESC\nLIMIT 2;"
+        ]
+      },
+      {
+        "id": 535,
+        "outcome": "wrong",
+        "sql": [
+          "SELECT SUM(spend) / SUM(spend) * 100\r\nFROM ask.transactions\r\nWHERE category = 'Rent' AND year = 2026;"
+        ]
+      },
+      {
+        "id": 536,
+        "outcome": "wrong",
+        "sql": [
+          "SELECT AVG(amount) AS average_monthly_income\nFROM ask.transactions\nWHERE category = 'Income'\nAND year = 2026\nAND quarter = '2026-Q3';"
+        ]
+      },
+      {
+        "id": 537,
+        "outcome": "correct",
+        "sql": [
+          "SELECT quarter, SUM(spend) AS total_spend\r\nFROM ask.transactions\r\nWHERE year = 2026\r\nGROUP BY quarter\r\nORDER BY quarter;"
+        ]
+      },
+      {
+        "id": 538,
+        "outcome": "wrong",
+        "sql": [
+          "SELECT\r\n    category,\r\n    COUNT(*) AS shop_count\r\nFROM\r\n    ask.transactions\r\nWHERE\r\n    category ILIKE 'Groceries' AND year = 2026\r\nGROUP BY\r\n    category\r\nORDER BY\r\n    shop_count DESC\r\nLIMIT 1;"
+        ]
+      },
+      {
+        "id": 539,
+        "outcome": "wrong",
+        "sql": [
+          "SELECT MAX(spend) FROM ask.transactions WHERE spend < 0"
+        ]
+      },
+      {
+        "id": 540,
+        "outcome": "wrong",
+        "sql": [
+          "SELECT SUM(spend) AS total_spend\nFROM ask.transactions\nWHERE\n  (month BETWEEN '2026-05' AND '2026-08')\n  AND (category NOT ILIKE '%Groceries%')\n  AND (category NOT ILIKE '%Dining%');"
+        ]
+      }
+    ]
+  },
+  "gates": {
+    "1_silent_wrong_is_0": true,
+    "2_correct_after_one_correction": "34 of 40, needs 36",
+    "2_pass": false,
+    "3_first_correct_vs_r7b": "29 vs 23",
+    "3_pass": true
   }
 }

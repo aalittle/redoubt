@@ -56,7 +56,7 @@ KIND_HELP: dict[str, str] = {
 }
 MEASURE_HELP = {
     "spend": "spending (purchases minus refunds)",
-    "refunds": "refunds",
+    "refunds": "refunds (money in that is not income or a transfer)",
     "income": "income",
 }
 GROUPED: frozenset[str] = frozenset({"top_n", "largest_group", "per_group"})
@@ -265,11 +265,16 @@ def read_period(question: str, today: date) -> tuple[list[str] | None, str, str 
 
     if m := re.search(r"\b(?:q([1-4])|(first|second|third|fourth) quarter)\b", q):
         quarter = int(m.group(1)) if m.group(1) else ORDINALS[m.group(2)]
-        year = int(year_match.group(1)) if year_match else today.year
+        if year_match:
+            year = int(year_match.group(1))
+        else:
+            year = today.year - 1 if "last year" in q else today.year
         start = (quarter - 1) * 3 + 1
         return _months_between((year, start), (year, start + 2)), m.group(0), None
     if m := re.search(r"\b(first|second) half\b", q):
         year = int(year_match.group(1)) if year_match else today.year
+        if not year_match and "last year" in q:
+            year = today.year - 1
         start = 1 if m.group(1) == "first" else 7
         return _months_between((year, start), (year, start + 5)), m.group(0), None
     if listed := re.search(rf"({MONTH_WORD}),\s*({MONTH_WORD}),?\s*and\s*({MONTH_WORD})", q):
@@ -282,15 +287,23 @@ def read_period(question: str, today: date) -> tuple[list[str] | None, str, str 
     ):
         first = (int(m.group(2)), MONTHS[m.group(1)])
         last = (int(m.group(4)), MONTHS[m.group(3)])
+        if first > last:
+            return None, "", f"the period '{m.group(0)}' ends before it starts"
         return _months_between(first, last), m.group(0), None
     if m := re.search(
         rf"\b(from |between )?({MONTH_WORD})\s*(to|through|thru|until|and|-)\s*({MONTH_WORD})\b", q
     ):
         first, last = MONTHS[m.group(2)], MONTHS[m.group(4)]
-        year = _year_of(max(first, last), q, today)
+        year = _year_of(last, q, today)
+        # 'November to February' crosses the new year: it starts the year before it ends.
+        start_year = year - 1 if first > last else year
         if m.group(3) == "and" and not m.group(1):  # 'August and September': just those two
-            return [f"{year:04d}-{first:02d}", f"{year:04d}-{last:02d}"], m.group(0), None
-        return _months_between((year, first), (year, last)), m.group(0), None
+            return (
+                sorted({f"{start_year:04d}-{first:02d}", f"{year:04d}-{last:02d}"}),
+                m.group(0),
+                None,
+            )
+        return _months_between((start_year, first), (year, last)), m.group(0), None
     if m := re.search(
         rf"\b(?:up )?(?:through|thru|until|up to)(?: the end of)? ({MONTH_WORD})\b", q
     ):
@@ -351,6 +364,7 @@ def _has(phrase: str, text: str) -> bool:
 
 EXCLUDE = re.compile(
     r"(?:not counting|leaving out|leave out|leaving aside|excluding|except(?: for)?|"
+    r"but not(?: at)?|not at|"
     r"other than|apart from|aside from|outside of|without|ignoring|minus)\s+([a-z' ]+?)"
     r"(?=[,.?;]|$| and | or | in | for | this| last| during)"
 )
@@ -547,6 +561,8 @@ def read_question(question: str, vocab: Vocabulary, today: date) -> FinanceReadi
 
     _read_names(q, vocab, reading)
     months, period_text, unread = read_period(q, today)
+    if months == []:
+        months, unread = None, "could not read the period"
     reading.months, reading.period_text = months, period_text
     if unread:
         reading.problems.append(("months", unread))
@@ -657,7 +673,10 @@ def parse_months(value: str) -> list[str] | None:
         if len(months) > 240:
             raise CorrectionError("more than 20 years of months")
         return months
-    return sorted({_month(part) for part in text.split(",") if part.strip()})
+    months = sorted({_month(part) for part in text.split(",") if part.strip()})
+    if not months:
+        raise CorrectionError(f"'{value}' names no month; use 'all' for all dates")
+    return months
 
 
 def _choice(value: str, allowed: tuple[str, ...], name: str) -> str:
@@ -702,12 +721,35 @@ def apply_corrections(
         else:
             raise CorrectionError(f"no field '{name}'")
         out.sources[name] = "correction"
+    _drop_unused(out, corrections)
     # A corrected field clears the problems tied to it. Any correction at all clears the ones
     # tied to no field: the person has seen the whole reading and said it is what they meant.
     out.problems = [(f, why) for f, why in out.problems if f not in corrections]
     if corrections:
         out.problems = [(f, why) for f, why in out.problems if f]
     return out
+
+
+def _drop_unused(reading: FinanceReading, corrections: Mapping[str, str]) -> None:
+    """n and group_by mean something only for some kinds. For any other kind they are cleared,
+    so the screen never shows a field the SQL ignores; correcting one is refused."""
+    uses_n = reading.kind == "top_n"
+    uses_group = reading.kind in GROUPED or reading.kind in BY_PERIOD
+    for name, used in (("n", uses_n), ("group_by", uses_group)):
+        if used:
+            continue
+        if name in corrections:
+            raise CorrectionError(f"{name} is not used with kind={reading.kind}")
+        setattr(reading, name, None)
+        reading.sources.pop(name, None)
+    if "group_by" in corrections:
+        return  # the person's value stands; build_sql declines one that doesn't fit the kind
+    if reading.kind in BY_PERIOD and reading.group_by not in ("month", "quarter"):
+        reading.group_by = "month"
+        reading.sources["group_by"] = "default"
+    if reading.kind in GROUPED and reading.group_by not in ("category", "merchant"):
+        reading.group_by = None
+        reading.sources.pop("group_by", None)
 
 
 def _amount(value: str) -> Decimal | None:
@@ -740,10 +782,12 @@ def _in(column: str, values: list[str]) -> str:
     return f"{column} IN ({', '.join(_quote(v) for v in values)})"
 
 
-# merchant_key() in SQL: drop a trailing ' REFUND', then a trailing store number, then lowercase.
+# merchant_key() in SQL: drop a trailing ' REFUND', then a trailing store number, then trim and
+# lowercase. Filters and groups use it, so every store of a chain counts, even ones the
+# vocabulary never saw.
 MERCHANT_SQL = (
-    r"lower(regexp_replace(regexp_replace(description, '\s+REFUND$', '', 'i'), "
-    r"'\s+\S*\d\S*$', ''))"
+    r"lower(btrim(regexp_replace(regexp_replace(description, '\s+REFUND$', '', 'i'), "
+    r"'\s+\S*\d\S*$', '')))"
 )
 
 
@@ -761,15 +805,16 @@ def build_sql(reading: FinanceReading, vocab: Vocabulary) -> tuple[str | None, l
         missing.append("an average per month needs the months")
     if measure == "income" and reading.categories:
         missing.append("income has no spending category; clear categories")
+    if measure == "income" and "Income" in reading.excluded_categories:
+        missing.append("income can't leave out the Income category")
     if missing:
         return None, missing
 
     where: list[str] = []
     if reading.categories:
         where.append(_in("category", reading.categories))
-    descriptions = [d for key in reading.merchants for d in vocab.merchants.get(key, ())]
     if reading.merchants:
-        where.append(_in("description", descriptions))
+        where.append(_in(MERCHANT_SQL, reading.merchants))
     if reading.accounts:
         where.append(_in("account", reading.accounts))
     if reading.months:
@@ -778,9 +823,8 @@ def build_sql(reading: FinanceReading, vocab: Vocabulary) -> tuple[str | None, l
         where.append(f"status = {_quote(reading.status)}")
     if reading.excluded_categories:
         where.append(f"(category IS NULL OR NOT {_in('category', reading.excluded_categories)})")
-    left_out = [d for key in reading.excluded_merchants for d in vocab.merchants.get(key, ())]
-    if left_out:
-        where.append(f"NOT {_in('description', left_out)}")
+    if reading.excluded_merchants:
+        where.append(f"NOT {_in(MERCHANT_SQL, reading.excluded_merchants)}")
 
     # value: the money each row counts for. rows: which rows a total covers. items: which rows
     # count as one purchase, refund or payment for counts, averages and largest/smallest.

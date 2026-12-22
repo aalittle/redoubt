@@ -23,8 +23,6 @@ from redoubt.db.bootstrap import BootstrapError, bootstrap
 from redoubt.db.migrate import MigrationError, run_migrations
 from redoubt.db.packs import discover_packs
 from redoubt.db.settings import SettingsError, load_settings
-from redoubt.injection import strip_controls
-from redoubt.reading import CorrectionError, parse_corrections
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -101,11 +99,7 @@ def run_ask_command(
         return 1
     if agent.reader is not None and not model_sql:
         try:
-            corrections = parse_corrections(pairs, agent.reader.fields())
-            outcome, path = run_reading(question, agent, agent.reader, corrections, trace_dir())
-        except CorrectionError as error:
-            print(f"error: {strip_controls(str(error))}", file=sys.stderr)
-            return 1
+            outcome, path = run_reading(question, agent, agent.reader, pairs, trace_dir())
         except OSError as error:
             print(
                 f"error: cannot write the trace under {trace_dir()}: {error.strerror}",
