@@ -1,6 +1,6 @@
 # ADR 0012: Ask shows its reading of the question and builds the SQL from it
 
-Status: proposed, pending the owner's review of PRD metric 2 (#65) and this change (#66)
+Status: accepted, Dec 22, 2026 (metric change #67 and build #68 reviewed and merged by the owner)
 
 ## Context
 
