@@ -10,6 +10,7 @@ from dotenv import dotenv_values
 from psycopg.rows import TupleRow
 
 SUPERUSER = "postgres"
+CONNECT_SECONDS = 5  # a server that accepts and never answers would otherwise hang us for minutes
 PLACEHOLDER_PASSWORD = "change-me"  # the value in .env.example
 
 
@@ -49,6 +50,7 @@ class DbSettings:
             user=role,
             password=self.password_for(role),
             autocommit=autocommit,
+            connect_timeout=CONNECT_SECONDS,
         )
 
 

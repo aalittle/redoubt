@@ -20,7 +20,7 @@ Design section 7a lists what must stop a website from driving the harness throug
 
 - Another program running on this Mac can do everything the browser can. It can also read the database password from `.env`, so this adds nothing for it (ADR 0004).
 - The CLI does not record who asked a question (#76). In the browser, an owner sees CLI runs and a viewer does not.
-- Refused requests and profile switches go in one trace per server start, whose id is printed at startup. Refusals are kept up to 200 for each reason, so a hostile page can't fill the disk, and one kind of junk can't hide another. A page can still use up its own reason.
+- Refused requests and profile switches go in one trace per server start, whose id is printed at startup. Refusals are kept up to 200 for each reason, so a hostile page can't fill the disk, and one kind of junk can't hide another. A page can still use up its own reason. Requests that failed because of the database go there too, up to 20 a day for each endpoint and reason (#95).
 - Browsers share cookies between all ports on localhost. The server reads only its own cookie, ignores the rest however odd, and skips any under its name that it did not sign.
 - The first import creates the household, so until then the import endpoint works without a chosen member. The importer checks again under its lock, so two at once can't both count as the first.
 - One pack may offer screens. A second would need a way to choose between them.
