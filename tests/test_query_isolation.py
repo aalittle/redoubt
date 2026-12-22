@@ -549,23 +549,42 @@ def test_error_text_is_capped(pool: Pool) -> None:
     assert "truncated" in str(error)
 
 
-MEMORY_SCRIPT = textwrap.dedent(
+# Source text rather than a function, because it has to run inside the child process.
+#
+# On Linux, ru_maxrss survives exec: a child can start with its parent's peak already counted, so
+# growth below pytest's own peak reads as zero. VmHWM ("high water mark") belongs to the memory of
+# the program now running, which exec replaces. macOS has no /proc, but does not inherit ru_maxrss.
+PEAK_MEMORY = textwrap.dedent(
     """
-    import json, resource, sys
+    import resource, sys
+
+    def peak_memory():  # bytes
+        if sys.platform == "darwin":
+            return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        with open("/proc/self/status") as status:
+            for line in status:
+                if line.startswith("VmHWM:"):
+                    return int(line.split()[1]) * 1024  # the file says kB and means 1024 bytes
+        raise RuntimeError("no VmHWM in /proc/self/status")
+    """
+)
+
+MEMORY_SCRIPT = PEAK_MEMORY + textwrap.dedent(
+    """
+    import json
     from redoubt.db.settings import load_settings
     from redoubt.query_isolation import QueryRejected, open_read_pool, run_generated_sql
 
     with open_read_pool(load_settings(), sys.argv[1]) as pool:
         run_generated_sql(pool, sys.argv[1], "select 1")  # everything imported and connected
-        before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        before = peak_memory()
         try:
             result = run_generated_sql(pool, sys.argv[1], sys.argv[2])
             rows, cut = len(result.rows), len(result.cut_values)
         except QueryRejected:
             rows, cut = -1, -1
-        after = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    scale = 1 if sys.platform == "darwin" else 1024  # bytes on macOS, kilobytes on Linux
-    print(json.dumps({"growth": (after - before) * scale, "rows": rows, "cut": cut}))
+        after = peak_memory()
+    print(json.dumps({"growth": after - before, "rows": rows, "cut": cut}))
     """
 )
 
@@ -587,11 +606,48 @@ def memory_growth(seeded: Seeded, generated_sql: str) -> dict[str, int]:
 MEMORY_ALLOWANCE = 20_000_000  # bytes: well above the 1 MB result, far below what is being tested
 
 
+class MemoryGrew(AssertionError):
+    """Its own type so that an xfail can expect this failure and no other."""
+
+
+def check_memory_is_bounded(measured: dict[str, int]) -> None:
+    if measured["growth"] >= MEMORY_ALLOWANCE:
+        raise MemoryGrew(f"grew by {measured['growth']:,} bytes, allowed {MEMORY_ALLOWANCE:,}")
+
+
+def test_memory_measurement_ignores_the_parent_process() -> None:
+    # The tests below are only as good as peak_memory. The parent here is a separate process, so
+    # that its 300 MB does not become pytest's own peak.
+    child = PEAK_MEMORY + textwrap.dedent(
+        """
+        before = peak_memory()
+        block = b"x" * 50_000_000
+        print(peak_memory() - before)
+        """
+    )
+    parent = textwrap.dedent(
+        """
+        import subprocess, sys
+        block = b"x" * 300_000_000
+        subprocess.run([sys.executable, "-c", sys.argv[1]], check=True)
+        """
+    )
+    completed = subprocess.run(
+        [sys.executable, "-c", parent, child],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
+    assert 45_000_000 < int(completed.stdout) < 60_000_000
+
+
 def test_many_rows_do_not_grow_memory(seeded: Seeded) -> None:
     # Without the limit and the server-side cursor this would download rows until the timer fired.
+    # With only the limit gone, the row count or the timer fails it: the byte budget bounds memory.
     measured = memory_growth(seeded, "select generate_series(1, 100000000)")
     assert measured["rows"] == MAX_ROWS
-    assert measured["growth"] < MEMORY_ALLOWANCE
+    check_memory_is_bounded(measured)
 
 
 def test_wide_rows_do_not_grow_memory(seeded: Seeded) -> None:
@@ -601,23 +657,26 @@ def test_wide_rows_do_not_grow_memory(seeded: Seeded) -> None:
     columns = ", ".join(f"repeat('x', {MAX_VALUE_CHARS}) as c{n}" for n in range(200))
     measured = memory_growth(seeded, f"select {columns} from generate_series(1, 501)")
     assert measured["rows"] < MAX_ROWS  # the budget stopped it
-    assert measured["growth"] < MEMORY_ALLOWANCE
+    check_memory_is_bounded(measured)
 
 
 def test_huge_value_does_not_grow_memory(seeded: Seeded) -> None:
     # 100 MB in one value. Cutting it in Python after the download would show up here.
     measured = memory_growth(seeded, "select repeat('x', 100000000)")
     assert measured["cut"] == 1
-    assert measured["growth"] < MEMORY_ALLOWANCE
+    check_memory_is_bounded(measured)
 
 
-@pytest.mark.xfail(strict=True, reason="libpq holds the whole server error; see #36")
+@pytest.mark.xfail(
+    raises=MemoryGrew, strict=True, reason="libpq holds the whole server error; see #36"
+)
 def test_error_with_a_huge_value_does_not_grow_memory(seeded: Seeded) -> None:
     # A known hole, kept visible. strict=True makes this test fail, as a reminder to remove the
-    # xfail, on the day the memory really is bounded.
+    # xfail, on the day the memory really is bounded. raises= keeps any other failure, such as a
+    # missing database, from counting as the expected one.
     measured = memory_growth(seeded, "select repeat('x', 50000000)::int")
     assert measured["rows"] == -1  # rejected, as expected
-    assert measured["growth"] < MEMORY_ALLOWANCE
+    check_memory_is_bounded(measured)
 
 
 # --- What the read role can reach, through the wrap ----------------------------------------------
