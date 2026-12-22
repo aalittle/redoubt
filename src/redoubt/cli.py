@@ -9,12 +9,22 @@ from importlib.metadata import entry_points
 import psycopg
 
 from redoubt.agents import RegistryError
-from redoubt.ask import choose_agent, report, run_question, show_trace, trace_dir
+from redoubt.ask import (
+    choose_agent,
+    report,
+    report_reading,
+    run_question,
+    run_reading,
+    show_trace,
+    trace_dir,
+)
 from redoubt.db.audit import AuditError, audit_database
 from redoubt.db.bootstrap import BootstrapError, bootstrap
 from redoubt.db.migrate import MigrationError, run_migrations
 from redoubt.db.packs import discover_packs
 from redoubt.db.settings import SettingsError, load_settings
+from redoubt.injection import strip_controls
+from redoubt.reading import CorrectionError, parse_corrections
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -33,6 +43,19 @@ def build_parser() -> argparse.ArgumentParser:
     ask = commands.add_parser("ask", help="ask a question; answers come from the database")
     ask.add_argument("question")
     ask.add_argument("--agent", help="which agent answers (default: the first pack's first)")
+    ask.add_argument(
+        "--set",
+        dest="corrections",
+        action="append",
+        default=[],
+        metavar="FIELD=VALUE",
+        help="correct one field of the reading; repeat for more",
+    )
+    ask.add_argument(
+        "--model-sql",
+        action="store_true",
+        help="let the model write the SQL instead of reading the question (unchecked)",
+    )
     trace = commands.add_parser("trace", help="show a run's trace as plain text")
     trace.add_argument("run_id")
 
@@ -62,10 +85,9 @@ def run_db_command(command: str) -> int:
     return 0
 
 
-def run_ask_command(question: str, agent_name: str | None) -> int:
-    # Imported here: the model provider pulls in a lot, and `redoubt db` should stay quick.
-    from redoubt.providers.mlx_local import MlxProvider
-
+def run_ask_command(
+    question: str, agent_name: str | None, pairs: list[str], model_sql: bool = False
+) -> int:
     # The pool logs every failed reconnect. One clear error at the end says more than twelve.
     logging.getLogger("psycopg.pool").setLevel(logging.CRITICAL)
 
@@ -74,6 +96,32 @@ def run_ask_command(question: str, agent_name: str | None) -> int:
     except (RegistryError, SettingsError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
+    if model_sql and pairs:
+        print("error: --set corrects the reading; --model-sql skips it. Use one.", file=sys.stderr)
+        return 1
+    if agent.reader is not None and not model_sql:
+        try:
+            corrections = parse_corrections(pairs, agent.reader.fields())
+            outcome, path = run_reading(question, agent, agent.reader, corrections, trace_dir())
+        except CorrectionError as error:
+            print(f"error: {strip_controls(str(error))}", file=sys.stderr)
+            return 1
+        except OSError as error:
+            print(
+                f"error: cannot write the trace under {trace_dir()}: {error.strerror}",
+                file=sys.stderr,
+            )
+            return 1
+        return report_reading(outcome, path, agent.reader.fields(), sys.stdout, sys.stderr)
+    if pairs:
+        print(f"error: agent {agent.name} has no reader to correct", file=sys.stderr)
+        return 1
+    if model_sql:
+        print("The model writes this SQL itself. Nothing checks it against your question.")
+
+    # Imported here: the model provider pulls in a lot, and `redoubt db` should stay quick.
+    from redoubt.providers.mlx_local import MlxProvider
+
     try:
         result, path = run_question(question, agent, pack, MlxProvider(), trace_dir())
     except OSError as error:  # the trace could not be created, so the run must not happen
@@ -90,7 +138,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "db":
         return run_db_command(args.db_command)
     if args.command == "ask":
-        return run_ask_command(args.question, args.agent)
+        return run_ask_command(args.question, args.agent, args.corrections, args.model_sql)
     if args.command == "trace":
         return show_trace(trace_dir(), args.run_id)
     handler: Callable[[argparse.Namespace], int] | None = getattr(args, "handler", None)

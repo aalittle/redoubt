@@ -11,6 +11,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from household_finance.reading import FinanceReader, Vocabulary
 from redoubt.agents import AgentSpec, PackSpec
 from redoubt.db.settings import DbSettings, load_settings
 from redoubt.query_isolation import (
@@ -135,7 +136,7 @@ def make_ask_spending(run_sql: Callable[[str], QueryResult], description: str) -
     )
 
 
-def spend_analyst(today: date) -> AgentSpec:
+def spend_analyst(today: date, reader: FinanceReader | None = None) -> AgentSpec:
     return AgentSpec(
         name="spend_analyst",
         pack="household_finance",
@@ -143,6 +144,7 @@ def spend_analyst(today: date) -> AgentSpec:
         instructions=INSTRUCTIONS.format(today=today.isoformat()),
         tools=frozenset({"ask_spending"}),
         temperature=0.0,  # as measured
+        reader=reader,
     )
 
 
@@ -154,10 +156,14 @@ def build_pack(
     settings = settings or load_settings()
     categories: list[str] = []
     accounts: list[str] = []
+    descriptions: list[str] = []
     try:  # one failure skips the rest: each lookup would wait for the database again
         categories = _names(settings, "select name from ask.categories order by name")
         accounts = _names(
             settings, "select distinct account from ask.transactions order by account"
+        )
+        descriptions = _names(
+            settings, "select distinct description from ask.transactions order by 1"
         )
     except QueryError:
         pass
@@ -169,9 +175,24 @@ def build_pack(
         finally:
             pool.close()
 
+    vocab = Vocabulary.from_names(descriptions, categories, accounts)
+    reader = FinanceReader(vocab, today(), make_reading_runner(run_sql))
     return PackSpec(
         name="household_finance",
         read_schema="ask",
         tools=[make_ask_spending(run_sql, describe_tool(categories, accounts))],
-        agents=[spend_analyst(today())],
+        agents=[spend_analyst(today(), reader)],
     )
+
+
+def make_reading_runner(run_sql: Callable[[str], QueryResult]) -> Callable[[str], ToolResult]:
+    """Run a reading's SQL the same way as the model's: as the read role, through query
+    isolation, with the same limits. A failure is a ToolError, as for any read tool."""
+
+    def run(sql: str) -> ToolResult:
+        try:
+            return to_tool_result(sql, run_sql(sql))
+        except QueryError as error:
+            raise ToolError(str(error)) from None
+
+    return run

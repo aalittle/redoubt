@@ -173,6 +173,18 @@ class BudgetEvent(_Event):
     action: Literal["none", "warn", "degrade"]
 
 
+class ReadingEvent(_Event):
+    """How the question was read, what the person corrected, and why it was declined, if it was.
+    Field values are names from the pack's data and the question's period words."""
+
+    type: Literal["reading"] = "reading"
+    fields: dict[str, str]
+    sources: dict[str, str]
+    corrections: dict[str, str]
+    sql: str | None
+    missing: list[str]
+
+
 class Notice(_Event):
     type: Literal["notice"] = "notice"
     text: str
@@ -212,6 +224,7 @@ TraceEvent = Annotated[
     | ProposalEvent
     | ApprovalEvent
     | BudgetEvent
+    | ReadingEvent
     | Notice
     | ErrorEvent
     | RunEnd,

@@ -1,4 +1,3 @@
-# ruff: noqa: E501
 """Expected readings for HOLDOUT5, labelled after the questions and gold SQL were final.
 
 Each entry is the reading a careful person would make. Labels agree with the gold SQL in
