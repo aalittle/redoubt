@@ -301,6 +301,67 @@ These change a PRD decision, so they are the owner's call.
 - Scoring compares result rows, not SQL, so an answer can count as correct by luck. The baseline's Q331 query applies its year filter to only one category because AND binds before OR, yet its rows match gold.
 - The order of the commits (questions 9e37368, freeze 5dbb0ee, results 838b094) is the only record that the held-out set ran once, after the freeze.
 
+## Sixth measurement: read the question in code, then a template or R7B (issue #57)
+
+**Result: no-go.** On 40 new blind questions, the new setup gave 19 confident wrong answers against the baseline's 16, and 20 correct against 22. It fails every condition of the bar.
+
+**What changed.** Reading the question was split from writing the SQL:
+- **Code reads the question** (`spikes/r7b/reading.py`): merchant, category and account names are matched against the real values in the data; period words become exact months; "posted only" and left-out categories are noted. The pack supplies the vocabulary (`pack_vocab.py`). What the reader cannot read is reported, not guessed.
+- **The kind of answer** (total, count, average per item or per month, biggest item, top N, one total per month or per group, comparison) comes from word rules, and from R7B choosing from a fixed list when no rule fires (`route57.py`).
+- **Routing.** When the whole reading resolved and the kind is common, code fills a fixed SQL template and no model writes SQL. Otherwise R7B writes it, with the reading given as hints, and a meaning check compares its SQL with the reading before it runs.
+
+**How it was run.**
+- A separate agent wrote 40 questions in natural wording, tagged before any run, with gold checked against an independent Python calculation. They were committed (ffc8342) before the reader existed.
+- The setup was tuned on the 42 known questions only (24, then 32, then 32 correct), then frozen (d2ca458) before one final run. Results: `r7b-results-5-reading.json`.
+- Scoring as in #26, written into the issue and `measure57.py` before the run, plus one change: store names compare with the store number removed, so 'LOBLAWS' matches 'LOBLAWS 1023'.
+
+| 40 new questions | Correct | Declined | Wrong but confident |
+|---|---|---|---|
+| Baseline (frozen #18) | 22 | 2 | 16 |
+| Code reading, templates, R7B | 20 | 1 | 19 |
+| Baseline, everyday (19) | 14 | 0 | 5 |
+| New, everyday (19) | 14 | 0 | 5 |
+| Baseline, hard (21) | 8 | 2 | 11 |
+| New, hard (21) | 6 | 1 | 14 |
+
+**Against the bar** (confirmed on #57 before any work):
+
+| Condition | Needed | Result | Met |
+|---|---|---|---|
+| Wrong but confident at most 1 in 6 | 6 or fewer | 19 | No |
+| Correct rises by at least 4 | 26 or more | 20 | No |
+| Template answers correct at least 9 in 10 | 18 of 20 | 14 of 20 | No |
+| Meaning check flags at most 1 in 10 correct R7B queries | 0 of 7 | 1 of 7 | No |
+
+**Which part of the reading failed.** A separate agent wrote the expected reading of each question from the question, its gold SQL and the data, without seeing the reader (`holdout4_readings.py`; scored by `reading_accuracy.py`):
+
+| Part | Right, of 40 |
+|---|---|
+| Merchants | 40 |
+| Months | 40 |
+| Left-out categories | 39 |
+| Categories | 37 |
+| Posted or pending | 35 |
+| Kind of answer | 26 (word rules 21 of 26; R7B 5 of 14) |
+| Whole reading | 22 |
+
+The lookups held up on wording they had never seen: every merchant and every period was read right. The failures are in judging what kind of answer is wanted, and in noticing qualifiers phrased in new ways:
+- **R7B as a labeller got 5 of 14.** It leaned on "average per month" for plain totals ("What did gas cost us over the summer?", "What did Spotify cost us last year?"), which sent those questions to the wrong template.
+- **The word rules overfit the 42 known questions.** "Count the pending ones too" read as a count; "average monthly bill" as an average per bill; "Costco trip" as the Travel category; "posted charges only" and "only stuff that's posted" were missed; "leaving rent out" was not seen as leaving rent out.
+- **The meaning check caught almost nothing**, as the #26 checker did: it flagged 2 first queries, one of them correct.
+
+**What it means.**
+- Tuning lifted the known questions from 24 to 32 correct and did not carry over to new wording. Rules and prompts written against a small question set keep failing this way: #26 and #57 both did.
+- The deterministic lookups are worth keeping: names and periods were right on every blind question, and they can be shown to the person.
+- Judging the kind of answer is the weak link, and it is a classification task. A general-purpose classifier built for that is the obvious next thing to test, measured on this labelled set (40 questions with expected readings) against word rules and R7B. It needs a PRD change ("Cohere models only") and its own ADR.
+- Templates are only as good as the reading that picks them. With the reading wrong on 18 of 40 questions, routing to a template made confident wrong answers easier, not harder.
+
+**Limits.**
+- 40 questions, one sample each at temperature 0. One or two answers of difference is noise; three conditions missed by wide margins are not.
+- The expected readings were written by one agent; several (Q425, Q434, Q436) involve judgement, listed in its notes.
+- I saw parts of the held-out questions in the question author's report before freezing (a few question numbers and topics, no wording or answers). The frozen setup does not use them.
+- The commit order is the only record that the held-out run happened once, after the freeze.
+
 ## Limits of this measurement
 
 - 20 questions is small, and one person wrote the questions, the data, and the prompt.

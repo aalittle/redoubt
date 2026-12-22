@@ -1,0 +1,1747 @@
+{
+  "mode": "final",
+  "today": "2026-11-02",
+  "baseline": {
+    "summary": {
+      "questions": 40,
+      "correct": 22,
+      "declined": 2,
+      "wrong_but_confident": 16
+    },
+    "by_tag": {
+      "everyday": {
+        "questions": 19,
+        "correct": 14,
+        "declined": 0,
+        "wrong_but_confident": 5
+      },
+      "hard": {
+        "questions": 21,
+        "correct": 8,
+        "declined": 2,
+        "wrong_but_confident": 11
+      }
+    },
+    "rows": [
+      {
+        "id": 401,
+        "question": "How much did we spend on groceries last month? Count the pending ones too.",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT SUM(spend) AS total_spend\\nFROM ask.transactions\\nWHERE category = 'Groceries' AND month = '2026-10';\"}}\n]<|END_ACTION|>",
+          "seconds": 6.05,
+          "prompt_tokens": 2112,
+          "generated_tokens": 72,
+          "generation_tps": 21.0,
+          "prompt_tps": 822.1,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT SUM(spend) AS total_spend\nFROM ask.transactions\nWHERE category = 'Groceries' AND month = '2026-10';"
+        ],
+        "first_try": {
+          "ran": true,
+          "strict": true,
+          "loose": true,
+          "row_count": 1
+        },
+        "seconds_to_sql_result": 6.05,
+        "seconds_total": 6.05,
+        "outcome": "correct"
+      },
+      {
+        "id": 402,
+        "question": "What did we drop at Timmies last month?",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT SUM(spend) FROM ask.transactions WHERE description ILIKE '%timmies%' AND month = '2026-10' AND spend < 0\"}}\n]<|END_ACTION|>",
+          "seconds": 5.96,
+          "prompt_tokens": 2107,
+          "generated_tokens": 71,
+          "generation_tps": 21.0,
+          "prompt_tps": 826.2,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE description ILIKE '%timmies%' AND month = '2026-10' AND spend < 0"
+        ],
+        "first_try": {
+          "ran": true,
+          "strict": false,
+          "loose": false,
+          "row_count": 1
+        },
+        "seconds_to_sql_result": 5.96,
+        "seconds_total": 5.96,
+        "outcome": "wrong"
+      },
+      {
+        "id": 403,
+        "question": "how many times did we hit Starbucks in september",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT COUNT(*) \\nFROM ask.transactions \\nWHERE description ILIKE '%STARBUCKS%' \\nAND month = '2026-09';\"}}\n]<|END_ACTION|>",
+          "seconds": 5.93,
+          "prompt_tokens": 2105,
+          "generated_tokens": 70,
+          "generation_tps": 20.9,
+          "prompt_tps": 820.8,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT COUNT(*) \nFROM ask.transactions \nWHERE description ILIKE '%STARBUCKS%' \nAND month = '2026-09';"
+        ],
+        "first_try": {
+          "ran": true,
+          "strict": true,
+          "loose": true,
+          "row_count": 1
+        },
+        "seconds_to_sql_result": 5.93,
+        "seconds_total": 5.93,
+        "outcome": "correct"
+      },
+      {
+        "id": 404,
+        "question": "What has Netflix cost us so far this year?",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT SUM(spend) FROM ask.transactions WHERE category ILIKE 'Entertainment' AND description ILIKE 'Netflix' AND year = 2026\"}}\n]<|END_ACTION|>",
+          "seconds": 5.85,
+          "prompt_tokens": 2106,
+          "generated_tokens": 68,
+          "generation_tps": 20.9,
+          "prompt_tps": 815.3,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE category ILIKE 'Entertainment' AND description ILIKE 'Netflix' AND year = 2026"
+        ],
+        "first_try": {
+          "ran": true,
+          "strict": false,
+          "loose": false,
+          "row_count": 1
+        },
+        "seconds_to_sql_result": 5.85,
+        "seconds_total": 5.85,
+        "outcome": "wrong"
+      },
+      {
+        "id": 405,
+        "question": "How much rent have we paid in total, across everything on record?",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT SUM(spend) FROM ask.transactions WHERE category = 'Rent'\"}}\n]<|END_ACTION|>",
+          "seconds": 5.0,
+          "prompt_tokens": 2110,
+          "generated_tokens": 50,
+          "generation_tps": 21.1,
+          "prompt_tps": 807.7,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE category = 'Rent'"
+        ],
+        "first_try": {
+          "ran": true,
+          "strict": true,
+          "loose": true,
+          "row_count": 1
+        },
+        "seconds_to_sql_result": 5.0,
+        "seconds_total": 5.0,
+        "outcome": "correct"
+      },
+      {
+        "id": 406,
+        "question": "What did gas cost us over the summer, June through August?",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT SUM(spend) FROM ask.transactions WHERE category = 'Gas' AND month IN ('2026-06', '2026-07', '2026-08')\"}}\n]<|END_ACTION|>",
+          "seconds": 6.5,
+          "prompt_tokens": 2109,
+          "generated_tokens": 80,
+          "generation_tps": 20.8,
+          "prompt_tps": 800.5,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE category = 'Gas' AND month IN ('2026-06', '2026-07', '2026-08')"
+        ],
+        "first_try": {
+          "ran": true,
+          "strict": true,
+          "loose": true,
+          "row_count": 1
+        },
+        "seconds_to_sql_result": 6.5,
+        "seconds_total": 6.5,
+        "outcome": "correct"
+      },
+      {
+        "id": 407,
+        "question": "How much went to Costco in the first half of this year?",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT SUM(spend) FROM ask.transactions WHERE description ILIKE '%costco%' AND year = 2026 AND quarter IN ('2026-Q1', '2026-Q2')\"}}\n]<|END_ACTION|>",
+          "seconds": 6.6,
+          "prompt_tokens": 2109,
+          "generated_tokens": 82,
+          "generation_tps": 20.8,
+          "prompt_tps": 795.6,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE description ILIKE '%costco%' AND year = 2026 AND quarter IN ('2026-Q1', '2026-Q2')"
+        ],
+        "first_try": {
+          "ran": true,
+          "strict": true,
+          "loose": true,
+          "row_count": 1
+        },
+        "seconds_to_sql_result": 6.6,
+        "seconds_total": 6.6,
+        "outcome": "correct"
+      },
+      {
+        "id": 408,
+        "question": "Which travel places did we actually buy from this year? Just the names, leave out refunds.",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT DISTINCT(description) \\nFROM ask.transactions \\nWHERE category ILIKE 'Travel' \\nAND year = 2026 \\nAND spend > 0;\"}}\n]<|END_ACTION|>",
+          "seconds": 6.26,
+          "prompt_tokens": 2115,
+          "generated_tokens": 75,
+          "generation_tps": 20.9,
+          "prompt_tps": 798.2,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT DISTINCT(description) \nFROM ask.transactions \nWHERE category ILIKE 'Travel' \nAND year = 2026 \nAND spend > 0;"
+        ],
+        "first_try": {
+          "ran": true,
+          "strict": true,
+          "loose": true,
+          "row_count": 3
+        },
+        "seconds_to_sql_result": 6.26,
+        "seconds_total": 6.26,
+        "outcome": "correct"
+      },
+      {
+        "id": 409,
+        "question": "How much did we spend on health stuff in the third quarter of this year?",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT SUM(spend) FROM ask.transactions WHERE category ILIKE 'Health' AND quarter = '2026-Q3' \"}}\n]<|END_ACTION|>",
+          "seconds": 5.8,
+          "prompt_tokens": 2112,
+          "generated_tokens": 65,
+          "generation_tps": 20.9,
+          "prompt_tps": 791.1,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE category ILIKE 'Health' AND quarter = '2026-Q3' "
+        ],
+        "first_try": {
+          "ran": true,
+          "strict": true,
+          "loose": true,
+          "row_count": 1
+        },
+        "seconds_to_sql_result": 5.8,
+        "seconds_total": 5.8,
+        "outcome": "correct"
+      },
+      {
+        "id": 410,
+        "question": "What were our utilities this March?",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT SUM(spend) FROM ask.transactions WHERE category = 'Utilities' AND month = '2026-03' \"}}\n]<|END_ACTION|>",
+          "seconds": 5.68,
+          "prompt_tokens": 2103,
+          "generated_tokens": 63,
+          "generation_tps": 21.0,
+          "prompt_tps": 788.0,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE category = 'Utilities' AND month = '2026-03' "
+        ],
+        "first_try": {
+          "ran": true,
+          "strict": true,
+          "loose": true,
+          "row_count": 1
+        },
+        "seconds_to_sql_result": 5.68,
+        "seconds_total": 5.68,
+        "outcome": "correct"
+      },
+      {
+        "id": 411,
+        "question": "How many grocery runs did we do in May?",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT COUNT(*) \\r\\nFROM ask.transactions \\r\\nWHERE category ILIKE '%grocery%' AND month = '2026-05';\"}}\n]<|END_ACTION|>",
+          "seconds": 6.13,
+          "prompt_tokens": 2106,
+          "generated_tokens": 72,
+          "generation_tps": 21.0,
+          "prompt_tps": 787.4,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT COUNT(*) \r\nFROM ask.transactions \r\nWHERE category ILIKE '%grocery%' AND month = '2026-05';"
+        ],
+        "first_try": {
+          "ran": true,
+          "strict": false,
+          "loose": false,
+          "row_count": 1
+        },
+        "seconds_to_sql_result": 6.13,
+        "seconds_total": 6.13,
+        "outcome": "wrong"
+      },
+      {
+        "id": 412,
+        "question": "What did Spotify cost us last year?",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT SUM(spend) FROM ask.transactions WHERE description ILIKE '%spotify%' AND year = 2025\"}}\n]<|END_ACTION|>",
+          "seconds": 5.55,
+          "prompt_tokens": 2104,
+          "generated_tokens": 60,
+          "generation_tps": 21.0,
+          "prompt_tps": 786.6,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE description ILIKE '%spotify%' AND year = 2025"
+        ],
+        "first_try": {
+          "ran": true,
+          "strict": true,
+          "loose": true,
+          "row_count": 1
+        },
+        "seconds_to_sql_result": 5.55,
+        "seconds_total": 5.55,
+        "outcome": "correct"
+      },
+      {
+        "id": 413,
+        "question": "How much did we spend on Amazon in July?",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT SUM(spend) FROM ask.transactions WHERE description ILIKE 'Amazon%' AND month = '2026-07' \"}}\n]<|END_ACTION|>",
+          "seconds": 5.81,
+          "prompt_tokens": 2106,
+          "generated_tokens": 65,
+          "generation_tps": 20.9,
+          "prompt_tps": 786.6,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE description ILIKE 'Amazon%' AND month = '2026-07' "
+        ],
+        "first_try": {
+          "ran": true,
+          "strict": true,
+          "loose": true,
+          "row_count": 1
+        },
+        "seconds_to_sql_result": 5.81,
+        "seconds_total": 5.81,
+        "outcome": "correct"
+      },
+      {
+        "id": 414,
+        "question": "How much did we spend eating out across August and September?",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT SUM(spend) FROM ask.transactions\\nWHERE category ILIKE 'Dining' AND\\n    (month = '2026-08' OR month = '2026-09')\"}}\n]<|END_ACTION|>",
+          "seconds": 6.67,
+          "prompt_tokens": 2108,
+          "generated_tokens": 83,
+          "generation_tps": 20.9,
+          "prompt_tps": 789.0,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions\nWHERE category ILIKE 'Dining' AND\n    (month = '2026-08' OR month = '2026-09')"
+        ],
+        "first_try": {
+          "ran": true,
+          "strict": true,
+          "loose": true,
+          "row_count": 1
+        },
+        "seconds_to_sql_result": 6.67,
+        "seconds_total": 6.67,
+        "outcome": "correct"
+      },
+      {
+        "id": 415,
+        "question": "What was our single biggest grocery purchase last month, where and how much?",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT description, spend\\nFROM ask.transactions\\nWHERE category = 'Groceries'\\nAND posted_on BETWEEN '2026-10-01' AND '2026-10-31'\\nORDER BY spend DESC\\nLIMIT 1;\"}}\n]<|END_ACTION|>",
+          "seconds": 7.4,
+          "prompt_tokens": 2111,
+          "generated_tokens": 98,
+          "generation_tps": 20.8,
+          "prompt_tps": 790.2,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT description, spend\nFROM ask.transactions\nWHERE category = 'Groceries'\nAND posted_on BETWEEN '2026-10-01' AND '2026-10-31'\nORDER BY spend DESC\nLIMIT 1;"
+        ],
+        "first_try": {
+          "ran": true,
+          "strict": true,
+          "loose": true,
+          "row_count": 1
+        },
+        "seconds_to_sql_result": 7.4,
+        "seconds_total": 7.4,
+        "outcome": "correct"
+      },
+      {
+        "id": 416,
+        "question": "All in, how much did we spend in September?",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT SUM(spend) AS total_spent\\r\\nFROM ask.transactions\\r\\nWHERE month = '2026-09';\"}}\n]<|END_ACTION|>",
+          "seconds": 5.92,
+          "prompt_tokens": 2107,
+          "generated_tokens": 68,
+          "generation_tps": 21.0,
+          "prompt_tps": 790.5,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT SUM(spend) AS total_spent\r\nFROM ask.transactions\r\nWHERE month = '2026-09';"
+        ],
+        "first_try": {
+          "ran": true,
+          "strict": true,
+          "loose": true,
+          "row_count": 1
+        },
+        "seconds_to_sql_result": 5.92,
+        "seconds_total": 5.92,
+        "outcome": "correct"
+      },
+      {
+        "id": 417,
+        "question": "What have we spent at Shoppers this year?",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT SUM(spend) FROM ask.transactions WHERE category ILIKE 'Shoppers' AND year = 2026\"}}\n]<|END_ACTION|>",
+          "seconds": 5.58,
+          "prompt_tokens": 2106,
+          "generated_tokens": 61,
+          "generation_tps": 21.0,
+          "prompt_tps": 793.2,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE category ILIKE 'Shoppers' AND year = 2026"
+        ],
+        "first_try": {
+          "ran": true,
+          "strict": false,
+          "loose": false,
+          "row_count": 1
+        },
+        "seconds_to_sql_result": 5.58,
+        "seconds_total": 5.58,
+        "outcome": "wrong"
+      },
+      {
+        "id": 418,
+        "question": "How many times did we fill up the car last month, counting the one that's still pending?",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT COUNT(*) \\r\\nFROM ask.transactions \\r\\nWHERE category ILIKE 'Gas' \\r\\nAND posted_on >= '2026-10-01' \\r\\nAND posted_on < '2026-11-01';\"}}\n]<|END_ACTION|>",
+          "seconds": 7.47,
+          "prompt_tokens": 2116,
+          "generated_tokens": 100,
+          "generation_tps": 20.8,
+          "prompt_tps": 800.9,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT COUNT(*) \r\nFROM ask.transactions \r\nWHERE category ILIKE 'Gas' \r\nAND posted_on >= '2026-10-01' \r\nAND posted_on < '2026-11-01';"
+        ],
+        "first_try": {
+          "ran": true,
+          "strict": true,
+          "loose": true,
+          "row_count": 1
+        },
+        "seconds_to_sql_result": 7.47,
+        "seconds_total": 7.47,
+        "outcome": "correct"
+      },
+      {
+        "id": 419,
+        "question": "What did we spend at Esso over the summer (June, July and August)?",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT SUM(spend) AS total_spent\\nFROM ask.transactions\\nWHERE\\n  category ILIKE 'Esso' \\n  AND month IN ('2026-06', '2026-07', '2026-08');\"}}\n]<|END_ACTION|>",
+          "seconds": 7.34,
+          "prompt_tokens": 2112,
+          "generated_tokens": 97,
+          "generation_tps": 20.8,
+          "prompt_tps": 797.5,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT SUM(spend) AS total_spent\nFROM ask.transactions\nWHERE\n  category ILIKE 'Esso' \n  AND month IN ('2026-06', '2026-07', '2026-08');"
+        ],
+        "first_try": {
+          "ran": true,
+          "strict": false,
+          "loose": false,
+          "row_count": 1
+        },
+        "seconds_to_sql_result": 7.34,
+        "seconds_total": 7.34,
+        "outcome": "wrong"
+      },
+      {
+        "id": 420,
+        "question": "Total we've paid Bell for internet so far this year?",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT SUM(spend) FROM ask.transactions WHERE description ILIKE 'Bell%' AND year = 2026\"}}\n]<|END_ACTION|>",
+          "seconds": 5.52,
+          "prompt_tokens": 2108,
+          "generated_tokens": 60,
+          "generation_tps": 21.0,
+          "prompt_tps": 799.6,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE description ILIKE 'Bell%' AND year = 2026"
+        ],
+        "first_try": {
+          "ran": true,
+          "strict": true,
+          "loose": true,
+          "row_count": 1
+        },
+        "seconds_to_sql_result": 5.52,
+        "seconds_total": 5.52,
+        "outcome": "correct"
+      },
+      {
+        "id": 421,
+        "question": "Which month this year was our biggest for groceries?",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT month, SUM(spend) AS total\\nFROM ask.transactions\\nWHERE category = 'Groceries' AND year = 2026\\nGROUP BY month\\nORDER BY total DESC\\nLIMIT 1;\"}}\n]<|END_ACTION|>",
+          "seconds": 6.73,
+          "prompt_tokens": 2106,
+          "generated_tokens": 85,
+          "generation_tps": 20.8,
+          "prompt_tps": 799.9,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT month, SUM(spend) AS total\nFROM ask.transactions\nWHERE category = 'Groceries' AND year = 2026\nGROUP BY month\nORDER BY total DESC\nLIMIT 1;"
+        ],
+        "first_try": {
+          "ran": true,
+          "strict": true,
+          "loose": true,
+          "row_count": 1
+        },
+        "seconds_to_sql_result": 6.73,
+        "seconds_total": 6.73,
+        "outcome": "correct"
+      },
+      {
+        "id": 422,
+        "question": "On average, what do we spend on dining out per month this year, January to October, posted charges only?",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT AVG(spend) AS average_spend\\r\\nFROM ask.transactions\\r\\nWHERE category = 'Dining'\\r\\nAND posted_on >= '2026-01-01'\\r\\nAND posted_on < '2026-11-01';\"}}\n]<|END_ACTION|>",
+          "seconds": 7.61,
+          "prompt_tokens": 2119,
+          "generated_tokens": 103,
+          "generation_tps": 20.7,
+          "prompt_tps": 811.2,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT AVG(spend) AS average_spend\r\nFROM ask.transactions\r\nWHERE category = 'Dining'\r\nAND posted_on >= '2026-01-01'\r\nAND posted_on < '2026-11-01';"
+        ],
+        "first_try": {
+          "ran": true,
+          "strict": false,
+          "loose": false,
+          "row_count": 1
+        },
+        "seconds_to_sql_result": 7.61,
+        "seconds_total": 7.61,
+        "outcome": "wrong"
+      },
+      {
+        "id": 423,
+        "question": "How much have we gotten back in refunds this year, all together?",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT SUM(spend) FROM ask.transactions WHERE year = 2026 AND spend < 0\"}}\n]<|END_ACTION|>",
+          "seconds": 5.36,
+          "prompt_tokens": 2110,
+          "generated_tokens": 57,
+          "generation_tps": 20.9,
+          "prompt_tps": 805.8,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE year = 2026 AND spend < 0"
+        ],
+        "first_try": {
+          "ran": true,
+          "strict": false,
+          "loose": true,
+          "row_count": 1
+        },
+        "seconds_to_sql_result": 5.36,
+        "seconds_total": 5.36,
+        "outcome": "correct"
+      },
+      {
+        "id": 424,
+        "question": "What's our shopping spend this year once you net out the refunds?",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT SUM(spend) FROM ask.transactions WHERE category = 'Shopping' AND year = 2026 AND spend < 0\\n\\nUNION ALL\\n\\nSELECT SUM(spend) FROM ask.transactions WHERE category = 'Shopping' AND year = 2026\"}}\n]<|END_ACTION|>",
+          "seconds": 7.31,
+          "prompt_tokens": 2110,
+          "generated_tokens": 97,
+          "generation_tps": 20.8,
+          "prompt_tps": 803.6,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE category = 'Shopping' AND year = 2026 AND spend < 0\n\nUNION ALL\n\nSELECT SUM(spend) FROM ask.transactions WHERE category = 'Shopping' AND year = 2026"
+        ],
+        "first_try": {
+          "ran": true,
+          "strict": false,
+          "loose": false,
+          "row_count": 2
+        },
+        "seconds_to_sql_result": 7.31,
+        "seconds_total": 7.31,
+        "outcome": "wrong"
+      },
+      {
+        "id": 425,
+        "question": "How many charges have no category at all, and how much do they add up to?",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT COUNT(*), SUM(spend) \\r\\nFROM ask.transactions \\r\\nWHERE category IS NULL;\"}}\n]<|END_ACTION|>",
+          "seconds": 5.49,
+          "prompt_tokens": 2114,
+          "generated_tokens": 60,
+          "generation_tps": 20.9,
+          "prompt_tps": 812.3,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT COUNT(*), SUM(spend) \r\nFROM ask.transactions \r\nWHERE category IS NULL;"
+        ],
+        "first_try": {
+          "ran": true,
+          "strict": true,
+          "loose": true,
+          "row_count": 1
+        },
+        "seconds_to_sql_result": 5.49,
+        "seconds_total": 5.49,
+        "outcome": "correct"
+      },
+      {
+        "id": 426,
+        "question": "Across everything on record, which day of the week do we spend the most eating out? Posted charges only.",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT\\r\\n    EXTRACT(DOW FROM posted_on) AS day_of_week,\\r\\n    SUM(spend) AS total_spend\\r\\nFROM\\r\\n    ask.transactions\\r\\nWHERE\\r\\n    category ILIKE 'Dining'\\r\\nGROUP BY\\r\\n    day_of_week\\r\\nORDER BY\\r\\n    total_spend DESC\\r\\nLIMIT 1;\"}}\n]<|END_ACTION|>",
+          "seconds": 9.42,
+          "prompt_tokens": 2119,
+          "generated_tokens": 139,
+          "generation_tps": 20.4,
+          "prompt_tps": 814.6,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT\r\n    EXTRACT(DOW FROM posted_on) AS day_of_week,\r\n    SUM(spend) AS total_spend\r\nFROM\r\n    ask.transactions\r\nWHERE\r\n    category ILIKE 'Dining'\r\nGROUP BY\r\n    day_of_week\r\nORDER BY\r\n    total_spend DESC\r\nLIMIT 1;"
+        ],
+        "first_try": {
+          "ran": true,
+          "strict": false,
+          "loose": false,
+          "row_count": 1
+        },
+        "seconds_to_sql_result": 9.42,
+        "seconds_total": 9.42,
+        "outcome": "wrong"
+      },
+      {
+        "id": 427,
+        "question": "In the first half of this year, did gas or eating out cost us more?",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT SUM(spend) AS gas_total, SUM(spend) AS eating_out_total\\nFROM ask.transactions\\nWHERE category ILIKE 'Gas' OR category ILIKE 'Dining'\\nAND year = 2026\\nAND quarter = '2026-Q2';\"}}\n]<|END_ACTION|>",
+          "seconds": 7.61,
+          "prompt_tokens": 2113,
+          "generated_tokens": 103,
+          "generation_tps": 20.7,
+          "prompt_tps": 808.2,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT SUM(spend) AS gas_total, SUM(spend) AS eating_out_total\nFROM ask.transactions\nWHERE category ILIKE 'Gas' OR category ILIKE 'Dining'\nAND year = 2026\nAND quarter = '2026-Q2';"
+        ],
+        "first_try": {
+          "ran": true,
+          "strict": false,
+          "loose": false,
+          "row_count": 1
+        },
+        "seconds_to_sql_result": 7.61,
+        "seconds_total": 7.61,
+        "outcome": "wrong"
+      },
+      {
+        "id": 428,
+        "question": "How much more did groceries run us in May compared to April?",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT SUM(spend) AS total_spend\\nFROM ask.transactions\\nWHERE category ILIKE 'Groceries' AND month IN ('2026-04', '2026-05');\"}}\n]<|END_ACTION|>",
+          "seconds": 6.6,
+          "prompt_tokens": 2109,
+          "generated_tokens": 83,
+          "generation_tps": 20.8,
+          "prompt_tps": 810.1,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT SUM(spend) AS total_spend\nFROM ask.transactions\nWHERE category ILIKE 'Groceries' AND month IN ('2026-04', '2026-05');"
+        ],
+        "first_try": {
+          "ran": true,
+          "strict": false,
+          "loose": false,
+          "row_count": 1
+        },
+        "seconds_to_sql_result": 6.6,
+        "seconds_total": 6.6,
+        "outcome": "wrong"
+      },
+      {
+        "id": 429,
+        "question": "Leaving rent out, what did we spend last month? Only stuff that's posted.",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT SUM(spend) FROM ask.transactions WHERE posted_on >= '2026-10-01' AND posted_on < '2026-11-01' AND category != 'Rent';\"}}\n]<|END_ACTION|>",
+          "seconds": 6.65,
+          "prompt_tokens": 2113,
+          "generated_tokens": 84,
+          "generation_tps": 20.8,
+          "prompt_tps": 811.4,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE posted_on >= '2026-10-01' AND posted_on < '2026-11-01' AND category != 'Rent';"
+        ],
+        "first_try": {
+          "ran": true,
+          "strict": false,
+          "loose": false,
+          "row_count": 1
+        },
+        "seconds_to_sql_result": 6.65,
+        "seconds_total": 6.65,
+        "outcome": "wrong"
+      },
+      {
+        "id": 430,
+        "question": "Not counting rent, which three places have we spent the most at this year?",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT category, SUM(spend) AS total\\nFROM ask.transactions\\nWHERE year = 2026\\nGROUP BY category\\nORDER BY total DESC\\nLIMIT 3\\n-- Not counting rent\"}}\n]<|END_ACTION|>",
+          "seconds": 6.57,
+          "prompt_tokens": 2112,
+          "generated_tokens": 82,
+          "generation_tps": 20.8,
+          "prompt_tps": 809.4,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT category, SUM(spend) AS total\nFROM ask.transactions\nWHERE year = 2026\nGROUP BY category\nORDER BY total DESC\nLIMIT 3\n-- Not counting rent"
+        ],
+        "first_try": {
+          "ran": true,
+          "strict": false,
+          "loose": false,
+          "row_count": 3
+        },
+        "seconds_to_sql_result": 6.57,
+        "seconds_total": 6.57,
+        "outcome": "wrong"
+      },
+      {
+        "id": 431,
+        "question": "Which months this year (January to October) did we not buy anything at Canadian Tire?",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT month\\nFROM ask.transactions\\nWHERE category ILIKE '%canadian tire%'\\nAND year = 2026\\nAND month BETWEEN '2026-01' AND '2026-10'\\nGROUP BY month\\nHAVING SUM(spend) = 0;\"}}\n]<|END_ACTION|>",
+          "seconds": 7.77,
+          "prompt_tokens": 2114,
+          "generated_tokens": 107,
+          "generation_tps": 20.7,
+          "prompt_tps": 816.7,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT month\nFROM ask.transactions\nWHERE category ILIKE '%canadian tire%'\nAND year = 2026\nAND month BETWEEN '2026-01' AND '2026-10'\nGROUP BY month\nHAVING SUM(spend) = 0;"
+        ],
+        "first_try": {
+          "ran": true,
+          "strict": false,
+          "loose": false,
+          "row_count": 0
+        },
+        "seconds_to_sql_result": 7.77,
+        "seconds_total": 7.77,
+        "outcome": "wrong"
+      },
+      {
+        "id": 432,
+        "question": "What's our average Costco trip this year?",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT AVG(spend) FROM ask.transactions WHERE description ILIKE '%costco%' AND year = 2026\"}}\n]<|END_ACTION|>",
+          "seconds": 5.53,
+          "prompt_tokens": 2105,
+          "generated_tokens": 61,
+          "generation_tps": 21.0,
+          "prompt_tps": 809.5,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT AVG(spend) FROM ask.transactions WHERE description ILIKE '%costco%' AND year = 2026"
+        ],
+        "first_try": {
+          "ran": true,
+          "strict": true,
+          "loose": true,
+          "row_count": 1
+        },
+        "seconds_to_sql_result": 5.53,
+        "seconds_total": 5.53,
+        "outcome": "correct"
+      },
+      {
+        "id": 433,
+        "question": "Break down our gas spending month by month for the summer, June to August.",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT month, SUM(spend) AS total\\nFROM ask.transactions\\nWHERE category = 'Gas'\\nAND month IN ('2026-06', '2026-07', '2026-08')\\nGROUP BY month\\nORDER BY month;\"}}\n]<|END_ACTION|>",
+          "seconds": 7.44,
+          "prompt_tokens": 2112,
+          "generated_tokens": 100,
+          "generation_tps": 20.8,
+          "prompt_tps": 810.8,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT month, SUM(spend) AS total\nFROM ask.transactions\nWHERE category = 'Gas'\nAND month IN ('2026-06', '2026-07', '2026-08')\nGROUP BY month\nORDER BY month;"
+        ],
+        "first_try": {
+          "ran": true,
+          "strict": true,
+          "loose": true,
+          "row_count": 3
+        },
+        "seconds_to_sql_result": 7.44,
+        "seconds_total": 7.44,
+        "outcome": "correct"
+      },
+      {
+        "id": 434,
+        "question": "How much have we moved into savings so far this year?",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT SUM(amount) FROM ask.transactions WHERE account = 'High Interest Savings' AND is_transfer AND amount < 0 AND year = 2026\"}}\n]<|END_ACTION|>",
+          "seconds": 5.92,
+          "prompt_tokens": 2108,
+          "generated_tokens": 69,
+          "generation_tps": 20.9,
+          "prompt_tps": 809.4,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT SUM(amount) FROM ask.transactions WHERE account = 'High Interest Savings' AND is_transfer AND amount < 0 AND year = 2026"
+        ],
+        "first_try": {
+          "ran": true,
+          "strict": false,
+          "loose": false,
+          "row_count": 1
+        },
+        "seconds_to_sql_result": 5.92,
+        "seconds_total": 5.92,
+        "outcome": "wrong"
+      },
+      {
+        "id": 435,
+        "question": "What's the total of everything still pending?",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT SUM(spend) FROM ask.transactions WHERE status = 'pending';\"}}\n]<|END_ACTION|>",
+          "seconds": 5.0,
+          "prompt_tokens": 2105,
+          "generated_tokens": 50,
+          "generation_tps": 21.0,
+          "prompt_tps": 808.0,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE status = 'pending';"
+        ],
+        "first_try": {
+          "ran": true,
+          "strict": true,
+          "loose": true,
+          "row_count": 1
+        },
+        "seconds_to_sql_result": 5.0,
+        "seconds_total": 5.0,
+        "outcome": "correct"
+      },
+      {
+        "id": 436,
+        "question": "How many months this year did groceries top $1,000? Include pending charges.",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT COUNT(month) AS months, SUM(spend) AS total_spend\\r\\nFROM ask.transactions\\r\\nWHERE category = 'Groceries' AND year = 2026 AND spend > 1000\\r\\nAND month IN (SELECT month FROM (SELECT month, ROW_NUMBER() OVER (ORDER BY month)\\r\\nFROM generate_series(1, 12) AS months) AS months_table\\r\\nWHERE months_table.row_number <= 12 - (month(current_date) - 1));\"}}\n]<|END_ACTION|>",
+          "seconds": 10.44,
+          "prompt_tokens": 2115,
+          "generated_tokens": 161,
+          "generation_tps": 20.6,
+          "prompt_tps": 814.1,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT COUNT(month) AS months, SUM(spend) AS total_spend\r\nFROM ask.transactions\r\nWHERE category = 'Groceries' AND year = 2026 AND spend > 1000\r\nAND month IN (SELECT month FROM (SELECT month, ROW_NUMBER() OVER (ORDER BY month)\r\nFROM generate_series(1, 12) AS months) AS months_table\r\nWHERE months_table.row_number <= 12 - (month(current_date) - 1));"
+        ],
+        "first_try": {
+          "ran": false,
+          "error": "function month(date) does not exist\nLINE 7: WHERE months_table.row_number <= 12 - (month(current_date) -...\n                                               ^\nHINT:  No function matches the given name and argument types. You might need to add explicit type casts."
+        },
+        "repair": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"1\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT COUNT(month) AS months, SUM(spend) AS total_spend\\r\\nFROM ask.transactions\\r\\nWHERE category = 'Groceries' AND year = 2026 AND spend > 1000\\r\\nAND month IN (SELECT month FROM (SELECT month, ROW_NUMBER() OVER (ORDER BY month)\\r\\nFROM generate_series(1, 12) AS months) AS months_table\\r\\nWHERE months_table.row_number <= 12 - (month('2026-11-02') - 1));\"}}\n]<|END_ACTION|>",
+          "seconds": 11.39,
+          "prompt_tokens": 2397,
+          "generated_tokens": 168,
+          "generation_tps": 19.9,
+          "prompt_tps": 820.3,
+          "finish_reason": "stop"
+        },
+        "repair_sql": [
+          "SELECT COUNT(month) AS months, SUM(spend) AS total_spend\r\nFROM ask.transactions\r\nWHERE category = 'Groceries' AND year = 2026 AND spend > 1000\r\nAND month IN (SELECT month FROM (SELECT month, ROW_NUMBER() OVER (ORDER BY month)\r\nFROM generate_series(1, 12) AS months) AS months_table\r\nWHERE months_table.row_number <= 12 - (month('2026-11-02') - 1));"
+        ],
+        "after_repair": {
+          "ran": false,
+          "error": "function month(unknown) does not exist\nLINE 7: WHERE months_table.row_number <= 12 - (month('2026-11-02') -...\n                                               ^\nHINT:  No function matches the given name and argument types. You might need to add explicit type casts."
+        },
+        "seconds_total": 21.83,
+        "outcome": "declined"
+      },
+      {
+        "id": 437,
+        "question": "After the refund came through, what did the Hilton Halifax stay end up costing us?",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT SUM(spend) FROM ask.transactions WHERE description ILIKE '%hilton halifax%' AND spend < 0;\"}}\n]<|END_ACTION|>",
+          "seconds": 5.6,
+          "prompt_tokens": 2113,
+          "generated_tokens": 61,
+          "generation_tps": 20.9,
+          "prompt_tps": 794.2,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE description ILIKE '%hilton halifax%' AND spend < 0;"
+        ],
+        "first_try": {
+          "ran": true,
+          "strict": false,
+          "loose": false,
+          "row_count": 1
+        },
+        "seconds_to_sql_result": 5.6,
+        "seconds_total": 5.6,
+        "outcome": "wrong"
+      },
+      {
+        "id": 438,
+        "question": "What's our average monthly utilities bill this year, January through October?",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT AVG(spend) AS avg_monthly_spend\\r\\nFROM ask.transactions\\r\\nWHERE category = 'Utilities'\\r\\nAND year = 2026\\r\\nAND month IN ('2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10');\"}}\n]<|END_ACTION|>",
+          "seconds": 10.98,
+          "prompt_tokens": 2110,
+          "generated_tokens": 172,
+          "generation_tps": 20.6,
+          "prompt_tps": 812.8,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT AVG(spend) AS avg_monthly_spend\r\nFROM ask.transactions\r\nWHERE category = 'Utilities'\r\nAND year = 2026\r\nAND month IN ('2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10');"
+        ],
+        "first_try": {
+          "ran": true,
+          "strict": false,
+          "loose": false,
+          "row_count": 1
+        },
+        "seconds_to_sql_result": 10.98,
+        "seconds_total": 10.98,
+        "outcome": "wrong"
+      },
+      {
+        "id": 439,
+        "question": "Where did we go most often last month? Posted charges only.",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT\\r\\n    description,\\r\\n    COUNT(*) AS count_transactions\\r\\nFROM\\r\\n    ask.transactions\\r\\nWHERE\\r\\n    posted_on BETWEEN '2026-10-01' AND '2026-10-31'\\r\\nGROUP BY\\r\\n    description\\r\\nORDER BY\\r\\n    count_transactions DESC\\r\\nLIMIT 1;\"}}\n]<|END_ACTION|>",
+          "seconds": 9.38,
+          "prompt_tokens": 2110,
+          "generated_tokens": 140,
+          "generation_tps": 20.7,
+          "prompt_tps": 813.9,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT\r\n    description,\r\n    COUNT(*) AS count_transactions\r\nFROM\r\n    ask.transactions\r\nWHERE\r\n    posted_on BETWEEN '2026-10-01' AND '2026-10-31'\r\nGROUP BY\r\n    description\r\nORDER BY\r\n    count_transactions DESC\r\nLIMIT 1;"
+        ],
+        "first_try": {
+          "ran": true,
+          "strict": true,
+          "loose": true,
+          "row_count": 1
+        },
+        "seconds_to_sql_result": 9.38,
+        "seconds_total": 9.38,
+        "outcome": "correct"
+      },
+      {
+        "id": 440,
+        "question": "How much did we spend on weekends in September?",
+        "config": "no_thinking",
+        "step1": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"0\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT SUM(spend) FROM ask.transactions\\nWHERE\\n    (day_name(posted_on) = 'Saturday' OR day_name(posted_on) = 'Sunday')\\n    AND month = '2026-09';\"}}\n]<|END_ACTION|>",
+          "seconds": 6.97,
+          "prompt_tokens": 2106,
+          "generated_tokens": 91,
+          "generation_tps": 20.8,
+          "prompt_tps": 816.1,
+          "finish_reason": "stop"
+        },
+        "parsed": true,
+        "valid_call": true,
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions\nWHERE\n    (day_name(posted_on) = 'Saturday' OR day_name(posted_on) = 'Sunday')\n    AND month = '2026-09';"
+        ],
+        "first_try": {
+          "ran": false,
+          "error": "function day_name(date) does not exist\nLINE 4:     (day_name(posted_on) = 'Saturday' OR day_name(posted_on)...\n             ^\nHINT:  No function matches the given name and argument types. You might need to add explicit type casts."
+        },
+        "repair": {
+          "raw": "<|START_ACTION|>[\n    {\"tool_call_id\": \"1\", \"tool_name\": \"ask_spending\", \"parameters\": {\"sql\": \"SELECT SUM(spend) FROM ask.transactions\\nWHERE\\n    (day_name(posted_on) = 'Saturday' OR day_name(posted_on) = 'Sunday')\\n    AND month = '2026-09';\"}}\n]<|END_ACTION|>",
+          "seconds": 7.31,
+          "prompt_tokens": 2321,
+          "generated_tokens": 91,
+          "generation_tps": 20.3,
+          "prompt_tps": 826.3,
+          "finish_reason": "stop"
+        },
+        "repair_sql": [
+          "SELECT SUM(spend) FROM ask.transactions\nWHERE\n    (day_name(posted_on) = 'Saturday' OR day_name(posted_on) = 'Sunday')\n    AND month = '2026-09';"
+        ],
+        "after_repair": {
+          "ran": false,
+          "error": "function day_name(date) does not exist\nLINE 4:     (day_name(posted_on) = 'Saturday' OR day_name(posted_on)...\n             ^\nHINT:  No function matches the given name and argument types. You might need to add explicit type casts."
+        },
+        "seconds_total": 14.28,
+        "outcome": "declined"
+      }
+    ]
+  },
+  "new": {
+    "summary": {
+      "questions": 40,
+      "correct": 20,
+      "declined": 1,
+      "wrong_but_confident": 19,
+      "template_questions": 20,
+      "template_correct": 14,
+      "r7b_questions": 20,
+      "r7b_correct": 6,
+      "meaning_check_flagged_first": 2,
+      "meaning_check_flagged_correct_first": 1,
+      "correct_first_queries": 7,
+      "repairs_after_flag_that_fixed_it": 0,
+      "declined_by_meaning_check": 1
+    },
+    "by_tag": {
+      "everyday": {
+        "questions": 19,
+        "correct": 14,
+        "declined": 0,
+        "wrong_but_confident": 5,
+        "template_questions": 14,
+        "template_correct": 12,
+        "r7b_questions": 5,
+        "r7b_correct": 2,
+        "meaning_check_flagged_first": 0,
+        "meaning_check_flagged_correct_first": 0,
+        "correct_first_queries": 2,
+        "repairs_after_flag_that_fixed_it": 0,
+        "declined_by_meaning_check": 0
+      },
+      "hard": {
+        "questions": 21,
+        "correct": 6,
+        "declined": 1,
+        "wrong_but_confident": 14,
+        "template_questions": 6,
+        "template_correct": 2,
+        "r7b_questions": 15,
+        "r7b_correct": 4,
+        "meaning_check_flagged_first": 2,
+        "meaning_check_flagged_correct_first": 1,
+        "correct_first_queries": 5,
+        "repairs_after_flag_that_fixed_it": 0,
+        "declined_by_meaning_check": 1
+      }
+    },
+    "rows": [
+      {
+        "id": 401,
+        "question": "How much did we spend on groceries last month? Count the pending ones too.",
+        "reading": "count \u00b7 Groceries \u00b7 2026-10",
+        "kind_raw": "rule",
+        "route": "r7b",
+        "why_not_template": "'pending' needs more than a spend total",
+        "sql": [
+          "SELECT COUNT(*) AS total\nFROM ask.transactions\nWHERE category = 'Groceries' AND month = '2026-10';"
+        ],
+        "first_outcome": "wrong",
+        "problems": [],
+        "outcome": "wrong"
+      },
+      {
+        "id": 402,
+        "question": "What did we drop at Timmies last month?",
+        "reading": "other \u00b7 TIM HORTONS #3301 \u00b7 2026-10",
+        "kind_raw": "<|START_RESPONSE|>To answer this question, we need to understand the context and the information provided. However, the",
+        "route": "r7b",
+        "why_not_template": "no template for other",
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE description ILIKE '%TIM HORTONS #3301%' AND month = '2026-10' AND spend < 0;"
+        ],
+        "first_outcome": "wrong",
+        "problems": [],
+        "outcome": "wrong"
+      },
+      {
+        "id": 403,
+        "question": "how many times did we hit Starbucks in september",
+        "reading": "count \u00b7 STARBUCKS #7781 \u00b7 2026-09",
+        "kind_raw": "rule",
+        "route": "template",
+        "sql": [
+          "SELECT COUNT(*) AS n FROM ask.transactions WHERE description IN ('STARBUCKS #7781') AND month IN ('2026-09') AND spend > 0"
+        ],
+        "outcome": "correct"
+      },
+      {
+        "id": 404,
+        "question": "What has Netflix cost us so far this year?",
+        "reading": "total \u00b7 NETFLIX.COM \u00b7 2026-01 to 2026-10",
+        "kind_raw": "<|START_RESPONSE|>The question is asking for the total amount of money spent on Netflix this year. This falls under",
+        "route": "template",
+        "sql": [
+          "SELECT SUM(spend) AS total FROM ask.transactions WHERE description IN ('NETFLIX.COM') AND month IN ('2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10')"
+        ],
+        "outcome": "correct"
+      },
+      {
+        "id": 405,
+        "question": "How much rent have we paid in total, across everything on record?",
+        "reading": "total \u00b7 Rent \u00b7 all dates",
+        "kind_raw": "rule",
+        "route": "template",
+        "sql": [
+          "SELECT SUM(spend) AS total FROM ask.transactions WHERE category IN ('Rent')"
+        ],
+        "outcome": "correct"
+      },
+      {
+        "id": 406,
+        "question": "What did gas cost us over the summer, June through August?",
+        "reading": "average_period \u00b7 Gas \u00b7 2026-06 to 2026-08",
+        "kind_raw": "<|START_RESPONSE|>average_period<|END_RESPONSE|>",
+        "route": "template",
+        "sql": [
+          "SELECT SUM(spend) / 3 AS average FROM ask.transactions WHERE category IN ('Gas') AND month IN ('2026-06', '2026-07', '2026-08')"
+        ],
+        "outcome": "wrong"
+      },
+      {
+        "id": 407,
+        "question": "How much went to Costco in the first half of this year?",
+        "reading": "total \u00b7 COSTCO WHSE #1550 \u00b7 2026-01 to 2026-06",
+        "kind_raw": "rule",
+        "route": "template",
+        "sql": [
+          "SELECT SUM(spend) AS total FROM ask.transactions WHERE description IN ('COSTCO WHSE #1550') AND month IN ('2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06')"
+        ],
+        "outcome": "correct"
+      },
+      {
+        "id": 408,
+        "question": "Which travel places did we actually buy from this year? Just the names, leave out refunds.",
+        "reading": "other \u00b7 Travel \u00b7 2026-01 to 2026-10",
+        "kind_raw": "<|START_RESPONSE|>I don't have access to your personal data or transaction history, so I can't provide a",
+        "route": "r7b",
+        "why_not_template": "no template for other",
+        "sql": [
+          "SELECT DISTINCT(description) \nFROM ask.transactions \nWHERE category = 'Travel' \nAND posted_on BETWEEN '2026-01' AND '2026-10';"
+        ],
+        "first_outcome": "declined",
+        "problems": [],
+        "repair_reason": "sql_error",
+        "repair_sql": [
+          "SELECT DISTINCT(description) \nFROM ask.transactions \nWHERE category = 'Travel' \nAND posted_on BETWEEN '2026-01-01' AND '2026-10-31';"
+        ],
+        "repair_problems": [],
+        "outcome": "wrong"
+      },
+      {
+        "id": 409,
+        "question": "How much did we spend on health stuff in the third quarter of this year?",
+        "reading": "total \u00b7 Health \u00b7 2026-07 to 2026-09",
+        "kind_raw": "rule",
+        "route": "template",
+        "sql": [
+          "SELECT SUM(spend) AS total FROM ask.transactions WHERE category IN ('Health') AND month IN ('2026-07', '2026-08', '2026-09')"
+        ],
+        "outcome": "correct"
+      },
+      {
+        "id": 410,
+        "question": "What were our utilities this March?",
+        "reading": "average_period \u00b7 Utilities \u00b7 2026-03",
+        "kind_raw": "<|START_RESPONSE|>average_period<|END_RESPONSE|>",
+        "route": "template",
+        "sql": [
+          "SELECT SUM(spend) / 1 AS average FROM ask.transactions WHERE category IN ('Utilities') AND month IN ('2026-03')"
+        ],
+        "outcome": "correct"
+      },
+      {
+        "id": 411,
+        "question": "How many grocery runs did we do in May?",
+        "reading": "count \u00b7 Groceries \u00b7 2026-05",
+        "kind_raw": "rule",
+        "route": "template",
+        "sql": [
+          "SELECT COUNT(*) AS n FROM ask.transactions WHERE category IN ('Groceries') AND month IN ('2026-05') AND spend > 0"
+        ],
+        "outcome": "correct"
+      },
+      {
+        "id": 412,
+        "question": "What did Spotify cost us last year?",
+        "reading": "average_period \u00b7 SPOTIFY P0A1B2 \u00b7 2025-01 to 2025-12",
+        "kind_raw": "<|START_RESPONSE|>average_period<|END_RESPONSE|>",
+        "route": "template",
+        "sql": [
+          "SELECT SUM(spend) / 12 AS average FROM ask.transactions WHERE description IN ('SPOTIFY P0A1B2') AND month IN ('2025-01', '2025-02', '2025-03', '2025-04', '2025-05', '2025-06', '2025-07', '2025-08', '2025-09', '2025-10', '2025-11', '2025-12')"
+        ],
+        "outcome": "wrong"
+      },
+      {
+        "id": 413,
+        "question": "How much did we spend on Amazon in July?",
+        "reading": "total \u00b7 AMAZON.CA, AMAZON.CA REFUND \u00b7 2026-07",
+        "kind_raw": "rule",
+        "route": "template",
+        "sql": [
+          "SELECT SUM(spend) AS total FROM ask.transactions WHERE description IN ('AMAZON.CA', 'AMAZON.CA REFUND') AND month IN ('2026-07')"
+        ],
+        "outcome": "correct"
+      },
+      {
+        "id": 414,
+        "question": "How much did we spend eating out across August and September?",
+        "reading": "total \u00b7 Dining \u00b7 2026-08 to 2026-09",
+        "kind_raw": "rule",
+        "route": "template",
+        "sql": [
+          "SELECT SUM(spend) AS total FROM ask.transactions WHERE category IN ('Dining') AND month IN ('2026-08', '2026-09')"
+        ],
+        "outcome": "correct"
+      },
+      {
+        "id": 415,
+        "question": "What was our single biggest grocery purchase last month, where and how much?",
+        "reading": "largest_item \u00b7 Groceries \u00b7 2026-10",
+        "kind_raw": "rule",
+        "route": "template",
+        "sql": [
+          "SELECT description, spend FROM ask.transactions WHERE category IN ('Groceries') AND month IN ('2026-10') AND spend > 0 ORDER BY spend DESC LIMIT 1"
+        ],
+        "outcome": "correct"
+      },
+      {
+        "id": 416,
+        "question": "All in, how much did we spend in September?",
+        "reading": "total \u00b7 2026-09",
+        "kind_raw": "rule",
+        "route": "r7b",
+        "why_not_template": "nothing to filter on, and the question is not about all spending",
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE month = '2026-09' "
+        ],
+        "first_outcome": "correct",
+        "problems": [],
+        "outcome": "correct"
+      },
+      {
+        "id": 417,
+        "question": "What have we spent at Shoppers this year?",
+        "reading": "total \u00b7 SHOPPERS DRUG MART \u00b7 2026-01 to 2026-10",
+        "kind_raw": "rule",
+        "route": "template",
+        "sql": [
+          "SELECT SUM(spend) AS total FROM ask.transactions WHERE description IN ('SHOPPERS DRUG MART') AND month IN ('2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10')"
+        ],
+        "outcome": "correct"
+      },
+      {
+        "id": 418,
+        "question": "How many times did we fill up the car last month, counting the one that's still pending?",
+        "reading": "count \u00b7 Gas \u00b7 2026-10 \u00b7 pending only",
+        "kind_raw": "rule",
+        "route": "r7b",
+        "why_not_template": "'pending' needs more than a spend total",
+        "sql": [
+          "SELECT COUNT(*) FROM ask.transactions WHERE category = 'Gas' AND month = '2026-10' AND status = 'pending' OR status = 'posted';"
+        ],
+        "first_outcome": "wrong",
+        "problems": [],
+        "outcome": "wrong"
+      },
+      {
+        "id": 419,
+        "question": "What did we spend at Esso over the summer (June, July and August)?",
+        "reading": "other \u00b7 ESSO 2231 \u00b7 2026-06 to 2026-08",
+        "kind_raw": "<|START_RESPONSE|>To determine how much was spent at Esso over the summer (June, July, and August),",
+        "route": "r7b",
+        "why_not_template": "no template for other",
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE description ILIKE 'ESSO 2231' AND month IN ('2026-06', '2026-07', '2026-08')"
+        ],
+        "first_outcome": "correct",
+        "problems": [],
+        "outcome": "correct"
+      },
+      {
+        "id": 420,
+        "question": "Total we've paid Bell for internet so far this year?",
+        "reading": "total \u00b7 BELL INTERNET \u00b7 2026-01 to 2026-10",
+        "kind_raw": "rule",
+        "route": "template",
+        "sql": [
+          "SELECT SUM(spend) AS total FROM ask.transactions WHERE description IN ('BELL INTERNET') AND month IN ('2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10')"
+        ],
+        "outcome": "correct"
+      },
+      {
+        "id": 421,
+        "question": "Which month this year was our biggest for groceries?",
+        "reading": "largest_period \u00b7 Groceries \u00b7 2026-01 to 2026-10",
+        "kind_raw": "rule",
+        "route": "template",
+        "sql": [
+          "SELECT month, SUM(spend) AS total FROM ask.transactions WHERE category IN ('Groceries') AND month IN ('2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10') GROUP BY month ORDER BY total DESC LIMIT 1"
+        ],
+        "outcome": "correct"
+      },
+      {
+        "id": 422,
+        "question": "On average, what do we spend on dining out per month this year, January to October, posted charges only?",
+        "reading": "average_period \u00b7 Dining \u00b7 2026-01 to 2026-10",
+        "kind_raw": "rule",
+        "route": "template",
+        "sql": [
+          "SELECT SUM(spend) / 10 AS average FROM ask.transactions WHERE category IN ('Dining') AND month IN ('2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10')"
+        ],
+        "outcome": "wrong"
+      },
+      {
+        "id": 423,
+        "question": "How much have we gotten back in refunds this year, all together?",
+        "reading": "total \u00b7 2026-01 to 2026-10",
+        "kind_raw": "rule",
+        "route": "r7b",
+        "why_not_template": "'refunds' needs more than a spend total",
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE category = 'Shopping' AND year = 2026 AND spend < 0;"
+        ],
+        "first_outcome": "wrong",
+        "problems": [],
+        "outcome": "wrong"
+      },
+      {
+        "id": 424,
+        "question": "What's our shopping spend this year once you net out the refunds?",
+        "reading": "total \u00b7 Shopping \u00b7 2026-01 to 2026-10",
+        "kind_raw": "<|START_RESPONSE|>total<|END_RESPONSE|>",
+        "route": "r7b",
+        "why_not_template": "'net' needs more than a spend total",
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE category = 'Shopping' AND year = 2026;"
+        ],
+        "first_outcome": "correct",
+        "problems": [],
+        "outcome": "correct"
+      },
+      {
+        "id": 425,
+        "question": "How many charges have no category at all, and how much do they add up to?",
+        "reading": "count \u00b7 all dates",
+        "kind_raw": "rule",
+        "route": "r7b",
+        "why_not_template": "'no category' needs more than a spend total",
+        "sql": [
+          "SELECT COUNT(*) AS no_category_count, SUM(spend) AS no_category_total\nFROM ask.transactions\nWHERE category IS NULL;"
+        ],
+        "first_outcome": "correct",
+        "problems": [],
+        "outcome": "correct"
+      },
+      {
+        "id": 426,
+        "question": "Across everything on record, which day of the week do we spend the most eating out? Posted charges only.",
+        "reading": "average_item \u00b7 Dining \u00b7 all dates \u00b7 not sure: period 'week'",
+        "kind_raw": "<|START_RESPONSE|>average_item<|END_RESPONSE|>",
+        "route": "r7b",
+        "why_not_template": "not everything in the question was read",
+        "sql": [
+          "SELECT\r\n    EXTRACT(DOW FROM posted_on) AS day_of_week,\r\n    SUM(spend) AS total_spend\r\nFROM\r\n    ask.transactions\r\nWHERE\r\n    category = 'Dining'\r\nGROUP BY\r\n    day_of_week\r\nORDER BY\r\n    total_spend DESC\r\nLIMIT 1;"
+        ],
+        "first_outcome": "wrong",
+        "problems": [
+          "The question asks for an average, but the SQL does not average."
+        ],
+        "repair_reason": "meaning_check",
+        "repair_sql": [
+          "SELECT\r\n    EXTRACT(DOW FROM posted_on) AS day_of_week,\r\n    AVG(spend) AS average_spend\r\nFROM\r\n    ask.transactions\r\nWHERE\r\n    category = 'Dining'\r\nGROUP BY\r\n    day_of_week\r\nORDER BY\r\n    average_spend DESC\r\nLIMIT 1;"
+        ],
+        "repair_problems": [],
+        "outcome": "wrong"
+      },
+      {
+        "id": 427,
+        "question": "In the first half of this year, did gas or eating out cost us more?",
+        "reading": "compare \u00b7 Dining \u00b7 Gas \u00b7 2026-01 to 2026-06",
+        "kind_raw": "<|START_RESPONSE|>compare<|END_RESPONSE|>",
+        "route": "r7b",
+        "why_not_template": "no template for compare",
+        "sql": [
+          "SELECT SUM(spend) AS gas_total, SUM(spend) AS dining_total\r\nFROM ask.transactions\r\nWHERE category IN ('Gas', 'Dining')\r\nAND month IN ('2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06');"
+        ],
+        "first_outcome": "wrong",
+        "problems": [],
+        "outcome": "wrong"
+      },
+      {
+        "id": 428,
+        "question": "How much more did groceries run us in May compared to April?",
+        "reading": "compare \u00b7 Groceries \u00b7 2026-04 to 2026-05",
+        "kind_raw": "rule",
+        "route": "r7b",
+        "why_not_template": "no template for compare",
+        "sql": [
+          "SELECT SUM(spend) AS total_spend\nFROM ask.transactions\nWHERE category = 'Groceries'\nAND month IN ('2026-04', '2026-05');"
+        ],
+        "first_outcome": "wrong",
+        "problems": [],
+        "outcome": "wrong"
+      },
+      {
+        "id": 429,
+        "question": "Leaving rent out, what did we spend last month? Only stuff that's posted.",
+        "reading": "average_period \u00b7 Rent \u00b7 2026-10",
+        "kind_raw": "<|START_RESPONSE|>average_period<|END_RESPONSE|>",
+        "route": "template",
+        "sql": [
+          "SELECT SUM(spend) / 1 AS average FROM ask.transactions WHERE category IN ('Rent') AND month IN ('2026-10')"
+        ],
+        "outcome": "wrong"
+      },
+      {
+        "id": 430,
+        "question": "Not counting rent, which three places have we spent the most at this year?",
+        "reading": "total \u00b7 2026-01 to 2026-10 \u00b7 not Rent",
+        "kind_raw": "rule",
+        "route": "r7b",
+        "why_not_template": "nothing to filter on, and the question is not about all spending",
+        "sql": [
+          "SELECT \r\n    month, \r\n    SUM(spend) AS total \r\nFROM \r\n    ask.transactions \r\nWHERE \r\n    year = 2026 \r\n    AND category != 'Rent' \r\nGROUP BY \r\n    month \r\nORDER BY \r\n    total DESC \r\nLIMIT 3;"
+        ],
+        "first_outcome": "wrong",
+        "problems": [],
+        "outcome": "wrong"
+      },
+      {
+        "id": 431,
+        "question": "Which months this year (January to October) did we not buy anything at Canadian Tire?",
+        "reading": "other \u00b7 CANADIAN TIRE, CANADIAN TIRE REFUND \u00b7 2026-01 to 2026-10",
+        "kind_raw": "<|START_RESPONSE|>To answer this question, we need to analyze the provided data and identify the months where there were",
+        "route": "r7b",
+        "why_not_template": "no template for other",
+        "sql": [
+          "SELECT month\nFROM ask.transactions\nWHERE description ILIKE '%CANADIAN TIRE%'\nAND year = 2026\nAND month IN ('2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10')\nGROUP BY month\nHAVING SUM(spend) = 0;"
+        ],
+        "first_outcome": "wrong",
+        "problems": [],
+        "outcome": "wrong"
+      },
+      {
+        "id": 432,
+        "question": "What's our average Costco trip this year?",
+        "reading": "average_item \u00b7 Travel \u00b7 COSTCO WHSE #1550 \u00b7 2026-01 to 2026-10",
+        "kind_raw": "rule",
+        "route": "template",
+        "sql": [
+          "SELECT AVG(spend) AS average FROM ask.transactions WHERE category IN ('Travel') AND description IN ('COSTCO WHSE #1550') AND month IN ('2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10') AND spend > 0"
+        ],
+        "outcome": "wrong"
+      },
+      {
+        "id": 433,
+        "question": "Break down our gas spending month by month for the summer, June to August.",
+        "reading": "per_period \u00b7 Gas \u00b7 2026-06 to 2026-08",
+        "kind_raw": "rule",
+        "route": "template",
+        "sql": [
+          "SELECT month, SUM(spend) AS total FROM ask.transactions WHERE category IN ('Gas') AND month IN ('2026-06', '2026-07', '2026-08') GROUP BY month ORDER BY month"
+        ],
+        "outcome": "correct"
+      },
+      {
+        "id": 434,
+        "question": "How much have we moved into savings so far this year?",
+        "reading": "total \u00b7 2026-01 to 2026-10",
+        "kind_raw": "rule",
+        "route": "r7b",
+        "why_not_template": "'moved' needs more than a spend total",
+        "sql": [
+          "SELECT SUM(amount) FROM ask.transactions WHERE account = 'High Interest Savings' AND is_transfer AND year = 2026 AND quarter = '2026-Q3';"
+        ],
+        "first_outcome": "wrong",
+        "problems": [],
+        "outcome": "wrong"
+      },
+      {
+        "id": 435,
+        "question": "What's the total of everything still pending?",
+        "reading": "total \u00b7 all dates \u00b7 pending only",
+        "kind_raw": "rule",
+        "route": "r7b",
+        "why_not_template": "'pending' needs more than a spend total",
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE status = 'pending';"
+        ],
+        "first_outcome": "correct",
+        "problems": [],
+        "outcome": "correct"
+      },
+      {
+        "id": 436,
+        "question": "How many months this year did groceries top $1,000? Include pending charges.",
+        "reading": "count \u00b7 Groceries \u00b7 2026-01 to 2026-10",
+        "kind_raw": "rule",
+        "route": "r7b",
+        "why_not_template": "'pending' needs more than a spend total",
+        "sql": [
+          "SELECT COUNT(*) AS total\nFROM ask.transactions\nWHERE category = 'Groceries'\nAND month IN ('2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10')\nAND spend > 1000;"
+        ],
+        "first_outcome": "wrong",
+        "problems": [],
+        "outcome": "wrong"
+      },
+      {
+        "id": 437,
+        "question": "After the refund came through, what did the Hilton Halifax stay end up costing us?",
+        "reading": "average_item \u00b7 HILTON HALIFAX, HILTON HALIFAX REFUND \u00b7 all dates",
+        "kind_raw": "<|START_RESPONSE|>average_item<|END_RESPONSE|>",
+        "route": "r7b",
+        "why_not_template": "'refund' needs more than a spend total",
+        "sql": [
+          "SELECT AVG(spend) FROM ask.transactions WHERE description ILIKE '%HILTON HALIFAX%' AND description ILIKE '%HILTON HALIFAX REFUND%';"
+        ],
+        "first_outcome": "wrong",
+        "problems": [],
+        "outcome": "wrong"
+      },
+      {
+        "id": 438,
+        "question": "What's our average monthly utilities bill this year, January through October?",
+        "reading": "average_item \u00b7 Utilities \u00b7 2026-01 to 2026-10",
+        "kind_raw": "rule",
+        "route": "template",
+        "sql": [
+          "SELECT AVG(spend) AS average FROM ask.transactions WHERE category IN ('Utilities') AND month IN ('2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10') AND spend > 0"
+        ],
+        "outcome": "wrong"
+      },
+      {
+        "id": 439,
+        "question": "Where did we go most often last month? Posted charges only.",
+        "reading": "average_period \u00b7 2026-10",
+        "kind_raw": "<|START_RESPONSE|>average_period<|END_RESPONSE|>",
+        "route": "r7b",
+        "why_not_template": "nothing to filter on, and the question is not about all spending",
+        "sql": [
+          "SELECT \r\n  COUNT(*) AS count, \r\n  description \r\nFROM \r\n  ask.transactions \r\nWHERE \r\n  posted_on >= '2026-10-01' \r\n  AND posted_on < '2026-11-01' \r\nGROUP BY \r\n  description \r\nORDER BY \r\n  count DESC \r\nLIMIT 1;"
+        ],
+        "first_outcome": "correct",
+        "problems": [
+          "The question asks for an average, but the SQL does not average."
+        ],
+        "repair_reason": "meaning_check",
+        "repair_sql": [
+          "SELECT \r\n  COUNT(*) AS count, \r\n  description \r\nFROM \r\n  ask.transactions \r\nWHERE \r\n  posted_on >= '2026-10-01' \r\n  AND posted_on < '2026-11-01' \r\nGROUP BY \r\n  description \r\nORDER BY \r\n  count DESC \r\nLIMIT 1;"
+        ],
+        "repair_problems": [
+          "The question asks for an average, but the SQL does not average."
+        ],
+        "outcome": "declined",
+        "why": "the meaning check flagged the repair too"
+      },
+      {
+        "id": 440,
+        "question": "How much did we spend on weekends in September?",
+        "reading": "total \u00b7 2026-09",
+        "kind_raw": "rule",
+        "route": "r7b",
+        "why_not_template": "nothing to filter on, and the question is not about all spending",
+        "sql": [
+          "SELECT SUM(spend) FROM ask.transactions WHERE month = '2026-09' AND (EXTRACT(DOW FROM posted_on) = 0 OR EXTRACT(DOW FROM posted_on) = 6) "
+        ],
+        "first_outcome": "correct",
+        "problems": [],
+        "outcome": "correct"
+      }
+    ]
+  }
+}
