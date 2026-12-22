@@ -26,8 +26,12 @@ Scoring, written before the final run:
 - Silent wrong: a wrong first answer whose reading equals gold. Gate 1: 0.
 - Correction: when the first answer is not correct, gold is not "outside", and the reading differs
   from gold in exactly one field, the scorer sets that field to its gold value once and asks
-  again. A decline whose reading already equals gold gets one confirming correction (kind set to
-  its own value), since a person must confirm it. Two or more differing fields: no correction.
+  again. Two or more differing fields, or none: no correction.
+- Changed after the final run (Dec 22, 2026), at the owner's call: the rules written before the
+  run also gave a decline whose reading already equaled gold one confirming correction. The PRD
+  wording corrects only a field that differs, so that rule was dropped. It changed one question
+  (537). `rescore` applies this to the saved run without running it again; the frozen run's file
+  keeps the old score.
 - Gate 2: correct first time or after that one correction, for at least 90% of the set.
 - Gate 3: correct first time at least as often as the frozen #18 R7B setup on the same set.
 """
@@ -60,6 +64,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 OUTPUT = {
     "tune": Path("/tmp/redoubt-reading-tune.json"),
     "final": REPO_ROOT / "docs" / "spikes" / "reading-results-holdout5.json",
+    "rescore": REPO_ROOT / "docs" / "spikes" / "reading-results-holdout5-prd-wording.json",
 }
 LIST_FIELDS = ("categories", "merchants", "accounts", "excluded_categories", "excluded_merchants")
 
@@ -169,8 +174,6 @@ def score_one(
         correction: dict[str, str] | None = None
         if len(diff) == 1:
             correction = {diff[0]: correction_value(diff[0], gold_reading)}
-        elif not diff and first_outcome in ("declined", "failed"):
-            correction = {"kind": first.kind}  # confirming a reading that was already right
         if correction is not None:
             second = reader.structured(question.text, correction)
             final, second_sql = answer(conninfo, vocab, second, gold)
@@ -266,23 +269,61 @@ def final(conninfo: str, vocab: Vocabulary, reader: FinanceReader) -> int:
     base = Counter(r["outcome"] for r in baseline)
     results["r7b_baseline"] = {"summary": dict(base), "rows": baseline}
     summary = results["reader"]["summary"]
-    results["gates"] = {
-        "1_silent_wrong_is_0": summary["silent_wrong"] == 0,
-        "2_correct_after_one_correction": f"{summary['correct_after_one_correction']} of {summary['questions']}, needs {summary['gate_2_needs']}",
-        "2_pass": summary["correct_after_one_correction"] >= summary["gate_2_needs"],
-        "3_first_correct_vs_r7b": f"{summary['first_correct']} vs {base['correct']}",
-        "3_pass": summary["first_correct"] >= base["correct"],
-    }
+    results["gates"] = gates(summary, base["correct"])
     OUTPUT["final"].write_text(json.dumps(results, indent=2, default=str) + "\n")
     print(json.dumps(results["gates"], indent=2))
     return 0
 
 
+def gates(summary: dict[str, Any], r7b_correct: int) -> dict[str, Any]:
+    return {
+        "1_silent_wrong_is_0": summary["silent_wrong"] == 0,
+        "2_correct_after_one_correction": f"{summary['correct_after_one_correction']} of {summary['questions']}, needs {summary['gate_2_needs']}",
+        "2_pass": summary["correct_after_one_correction"] >= summary["gate_2_needs"],
+        "3_first_correct_vs_r7b": f"{summary['first_correct']} vs {r7b_correct}",
+        "3_pass": summary["first_correct"] >= r7b_correct,
+    }
+
+
+def rescore() -> int:
+    """Score the saved final run under the PRD wording: no confirming correction.
+
+    No question is read or run again. A row whose correction was sent with no differing field
+    loses that correction, and its final outcome becomes its first.
+    """
+    from holdout5 import TAGS
+
+    saved = json.loads(OUTPUT["final"].read_text())
+    rows: list[dict[str, Any]] = saved["reader"]["rows"]
+    changed: list[int] = []
+    for row in rows:
+        if "correction" in row and not row["differs"]:
+            for key in ("correction", "second", "second_sql"):
+                row.pop(key, None)
+            row["final"] = row["first"]
+            changed.append(row["id"])
+    summary = summarize(rows, TAGS)
+    r7b_correct = saved["r7b_baseline"]["summary"].get("correct", 0)
+    results = {
+        "note": "The frozen run scored under the PRD wording (no confirming correction); no question run again",
+        "today": saved["today"],
+        "confirming_corrections_dropped": changed,
+        "reader": {"summary": summary, "rows": rows},
+        "r7b_baseline": saved["r7b_baseline"],
+        "gates": gates(summary, r7b_correct),
+    }
+    OUTPUT["rescore"].write_text(json.dumps(results, indent=2, default=str) + "\n")
+    print(json.dumps({"dropped": changed, "gates": results["gates"]}, indent=2))
+    return 0
+
+
 def main() -> int:
     mode = sys.argv[1] if len(sys.argv) > 1 else ""
-    if mode not in ("tune", "final"):
-        print("usage: measure_reading.py tune|final")
+    if mode not in ("tune", "final", "rescore"):
+        print("usage: measure_reading.py tune|final|rescore")
         return 2
+    if mode == "rescore":
+        return rescore()
     conninfo = rebuild()
     vocab = vocabulary(conninfo)
     reader = FinanceReader(vocab, TODAY, unused_runner)
