@@ -625,7 +625,7 @@ def _account(conn: psycopg.Connection[TupleRow], name: str, kind: str | None, pr
             )
         return str(found[0][0])
     if kind is None:
-        raise ImportFileError(f"no account named {name!r}; add --kind to create it")
+        raise ImportFileError(f"no account named {name!r}; choose its type (--kind) to create it")
     household = _one(conn, b"select id from household")
     return _one(
         conn,

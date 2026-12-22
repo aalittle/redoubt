@@ -380,7 +380,7 @@ def test_an_import_that_fails_partway_writes_nothing(built_settings: DbSettings)
 
 
 def test_a_new_account_needs_a_kind(built_settings: DbSettings) -> None:
-    with pytest.raises(ImportFileError, match="add --kind"):
+    with pytest.raises(ImportFileError, match="choose its type"):
         _import(built_settings, CARD_FILE, "card_debit_credit", "Visa ...0000", kind=None)
 
 

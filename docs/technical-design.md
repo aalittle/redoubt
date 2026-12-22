@@ -847,7 +847,7 @@ The harness listens on localhost, but any website you visit runs code in the sam
 - **Content Security Policy** on every reply: `default-src 'none'`, then `'self'` for scripts, styles, images, fonts and connections, with the page's own inline scripts named by hash. Even if rendering slips, the browser refuses to load anything from elsewhere.
 - **No framing**, so another page can't put this one in an invisible frame and borrow a click.
 
-**Built so far** (`src/redoubt/api/`, ADR 0015): the server, its guard and the JSON API. The guard is one ASGI class around the whole app. It also refuses API requests the browser marks as coming from another site, bodies that aren't JSON or have no length, repeated headers, and WebSockets. Refusals are traced. The Host check is our own, because `TrustedHostMiddleware` ignores the port.
+**Built so far** (`src/redoubt/api/`, ADR 0015): the server, its guard and the JSON API. The guard is one ASGI class around the whole app. It also refuses API requests the browser marks as coming from another site, bodies that aren't JSON or have no length, repeated headers, and WebSockets. Refusals are traced. The Host check is our own, because `TrustedHostMiddleware` ignores the port. The screens are in `web/`: Review, Ask, Import and Inspector. They use React's own text rendering only, and `tests/test_web_source.py` fails if raw HTML, a markdown library or an unpinned package appears. Not built: memory screens, and anything that uses the model.
 
 ## 8. Memory
 
@@ -908,7 +908,7 @@ A `proposal` event doesn't by itself mean a proposal is live: if tracing fails a
 
 Every string field is capped at 20,000 characters when written, with a truncation marker, and lone surrogates are replaced, so model output can't bloat a trace or make a line unwritable.
 
-Pydantic models in `trace.py` define each event; the JSON Schema for the React side is generated from them (`redoubt trace schema > web/src/trace.schema.json`) so the two cannot drift.
+Pydantic models in `trace.py` define each event; the React inspector lists every field an event has, whatever its type, so it needs no generated schema. A test checks that each event type has an explanation in `web/src/docs.json`.
 
 Retention: a startup sweep deletes trace directories older than 30 days (configurable).
 

@@ -1,0 +1,73 @@
+"""Rules about the page's source. The page is built by another toolchain, so these read its files.
+
+The server's policy would stop most of what these forbid. This is the first line, not the only one.
+"""
+
+import json
+import re
+from pathlib import Path
+from typing import get_args
+
+from redoubt.trace import TraceEvent
+
+ROOT = Path(__file__).resolve().parents[1]
+WEB = ROOT / "web"
+SOURCES = sorted((WEB / "src").rglob("*.ts*"))
+
+# Each of these can turn text into markup, code or a request to another site.
+FORBIDDEN = re.compile(
+    r"dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML|document\.write|srcDoc"
+    r"|\beval\(|new Function|javascript:|<img|<iframe|<script|markdown|localStorage|sessionStorage",
+    re.IGNORECASE,
+)
+
+
+def forbidden_in(text: str) -> list[str]:
+    return FORBIDDEN.findall(text)
+
+
+def test_the_page_never_renders_data_as_markup() -> None:
+    assert len(SOURCES) >= 8
+    for path in SOURCES:
+        assert forbidden_in(path.read_text()) == [], path
+    assert forbidden_in("<p dangerouslySetInnerHTML={x} />") == ["dangerouslySetInnerHTML"]
+
+
+def test_every_link_goes_to_our_own_docs() -> None:
+    links = [m for p in SOURCES for m in re.findall(r"href=(\S+)", p.read_text())]
+    assert links == ["{REPO"]  # the one in <Info>: REPO + a path from docs.json, never from data
+    urls = [u for p in SOURCES for u in re.findall(r"https?://[^\"'`\s]+", p.read_text())]
+    assert urls == ["https://github.com/aalittle/redoubt/blob/main/"]
+
+
+def test_only_these_packages_and_all_pinned() -> None:
+    package = json.loads((WEB / "package.json").read_text())
+    assert set(package["dependencies"]) == {"next", "react", "react-dom"}
+    assert set(package["devDependencies"]) == {"@types/node", "@types/react", "typescript"}
+    for version in [*package["dependencies"].values(), *package["devDependencies"].values()]:
+        assert re.fullmatch(r"\d+\.\d+\.\d+", version), version
+    locked = json.loads((WEB / "package-lock.json").read_text())["packages"]
+    for name, entry in locked.items():
+        if name:
+            assert entry["resolved"].startswith("https://registry.npmjs.org/"), name
+            assert entry["integrity"].startswith("sha512-"), name
+
+
+def slug(heading: str) -> str:
+    """The anchor GitHub gives a heading."""
+    return re.sub(r"[^\w\- ]", "", heading.lower()).strip().replace(" ", "-")
+
+
+def test_every_element_explained_in_the_page_links_to_a_real_heading() -> None:
+    docs = json.loads((WEB / "src" / "docs.json").read_text())
+    for name, entry in docs.items():
+        file, _, anchor = entry["doc"].partition("#")
+        text = (ROOT / file).read_text()
+        headings = {slug(line.lstrip("#")) for line in text.splitlines() if line.startswith("#")}
+        assert not anchor or anchor in headings, f"{name}: {entry['doc']}"
+    used = {m for p in SOURCES for m in re.findall(r'about="(\w+)"', p.read_text())}
+    assert used <= set(docs)
+
+    union = get_args(TraceEvent)[0]  # TraceEvent is Annotated[A | B | ..., ...]
+    types = {event.model_fields["type"].default for event in get_args(union)}
+    assert len(types) >= 15 and types <= set(docs)
