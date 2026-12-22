@@ -17,7 +17,7 @@ import hmac
 import json
 from collections.abc import Callable
 from hashlib import sha256
-from http.cookies import CookieError, SimpleCookie
+from uuid import UUID
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -52,18 +52,24 @@ def csrf_token(key: bytes, session: str) -> str:
     return hmac.new(key, session.encode(), sha256).hexdigest()
 
 
-def read_cookie(header: str) -> str | None:
-    try:
-        morsel = SimpleCookie(header).get(COOKIE)
-    except CookieError:
-        return None
-    return None if morsel is None else morsel.value
+def read_cookies(header: str) -> list[str]:
+    """Every value sent under our name. Browsers share cookies between all ports on localhost, so
+    another local program's cookies arrive too. Python's SimpleCookie gives up on the whole header
+    at the first one it can't parse, and a cookie planted under our name could come before ours."""
+    pairs = (part.strip().partition("=") for part in header.split(";"))
+    return [value for name, _, value in pairs if name == COOKIE]
 
 
 class Guard:
     def __init__(
-        self, app: ASGIApp, port: int, csrf_key: bytes, blocked: Callable[[str], None]
+        self,
+        app: ASGIApp,
+        port: int,
+        csrf_key: bytes,
+        blocked: Callable[[str], None],
+        log_id: UUID,
     ) -> None:
+        self.log_id = log_id
         self.app = app
         self.hosts = frozenset({f"127.0.0.1:{port}", f"localhost:{port}"})
         self.origins = frozenset(f"http://{host}" for host in self.hosts)
@@ -91,7 +97,7 @@ class Guard:
         for raw_name, raw_value in scope["headers"]:
             name = raw_name.decode("latin-1").lower()
             if name in headers and name != "cookie":
-                return 400, f"the header {name[:40]!r} was sent twice"
+                return 400, "a header was sent twice"
             joined = f"{headers[name]}; " if name in headers else ""
             headers[name] = joined + raw_value.decode("latin-1")
 
@@ -105,14 +111,16 @@ class Guard:
 
         if headers.get("origin") not in self.origins:
             return 403, "the Origin header is not this server"
-        session = read_cookie(headers.get("cookie", ""))
-        given = headers.get(CSRF_HEADER, "")
-        if session is None or not hmac.compare_digest(
-            given.encode(), csrf_token(self.csrf_key, session).encode()
+        given = headers.get(CSRF_HEADER, "").encode()
+        if not any(
+            hmac.compare_digest(given, csrf_token(self.csrf_key, cookie).encode())
+            for cookie in read_cookies(headers.get("cookie", ""))
         ):
             return 403, "the CSRF token is missing or wrong; reload the page"
         if headers.get("content-type", "").split(";")[0].strip() != "application/json":
             return 415, "the body must be JSON"
+        if "transfer-encoding" in headers:  # it overrides the length, so the limit would not hold
+            return 411, "the request has no length"
         length = headers.get("content-length", "")
         if not length.isascii() or not length.isdigit():
             return 411, "the request has no length"

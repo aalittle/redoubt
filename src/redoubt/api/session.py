@@ -30,7 +30,8 @@ def new_cookie(key: bytes, member: UUID | None) -> str:
         "mid": None if member is None else str(member),
         "exp": int(time.time()) + LIFETIME,
     }
-    body = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode()
+    # Without the "=" padding, which would make the cookie library put quotes round the value.
+    body = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip("=")
     return f"{body}.{_sign(key, body)}"
 
 
@@ -47,7 +48,9 @@ def read_session(key: bytes, cookie: str | None) -> Session | None:
     if not hmac.compare_digest(signature.encode(), _sign(key, body).encode()):
         return None
     # Only reached for a cookie we signed, so the shape is ours.
-    payload = cast(dict[str, Any], json.loads(base64.urlsafe_b64decode(body)))
+    payload = cast(
+        dict[str, Any], json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+    )
     if payload["exp"] <= time.time():
         return None
     member = payload["mid"]
