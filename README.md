@@ -16,11 +16,10 @@ Everything below works on a fictional household. It has not been used on a real 
 | Changes that wait for a person | `redoubt proposals`, `approve`, `reject` |
 | Notes about a member, each one approved by them | `redoubt memory` |
 | Model routing and token budgets. The cloud model is off by default, and never sees real data | `redoubt cloud`, `redoubt budget` |
-| An experiment: Python that the model writes, run in a sandbox the Mac's kernel enforces. The sandbox holds; the answers are often wrong or missing | `redoubt ask --agent data_analyst` |
 | The page in your browser. Its profile switcher is not a login ([runbook](docs/runbook.md)) | `redoubt web` |
 | The measurements | `redoubt evals`, and [docs/evals.md](docs/evals.md) |
 
-**Not built, or not shown to work:** the Go sandbox launcher ([ADR 0024](docs/adr/0024-a-python-launcher-for-the-sandbox.md)), a sandbox on Linux, and the small classifier of ADR 0006. The cloud route has been tested only against a stand-in for the API.
+**Not built, or not shown to work:** an agent that uses the sandbox for Python the model writes (the sandbox itself is built and tested, on a Mac only: [ADR 0024](docs/adr/0024-a-python-launcher-for-the-sandbox.md)), the Go launcher for it, and the small classifier of ADR 0006. The cloud route has been tested only against a stand-in for the API.
 
 **Check answers before you rely on them.** The local model alone often writes wrong SQL that looks right. That is why code reads the question first and shows you its reading. [docs/evals.md](docs/evals.md) has the numbers, misses included.
 
