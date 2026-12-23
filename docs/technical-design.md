@@ -702,7 +702,14 @@ Conditions for Step 3, all required, each checked and traced:
 
 ### Categorization is a batch job, not an agent run
 
-**Built so far** (`examples/household_finance/categorize.py`, `kinds.py`): steps 1, 4, 5 and 6 with rules only. The classifier and R7B steps are not built, so what no rule matches is listed for the person instead. Details the steps below leave out:
+**Built so far** (`examples/household_finance/categorize.py`, `model_categories.py`, `kinds.py`): every step but the classifier. Details the steps below leave out:
+
+- `redoubt categorize --model` asks R7B, after the rules. It is a flag because it takes about a minute for a year of data. The page runs rules only.
+- The model gets no tools ([ADR 0023](adr/0023-the-categorizer-has-no-tools.md)). It gets a numbered list as data and replies `number: category`. A line with an unknown category, an unasked number, or a number answered twice is dropped.
+- One store is one question. Words with a digit, such as a branch number, are left out, except the first word.
+- A model's suggestion has no confidence, so `--approve-above` never takes it.
+- A rejected guess is not suggested for that transaction again. Another category may be.
+- Each batch is a run of its own, traced and counted against the caps. Two failed batches, or no model left, stop the job. What was suggested stays.
 
 - Categories start empty. The owner adds their own with `redoubt category add`, through an `add_category` proposal. The name `Income` must be spelled exactly so, because `ask.transactions` leaves that category out of spending.
 - A category can be left out of spending totals with `redoubt category leave-out NAME` (and `count NAME` to undo it) or the form in the web UI, through a `set_category_totals` proposal. Its card shows how much the spending total changes ([ADR 0016](adr/0016-categories-left-out-of-totals.md)).

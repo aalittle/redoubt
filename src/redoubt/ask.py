@@ -15,7 +15,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TextIO
+from typing import Any, TextIO
 from uuid import UUID, uuid4
 
 import redoubt
@@ -112,10 +112,12 @@ def run_question(
     master_key: bytes,
     api: ModelProvider | None = None,
     use_api: bool = False,
+    data: dict[str, Any] | None = None,
 ) -> tuple[RunResult, Path]:
     """Let the agent's model answer, as this member. `conn` is for tokens and proposals. The
     model's SQL never runs on it. `provider` is the local model. `api` is the cloud one, and
-    is used only if `use_api` says the person asked and the router finds that it may be."""
+    is used only if `use_api` says the person asked and the router finds that it may be.
+    `data` makes it a job: see run_agent."""
     run_id = uuid4()
     path = trace_path(root, run_id, now().date())
     tools = {tool.name: tool for tool in pack.tools if tool.name in agent.tools}
@@ -144,6 +146,7 @@ def run_question(
             surface=caller.surface,
             router=router,
             memory=memory,
+            data=data,
             begin=lambda: access.begin(path),
             store=access.store,
             end=access.end,

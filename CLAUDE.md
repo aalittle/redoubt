@@ -60,7 +60,7 @@ uv run redoubt demo-load    # fictional household into an empty database
 uv run redoubt import FILE --account NAME --profile PROFILE [--kind credit]   # one bank CSV into one account
 uv run redoubt category add NAME...     # these two propose; approve them to take effect
 uv run redoubt rule add PATTERN CATEGORY
-uv run redoubt categorize               # suggestions from rules; changes no transaction
+uv run redoubt categorize [--model]     # suggestions from rules, then the local model; changes no transaction
 uv run redoubt suggestions [--approve-above 0.9]
 uv run redoubt correct TXN CATEGORY
 uv run redoubt ask "..." [--as MEMBER]   # --model-sql needs the model in ~/.redoubt/models/

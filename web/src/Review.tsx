@@ -77,7 +77,7 @@ export function Review({
   const sure =
     above.trim() === "" || Number.isNaN(limit)
       ? []
-      : queue.items.filter((i) => i.suggested !== null && (i.confidence ?? 0) >= limit);
+      : queue.items.filter((i) => i.suggested !== null && i.confidence !== null && i.confidence >= limit);
 
   const done = (outcome: Outcome) =>
     outcome.status === "already" ? outcome.message : `Done: ${plural(outcome.changes, "row")} changed.`;
@@ -263,7 +263,7 @@ function GroupRow({
           <span className="quiet">
             {plural(group.items.length, "row")}
             {group.suggested !== null &&
-              ` · suggested by ${first?.source}, confidence ${first?.confidence?.toFixed(2)}`}
+              ` · suggested by ${first?.source}, ${first?.confidence == null ? "no score, so check it" : `confidence ${first.confidence.toFixed(2)}`}`}
           </span>
         </summary>
         <ul className="details">

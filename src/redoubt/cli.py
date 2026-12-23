@@ -147,6 +147,9 @@ def _ask(
     use_api: bool,
 ) -> int:
     agent, pack = choose_agent(discover_packs(), agent_name)
+    if agent.mode != "chat":
+        print(f"error: {agent.name} works on batches and answers no questions", file=sys.stderr)
+        return 1
     if model_sql and pairs:
         print("error: --set corrects the reading; --model-sql skips it. Use one.", file=sys.stderr)
         return 1

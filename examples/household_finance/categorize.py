@@ -62,7 +62,7 @@ class Suggestion:
     description: str
     category: str
     source: str
-    confidence: float
+    confidence: float | None  # none from the model: it has no honest number to give
 
 
 @dataclass(frozen=True)
@@ -73,7 +73,7 @@ class JobResult:
     rejected: int = 0  # every rule that matches was rejected for that transaction earlier
 
 
-def _refused(member: Member, trace_root: Path, why: str) -> CategorizeError:
+def refused(member: Member, trace_root: Path, why: str) -> CategorizeError:
     """Trace a refusal, and return the error for the caller to raise."""
     trace_id = uuid4()
     with TraceWriter(trace_path(trace_root, trace_id, datetime.now(UTC).date()), trace_id) as trace:
@@ -144,7 +144,7 @@ def run_job(conn: Connection, member: Member, trace_root: Path, surface: str = "
     """Suggest a category for every shown transaction that has none. Safe to repeat: suggestions
     still waiting from an earlier job are replaced, and decided ones are kept."""
     if member.role != "owner":
-        raise _refused(member, trace_root, "only an owner may categorize household data")
+        raise refused(member, trace_root, "only an owner may categorize household data")
     job_id = uuid4()
     started = datetime.now(UTC)
     with TraceWriter(trace_path(trace_root, job_id, started.date()), job_id) as trace:
@@ -259,8 +259,10 @@ def set_categories(
 def approve_above(
     conn: Connection, member: Member, trace_root: Path, confidence: float
 ) -> Outcome | None:
-    """Approve every waiting suggestion at or above `confidence`. None if there are none."""
-    chosen = [s for s in pending_suggestions(conn) if s.confidence >= confidence]
+    """Approve every waiting suggestion at or above `confidence`. None if there are none.
+    A model's guess has no confidence, so it is never among them, not even above 0."""
+    scored = [(s, s.confidence) for s in pending_suggestions(conn) if s.confidence is not None]
+    chosen = [s for s, score in scored if score >= confidence]
     if not chosen:
         return None
     items = [{"txn": str(s.txn), "was": None, "category": s.category} for s in chosen]
@@ -337,7 +339,7 @@ def reject_suggestions(
 ) -> int:
     """Drop these transactions' waiting suggestions. Changes no transaction."""
     if member.role != "owner":
-        raise _refused(member, trace_root, "only an owner may reject suggestions")
+        raise refused(member, trace_root, "only an owner may reject suggestions")
     trace_id = uuid4()
     path = trace_path(trace_root, trace_id, datetime.now(UTC).date())
     with (
@@ -470,6 +472,11 @@ def configure_rule(parser: argparse.ArgumentParser) -> None:
 
 def configure_categorize(parser: argparse.ArgumentParser) -> None:
     parser.description = "Suggest categories from your rules. Changes no transaction."
+    parser.add_argument(
+        "--model",
+        action="store_true",
+        help="then ask the local model about what no rule matches (a few seconds for each 20)",
+    )
     _add_member(parser)
 
     def run(conn: Connection, member: Member, args: argparse.Namespace) -> int:
@@ -477,11 +484,36 @@ def configure_categorize(parser: argparse.ArgumentParser) -> None:
         print(f"{result.suggested} suggested by rules, {result.unmatched} matched no rule")
         if result.rejected:
             print(f"{result.rejected} matched only rules you rejected for them")
+        if args.model:
+            _ask_model(conn, member)
         print("Nothing is changed yet. Review with `redoubt suggestions`.")
         print(f"Trace: {result.job_id}")
         return 0
 
     parser.set_defaults(handler=_command(run))
+
+
+def _ask_model(conn: Connection, member: Member) -> None:
+    # Imported here: these import this module, and the model provider is slow to load.
+    from household_finance.model_categories import run_model_job
+    from household_finance.spend import build_pack
+    from redoubt.db.settings import load_settings
+    from redoubt.providers.mlx_local import MlxProvider
+    from redoubt.signing import load_or_create_key
+
+    try:
+        key = load_or_create_key()
+    except (OSError, ValueError) as error:
+        raise CategorizeError(f"cannot use the signing key: {error}") from error
+    job = run_model_job(conn, member, trace_dir(), build_pack(load_settings()), MlxProvider(), key)
+    for notice in job.notices:
+        print(f"Notice: {one_line(notice)}")
+    print(f"{job.suggested} suggested by the local model. Check these: it guesses.")
+    if job.unsure:
+        print(f"{job.unsure} stores it could not place")
+    if job.stopped:
+        print(f"It stopped early: {one_line(job.stopped)}. {job.left} stores are left.")
+    print(f"Trace of the model's job: {job.job_id}")
 
 
 def _confidence(text: str) -> float:
@@ -535,7 +567,7 @@ def _print_suggestions(
             print(f"  {_tidy(s.description)}")
     else:
         for (category, confidence, source, description), count in groups.items():
-            print(f"  {one_line(category)} ({source}, {confidence:.2f})  {count} x", end="")
+            print(f"  {one_line(category)} ({source}, {_score(confidence)})  {count} x", end="")
             print(f"  {_tidy(description)}")
     if unmatched:
         total = sum(count for _, count in unmatched)
@@ -544,6 +576,10 @@ def _print_suggestions(
             print(f"  {count} x  {_tidy(description)}")
         if len(unmatched) > 20:
             print(f"  ... and {len(unmatched) - 20} more descriptions")
+
+
+def _score(confidence: float | None) -> str:
+    return "no score" if confidence is None else f"{confidence:.2f}"
 
 
 def _tidy(text: str) -> str:
