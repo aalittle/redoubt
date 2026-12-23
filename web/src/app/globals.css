@@ -11,6 +11,7 @@
   --line: #d5d9e0;
   --link: #0a4fdb;
   --here: #d9f5e7;
+  --shade: #f3f5f8;
   --hit: #ffe08a;
   --focus: #0a5cff;
 }
@@ -23,6 +24,7 @@
     --line: #3a414b;
     --link: #8db4ff;
     --here: #113d29;
+    --shade: #1e2329;
     --hit: #5c4400;
     --focus: #8db4ff;
   }
@@ -110,11 +112,49 @@ nav button + button::after { content: ""; order: -1; width: 28px; height: 6px; m
 .who label span { color: var(--quiet); font-size: 15px; }
 .plain, main > .note:not(.empty) { margin: 24px clamp(16px, 4vw, 48px); }
 
+/* The three promises. Every state has its own shape: ring with a tick, disc with a number, square
+   with a bar, disc with a cross, and a diamond with a question mark for "can't confirm". */
+.promises { flex: none; border-bottom: 3px solid var(--ink); background: var(--shade); }
+.three { display: grid; grid-template-columns: 1.2fr 1.1fr 1fr; padding: 0 clamp(0px, 2.6vw, 34px); }
+.three button { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 60px; padding: 6px 14px; border: 0; border-left: 2px solid var(--line); border-radius: 0; background: none; font-size: 15px; font-weight: 400; line-height: 1.35; text-align: left; }
+.three button:first-child { border-left-color: transparent; }
+.three button > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.three button > span > * { display: block; }
+.three strong { font-size: 17px; font-weight: 800; }
+.three .brief { display: none; }
+.three button[aria-expanded="true"] { background: var(--ink); color: var(--paper); }
+.three :focus-visible { outline-offset: -5px; }
+.three [aria-expanded="true"]:focus-visible { outline-color: var(--paper); }
+.promises.failed .three { background: repeating-linear-gradient(135deg, var(--paper) 0 12px, var(--shade) 12px 24px); }
+.sign { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border: 3px solid currentColor; border-radius: 50%; font-size: 14px; font-weight: 800; line-height: 1; }
+.sign.waiting { border-color: var(--blue); background: var(--blue); color: #fff; }
+.sign.blocked { border-radius: 6px; }
+.sign.blocked span { width: 14px; height: 5px; background: currentColor; }
+.sign.broken { border-width: 5px; }
+.sign.unknown { width: 23px; height: 23px; margin: 0 3px; border-radius: 3px; transform: rotate(45deg); }
+.sign.unknown span { transform: rotate(-45deg); }
+.cant { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 8px clamp(16px, 3.6vw, 48px); background: #111418; color: #fff; overflow-wrap: anywhere; }
+.cant button { background: #fff; color: #111418; border-color: #fff; }
+.cant button:hover:not(:disabled) { background: #d9f5e7; }
+.cant :focus-visible { outline-color: #9cc0ff; }
+.proof { max-height: 46vh; overflow-y: auto; padding: 16px clamp(16px, 3.6vw, 48px) 18px; border-top: 3px solid var(--ink); background: var(--paper); }
+.proof h2 { font-size: 22px; }
+.proof h2:focus { outline: none; }
+.proof .heading > button { margin-left: auto; }
+.proof .note { margin-top: 0; }
+.columns { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 16px 40px; }
+.limits { display: grid; gap: 10px; align-content: start; font-size: 15px; }
+.found { padding: 0; list-style: none; }
+.found li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; padding: 10px 0; border-top: 2px solid var(--line); overflow-wrap: anywhere; }
+.found li > :first-child { flex: 1 1 240px; min-width: 0; }
+.found li > div > * { display: block; }
+.found li > div > span { font-size: 15px; }
+
 /* Import and Review: bands of colour across the page. */
 .band { padding: 28px max(clamp(16px, 4vw, 48px), calc(50vw - 544px)) 32px; }
 .band > p { margin-bottom: 12px; font-weight: 600; max-width: 780px; }
 .band .heading h2 { font-size: 34px; }
-.amber { min-height: calc(100vh - 71px); background: var(--amber); color: #111418; }
+.amber { min-height: calc(100vh - 134px); background: var(--amber); color: #111418; }
 .amber .quiet, .amber small { color: #111418; }
 .amber .card small, .amber .card .quiet { color: var(--quiet); }
 .amber .field { max-width: 600px; }
@@ -230,6 +270,12 @@ td { font-weight: 600; }
   .who { margin-left: auto; }
   .who label span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .groups > li { grid-template-columns: 1fr; }
+  .three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .three button { gap: 8px; min-height: 54px; padding: 6px 8px; font-size: 14px; }
+  .three strong { font-size: 14px; }
+  .three .long { display: none; }
+  .three .brief { display: block; }
+  .columns { grid-template-columns: 1fr; }
   .run { grid-template-columns: 62px minmax(0, 1fr); }
   .run .ending { grid-column: 2; }
   .line > li { padding-left: 56px; }

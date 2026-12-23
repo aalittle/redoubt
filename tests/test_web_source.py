@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 from typing import get_args
 
-from redoubt.trace import TraceEvent
+from redoubt.trace import Blocked, TraceEvent
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "web"
@@ -95,3 +95,22 @@ def test_every_element_explained_in_the_page_links_to_a_real_heading() -> None:
     union = get_args(TraceEvent)[0]  # TraceEvent is Annotated[A | B | ..., ...]
     types = {event.model_fields["type"].default for event in get_args(union)}
     assert len(types) >= 15 and types <= set(docs)
+
+
+def test_the_strip_explains_each_promise_and_each_kind_of_refusal() -> None:
+    docs = json.loads((WEB / "src" / "docs.json").read_text())
+    assert {f"promise_{name}" for name in ("approval", "cloud", "blocked")} <= set(docs)
+    strip = (WEB / "src" / "Strip.tsx").read_text()
+    table = strip.split("const REFUSED")[1].split("};")[0]
+    kinds = get_args(Blocked.model_fields["what"].annotation)
+    assert set(re.findall(r"^  (\w+):", table, re.MULTILINE)) == set(kinds)
+
+
+def test_the_page_never_claims_that_nothing_left_the_computer() -> None:
+    """Network traffic is not recorded, so nobody could check it."""
+    for path in [*SOURCES, WEB / "src" / "docs.json"]:
+        text = path.read_text().lower().replace("does not say that nothing left", "")
+        assert (
+            re.findall(r"(?:nothing|never|no data)\W+(?:\w+\W+)?(?:left|leaves|leave)\b", text)
+            == []
+        ), path

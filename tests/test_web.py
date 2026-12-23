@@ -27,6 +27,7 @@ from household_finance.spend import build_pack
 from psycopg.rows import TupleRow
 from pydantic import BaseModel, ConfigDict
 from starlette.websockets import WebSocketDisconnect
+from test_promises_page import judge
 
 from redoubt.agents import AgentSpec
 from redoubt.api import app as app_module
@@ -836,6 +837,22 @@ def promises(browser: Browser) -> dict[str, Any]:
     reply = browser.http.get("/api/promises")
     assert reply.status_code == 200, reply.text
     return reply.json()
+
+
+def test_the_page_accepts_the_servers_real_answer(world: World, owner: Browser) -> None:
+    """The page refuses any answer it doesn't know the form of, so the two must agree."""
+    proposal = add_category(world, owner)
+    assert owner.post(f"/api/proposals/{proposal}/approve").status_code == 200
+    add_category(world, owner, "Pets")
+    owner.post("/api/ask", {"question": "q", "corrections": {"nope": "1"}})
+    facts = promises(owner)
+    verdicts = judge({**facts, "member": "me"})  # "me" is who the helper asks for
+    assert [verdicts[name]["state"] for name in ("approval", "cloud", "blocked")] == [
+        "waiting",
+        "fine",
+        "blocked",
+    ]
+    assert facts["member"] == str(world.owner())
 
 
 def details(browser: Browser) -> list[str]:

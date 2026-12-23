@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { get, post, type Answer, type Run } from "./api";
+import { get, post, type Answer, type Run, type Section } from "./api";
 import { asText, Heading, Message, plural, useAction, when } from "./shared";
 import { Trace, type Step } from "./Trace";
 
@@ -23,8 +23,21 @@ const RECENT = 5; // earlier runs shown until asked for the rest
 /** An answer is kept only here, in the page. The trace holds the steps, never the result's rows. */
 type Turn = { run: Run; answer: Answer; changes: number };
 
+/** A run to open at one refusal in it, by the time of that event. `at` tells two requests apart. */
+export type Wanted = { id: string; event: string; at: number };
+
 /** The conversation on the left, and the trace of the open run on the right. */
-export function Talk({ shown, looks, changes }: { shown: boolean; looks: number; changes: number }) {
+export function Talk({
+  shown,
+  looks,
+  changes,
+  wanted,
+}: {
+  shown: boolean;
+  looks: number;
+  changes: number;
+  wanted: Wanted | null;
+}) {
   const [question, setQuestion] = useState("");
   const [runs, setRuns] = useState<Run[]>([]);
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -39,6 +52,7 @@ export function Talk({ shown, looks, changes }: { shown: boolean; looks: number;
   const moveTo = useRef<"open" | "list" | null>(null); // where the keyboard goes after a redraw
   const loaded = useRef(false);
   const { busy, note, act, clear } = useAction();
+  const opening = useAction(); // its own, so that it can't make a running question look finished
 
   const refresh = useCallback(async () => {
     const { runs: latest } = await get<{ runs: Run[] }>("/api/runs");
@@ -73,14 +87,32 @@ export function Talk({ shown, looks, changes }: { shown: boolean; looks: number;
     setOpen(id);
     setStep(null);
   };
+  useEffect(() => {
+    if (!wanted) return;
+    let gone = false;
+    void opening.act(async () => {
+      // It may be older than the list goes back, so read it by itself.
+      const path = `/api/runs/${encodeURIComponent(wanted.id)}`;
+      const run = runFrom(wanted.id, (await get<{ sections: Section[] }>(path)).sections);
+      if (gone) return;
+      setRuns((old) => (old.some((other) => other.id === run.id) ? old : [...old, run]));
+      show(run.id);
+      point("blocked", undefined, wanted.event);
+    });
+    return () => {
+      gone = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wanted]);
   /** Point at one step of the open run. `at` is new each time, so the same link works twice. */
-  const point = (type: string, field?: string) => {
+  const point = (type: string, field?: string, ts?: string) => {
     setPane("trace");
-    setStep({ type, field, at: Date.now() });
+    setStep({ type, field, ts, at: Date.now() });
   };
 
   const ask = (text: string, corrections: Record<string, string>, typed: boolean) =>
     act(async () => {
+      opening.clear();
       setSaid("");
       const at = new Date().toISOString();
       const before = openNow.current;
@@ -163,6 +195,7 @@ export function Talk({ shown, looks, changes }: { shown: boolean; looks: number;
                 <li key={run.id}>
                   <button className="run" 
                     onClick={() => {
+                      opening.clear();
                       clear(); // it was about something else
                       moveTo.current = "open";
                       show(run.id);
@@ -184,7 +217,7 @@ export function Talk({ shown, looks, changes }: { shown: boolean; looks: number;
             void ask(question, {}, true);
           }}
         >
-          <Message note={note} />
+          <Message note={note ?? opening.note} />
           <label>
             <span>Question</span>
             <input
@@ -216,6 +249,24 @@ function inShort({ table }: Answer): string {
   if (!table) return "";
   const only = table.rows.length === 1 && table.columns.length === 1 ? table.rows[0] : undefined;
   return only ? `: ${asText(only[0])}` : `, ${plural(table.rows.length, "row")}`;
+}
+
+/** A run as the list would show it, from its trace. */
+function runFrom(id: string, sections: Section[]): Run {
+  const events = sections[0]?.events ?? [];
+  const start = events[0];
+  const last = events.at(-1);
+  if (start?.type !== "run_start") throw new Error("The trace of that run can’t be read.");
+  const reading = events.find((event) => event.type === "reading");
+  return {
+    id,
+    at: start.ts,
+    agent: String(start.agent),
+    surface: String(start.surface),
+    input: String(start.user_input),
+    stop_reason: last?.type === "run_end" ? String(last.stop_reason) : null,
+    corrections: (reading?.corrections ?? {}) as Record<string, string>,
+  };
 }
 
 const ending = (run: Run) =>
