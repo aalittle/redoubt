@@ -130,6 +130,8 @@ class Registry:
         # Type hints aren't checked at run time, so "API" would otherwise slip past the check below.
         if not set(agent.routing.routes) <= set(get_args(Route)):
             raise RegistryError(f"{where} has unknown routes: {agent.routing.routes}")
+        if "local" not in agent.routing.routes:  # a run must have somewhere to step down to
+            raise RegistryError(f"{where} must allow the local route")
         if agent.mode not in ("chat", "batch"):
             raise RegistryError(f"{where} has unknown mode {agent.mode}")
         if "api" in agent.routing.routes and not pack.supports_synthetic:

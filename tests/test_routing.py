@@ -8,17 +8,18 @@ import json
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import psycopg
 import pytest
-from fakes import FakeProvider, Ran, answer, calls, make_agent, make_pack, make_tools
+from fakes import FakeProvider, Ran, answer, calls, make_agent, make_context, make_pack, make_tools
 from household_finance.spend import build_pack
 from psycopg.rows import TupleRow
 
+import redoubt.cli
 import redoubt.providers.mlx_local
-from redoubt.agents import AgentSpec, PackSpec, RoutingPolicy
+from redoubt.agents import AgentSpec, PackSpec, Registry, RegistryError, RoutingPolicy
 from redoubt.ask import identify, run_question
 from redoubt.cli import main
 from redoubt.db.bootstrap import APP_ROLE
@@ -28,6 +29,7 @@ from redoubt.members import find_member
 from redoubt.messages import SystemMessage, UserMessage
 from redoubt.providers.base import ChatRequest, ModelOutputError, ProviderError, Usage
 from redoubt.providers.cohere_api import MAX_REPLY_BYTES, URL, CohereProvider, api_provider
+from redoubt.routing import Router, usage
 from redoubt.trace import Blocked, BudgetEvent, ErrorEvent, RouteEvent, read_trace
 
 Conn = psycopg.Connection[TupleRow]
@@ -41,6 +43,14 @@ def reply(text: str = "from the cloud", finish: str = "COMPLETE", **message: Any
         "message": {"role": "assistant", "content": [{"type": "text", "text": text}], **message},
         "usage": {"billed_units": {}, "tokens": {"input_tokens": 100, "output_tokens": 20}},
     }
+
+
+BAD_COUNTS: list[dict[str, Any]] = [
+    {},
+    {"input_tokens": -500_000, "output_tokens": 0},
+    {"input_tokens": 1e12, "output_tokens": 0},
+    {"input_tokens": "NaN", "output_tokens": 0},
+]
 
 
 class Cloud:
@@ -261,6 +271,8 @@ def test_from_the_cloud_all_the_way_to_rules(world: World) -> None:
     cloud = Cloud()
     result = world.ask(cloud=cloud)
     assert result.rules_only and cloud.sent == [] and world.local.requests == []
+    assert "Using the local model" not in "".join(result.notices)
+    assert "used up too" in result.notices[-1]
 
 
 def test_it_is_checked_before_every_call_not_once(world: World) -> None:
@@ -308,7 +320,8 @@ def test_every_call_is_in_the_ledger_even_one_that_could_not_be_read(world: Worl
     world.ask(bad, answer(), use_api=False)
     world.ask(late, use_api=False)
     rows = world.admin.execute(
-        "select route, tokens_in, tokens_out, run_id is not null from budget_ledger order by id"
+        "select route, tokens_in, tokens_out, run_id is not null and agent = 'helper'"
+        " from budget_ledger order by id"
     ).fetchall()
     assert rows == [
         ("local", 7, 3, True),
@@ -349,7 +362,9 @@ def test_a_call_that_cannot_be_counted_ends_the_run(world: World) -> None:
         httpx.Response(429, text="slow down"),
         httpx.Response(401, text=f"bad key {KEY}"),
         httpx.Response(302, headers={"location": "https://evil.example/"}),
-        httpx.Response(200, text="not json"),
+        httpx.Response(200, text=f"not json {KEY}"),
+        reply("x", "ERROR"),
+        *[{**reply(), "usage": {"tokens": t}} for t in BAD_COUNTS],
         httpx.Response(200, content=json.dumps(reply()).encode() + b" " * MAX_REPLY_BYTES),
         httpx.ConnectError(f"no route for {KEY}"),
         httpx.ReadTimeout("slow"),
@@ -364,6 +379,8 @@ def test_the_mac_takes_over_once_and_the_key_is_never_shown(world: World, failur
     assert "the request failed" in result.notices[0]
     (error,) = [e for e in world.events if isinstance(e, ErrorEvent)]
     assert error.recoverable
+    # Counted, as a guess or as the server said, and never as less than nothing.
+    assert world.one("select min(tokens_in) from budget_ledger where route = 'api'") > 0
     assert KEY not in "".join(e.model_dump_json() for e in world.events) + str(result)
 
 
@@ -371,6 +388,7 @@ def test_if_the_mac_fails_too_only_rules_are_left(world: World) -> None:
     result = world.ask(ProviderError("out of memory"), cloud=Cloud(httpx.ConnectError("x")))
     assert result.stop_reason == "error" and result.rules_only
     assert [r for r, _ in world.routes()] == ["api", "local", "rules"]
+    assert [e.recoverable for e in world.events if isinstance(e, ErrorEvent)][:2] == [True, False]
 
 
 def test_a_cut_off_reply_is_repaired_once_and_counted(world: World) -> None:
@@ -502,3 +520,72 @@ def test_ask_with_the_cloud_and_no_key_says_so(
     )
     main(["ask", "How much?", "--route", "api", "--as", "ann"])
     assert "COHERE_API_KEY is not set" in capsys.readouterr().out
+
+
+def test_only_route_api_asks_the_cloud(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[bool] = []
+
+    def ran(*_: Any, **kwargs: Any) -> Any:
+        asked.append(kwargs["use_api"])
+        raise OSError("stop here")
+
+    monkeypatch.setattr(redoubt.cli, "run_question", ran)
+    for flags in (["--route", "local"], ["--model-sql"], ["--route", "api"]):
+        main(["ask", "q", *flags, "--as", "ann"])
+    assert asked == [False, False, True]
+
+
+def test_the_month_starts_at_midnight_utc(world: World) -> None:
+    """Whatever time zone the database is in."""
+    member = find_member(world.conn, "ann").id
+    world.spend("api", 5)
+    world.admin.execute(
+        "update budget_ledger set at = date_trunc('month', now() at time zone 'utc')"
+        " at time zone 'utc'"
+    )
+    for zone in ("Pacific/Kiritimati", "Pacific/Pago_Pago"):
+        world.conn.execute(f"set time zone '{zone}'".encode())
+        assert usage(world.conn, member, None, "api")[1].used == 5
+        world.admin.execute("update budget_ledger set at = at - interval '1 second'")
+        assert usage(world.conn, member, None, "api")[1].used == 0
+        world.admin.execute("update budget_ledger set at = at + interval '1 second'")
+
+
+def test_a_warning_is_given_once_a_run(world: World) -> None:
+    world.spend("local", 85_000)
+    echo = ("echo", '{"text": "hi"}')
+    result = world.ask(calls(echo), calls(echo), answer(), use_api=False)
+    assert result.stop_reason == "answered"
+    assert len(result.notices) == 1 and len(world.budgets()) == 1
+
+
+def test_changes_to_caps_are_traced(world: World) -> None:
+    def traces() -> str:
+        return "".join(p.read_text() for p in world.root.glob("*/*.jsonl"))
+
+    main(["budget", "--set", "api", "--month", "7", "--as", "vic"])
+    assert "only an owner may set a cap" in traces()
+    main(["budget", "--set", "api", "--month", "7", "--as", "ann"])
+    assert "set api caps of" in traces()
+
+
+def test_a_provider_must_be_for_its_route(world: World) -> None:
+    with pytest.raises(ValueError, match="wrong route"):
+        Router(
+            world.conn, world.agent, make_context(), cast(Any, None), cast(Any, Cloud().provider)
+        )
+
+
+def test_no_time_left_sends_nothing() -> None:
+    cloud = Cloud()
+    request = ChatRequest(messages=[UserMessage(content="u")], tools=[], timeout_seconds=0)
+    with pytest.raises(ProviderError, match="no time left"):
+        cloud.provider.chat(request)
+    assert cloud.sent == []
+
+
+def test_an_agent_must_be_able_to_step_down() -> None:
+    tools = make_tools(Ran())
+    agent = replace(make_agent(tools), routing=RoutingPolicy(("api",)))
+    with pytest.raises(RegistryError, match="local route"):
+        Registry().add_pack(make_pack(tools, agent, supports_synthetic=True))

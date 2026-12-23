@@ -9,12 +9,49 @@ It finds quotes, not meaning: a paraphrase, a translation or a spelled-out word 
 
 import itertools
 import re
+import unicodedata
 from collections.abc import Mapping, Sequence
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 
 HIDDEN = "[private]"
-_WORD = re.compile(r"\w+")
-_LETTERS = re.compile(r"[^\W\d_]{3}")
+# Japanese, Chinese and Thai put no spaces between words, so there each letter counts as a word.
+_NO_SPACES = "\u0e00-\u0e7f\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff"
+# An underscore joins words in SQL, so it is not part of one.
+_WORD = re.compile(rf"[{_NO_SPACES}]|[^\W_{_NO_SPACES}]+")
+_YEAR = re.compile(r"(19|20)\d\d")
+
+
+class _Word(NamedTuple):
+    text: str
+    start: int  # where it is in the text as it was written
+    end: int
+
+
+def _words(text: str) -> list[_Word]:
+    """The words, without the differences in case and in how Unicode spells the same letter."""
+    plain: list[str] = []
+    places: list[tuple[int, int]] = []  # for each character of `plain`, what it came from
+    start = 0
+    while start < len(text):
+        end = start + 1
+        while end < len(text) and unicodedata.combining(text[end]):  # an accent on its own
+            end += 1
+        letters = unicodedata.normalize("NFKC", text[start:end]).casefold()
+        plain.append(letters)
+        places += [(start, end)] * len(letters)
+        start = end
+    return [
+        _Word(match.group(), places[match.start()][0], places[match.end() - 1][1])
+        for match in _WORD.finditer("".join(plain))
+    ]
+
+
+def _part_of_a_date(first: str, second: str) -> bool:
+    """As in 2026-01 or 10:05. Most dates are nobody's secret, and half the queries hold one."""
+    if not (first.isdecimal() and second.isdecimal()):
+        return False
+    short = [len(number) <= 2 for number in (first, second)]
+    return all(short) or (any(short) and any(_YEAR.fullmatch(number) for number in (first, second)))
 
 
 class PrivateText:
@@ -26,17 +63,16 @@ class PrivateText:
 
     def __init__(self) -> None:
         self._pairs: set[tuple[str, str]] = set()
-        self._words: set[str] = set()
+        self._single: set[str] = set()
 
     def add(self, value: Any) -> None:
         """Remember every string in a JSON-like value, including keys."""
         if isinstance(value, str):
-            words = [match.group().casefold() for match in _WORD.finditer(value)]
+            words = [word.text for word in _words(value)]
             if len(words) == 1 and len(words[0]) >= 3:
-                self._words.add(words[0])
-            # Two bare numbers are most of a date, which is nobody's secret.
+                self._single.add(words[0])
             pairs = itertools.pairwise(words)
-            self._pairs.update(pair for pair in pairs if any(_LETTERS.search(w) for w in pair))
+            self._pairs.update(pair for pair in pairs if not _part_of_a_date(*pair))
         elif isinstance(value, Mapping):
             for key, item in cast(Mapping[Any, Any], value).items():
                 self.add(str(key))
@@ -47,18 +83,19 @@ class PrivateText:
 
     def hide(self, text: str) -> str:
         """The text, with each quote replaced."""
-        matches = list(_WORD.finditer(text))
-        words = [match.group().casefold() for match in matches]
-        quoted = [word in self._words for word in words]
+        if not self._pairs and not self._single:
+            return text
+        words = _words(text)
+        quoted = [word.text in self._single for word in words]
         for index in range(len(words) - 1):
-            if (words[index], words[index + 1]) in self._pairs:
+            if (words[index].text, words[index + 1].text) in self._pairs:
                 quoted[index] = quoted[index + 1] = True
         parts: list[str] = []
         end = 0
-        for index, match in enumerate(matches):
+        for index, word in enumerate(words):
             if not quoted[index]:
                 continue
             if index == 0 or not quoted[index - 1]:
-                parts += [text[end : match.start()], HIDDEN]
-            end = match.end()  # what lies between two quoted words goes too
+                parts += [text[end : word.start], HIDDEN]
+            end = word.end  # what lies between two quoted words goes too
         return "".join([*parts, text[end:]])

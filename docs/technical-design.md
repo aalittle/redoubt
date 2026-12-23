@@ -678,7 +678,7 @@ Context: the model config says 8,192 positions with a 4,096-token sliding window
 
 ### API path
 
-`src/redoubt/providers/cohere_api.py` is the only code that sends data off the computer, and it decides nothing. One HTTPS request for each call, to one fixed address. It follows no redirect, ignores proxies named in the environment, reads at most 1 MB, keeps to the run's time, and never retries. The key is `COHERE_API_KEY`, from `.env` or the environment. No error text, trace or message repeats the key or the reply. **It has only been tested against a fake server.**
+`src/redoubt/providers/cohere_api.py` is the only code that sends data off the computer, and it decides nothing. One HTTPS request for each call, to one fixed address. It follows no redirect, ignores proxies named in the environment, reads at most 1 MB, keeps to the run's time (but a server that drips its headers can overrun it), and never retries. The key is `COHERE_API_KEY`, from `.env` or the environment. No error text, trace or message repeats the key or the reply. **It has only been tested against a fake server.**
 
 ### Routing policy table
 
@@ -950,7 +950,7 @@ Retention: a startup sweep deletes trace directories older than 30 days (configu
 
 - Caps per membership: `session_tokens` and `month_tokens`, separately for `api` and `local`. Defaults: API 20k per session / 200k per month; local 100k per session / no monthly cap.
 - **What a session is.** Each CLI command would otherwise open a new session and reset the session cap. So a session is per membership and per surface, and ends after 30 minutes idle or on `redoubt session end`. A new `redoubt ask` within 30 minutes joins the open session (`src/redoubt/sessions.py`; `session.last_used_at` says when it was last used). Ending a session revokes its tokens. Eval mode uses its own caps so the suite never trips them.
-- Every model call whose token count is known writes a `budget_ledger` row, a reply that could not be read included. `redoubt_app` can add rows and can't change or delete them. A call that can't be counted ends the run. **Known limit:** a cloud request that fails or times out reports no count, so it is not in the ledger.
+- Every model call writes a `budget_ledger` row, a reply that could not be read included. `redoubt_app` can add rows and can't change or delete them. A call that can't be counted ends the run. A cloud request that fails, or whose reply has no sensible count, is counted as a guess from its size. If the ledger can't be written, the run ends.
 - Before each call, the router adds up the ledger for that route. It can't know what the next call will cost, so a run can pass a cap by one call, and two commands at once by one call each.
 - At 80%: `budget` event with `action=warn` and a visible notice, once a run.
 - At 100% of API: degrade to local. At 100% of local: degrade to rules only. Each degrade is a `route` event with reason `degraded:...` and a notice. The same happens when a cloud request fails, or the local model can't run.

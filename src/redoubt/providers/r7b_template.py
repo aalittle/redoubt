@@ -170,7 +170,11 @@ def _parse_action(body: str, call_id_prefix: str, raw: str) -> list[ToolCall]:
     except (json.JSONDecodeError, RecursionError) as exc:
         raise ModelOutputError("bad_action_json", str(exc), raw) from exc
     except ValidationError as exc:
-        raise ModelOutputError("bad_action_shape", str(exc), raw) from exc
+        problems = "; ".join(
+            f"{'.'.join(str(part) for part in e['loc'])}: {e['msg']}"
+            for e in exc.errors(include_input=False, include_url=False)
+        )
+        raise ModelOutputError("bad_action_shape", problems, raw) from exc
     if not parsed:
         raise ModelOutputError("empty_action", "the action block lists no tool calls", raw)
     # JSON escapes can hide a token from the check on the raw text, so look again after decoding.

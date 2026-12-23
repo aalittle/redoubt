@@ -24,4 +24,6 @@ Design section 8 fixed most of memory: typed entries, one copy of the text, row-
 
 - Notes have no effect on the default answer, which has no model in it. The page says so.
 - The row and the log of a deleted note stay, with its type, its dates and a hash. Postgres may keep the old bytes on disk until it cleans up.
+- At the limit of 100 notes, a suggestion stays pending until the member deletes one. A note they typed is dropped, and they are told.
+- If the machine stops between storing a typed note and approving it, the note waits in Review for up to a day.
 - A database error in the middle of saving a note could quote it to the person who typed it. The trace gets only the error's type.
