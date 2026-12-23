@@ -6,7 +6,7 @@ approval card. The harness runs them; nothing else in the pack may write these t
 
 import json
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 from uuid import UUID
@@ -234,7 +234,7 @@ def open_stores(conn: Connection) -> list[OpenStore]:
     return _as_stores(_open_rows(conn), lambda row: (store_name(row[0]).upper(), row[1]))
 
 
-def _shop_names(conn: Connection) -> dict[str, str]:
+def shop_names(conn: Connection) -> dict[str, str]:
     """Each way a store's name is written -> the store. From every transaction, not only the open
     ones, so that giving some a category doesn't change what a store is called."""
     rows = conn.execute("select distinct norm_description from txn").fetchall()
@@ -246,12 +246,15 @@ def _shop_names(conn: Connection) -> dict[str, str]:
     }
 
 
+def shop_of(shops: Mapping[str, str], description: str) -> str:
+    """The store a description belongs to, by the names from shop_names."""
+    return shops.get(store_name(description), description.upper())
+
+
 def open_shops(conn: Connection, shops: dict[str, str] | None = None) -> list[OpenStore]:
     """For suggesting categories: every spelling of a store is one, and its refunds with it."""
-    shop_of = _shop_names(conn) if shops is None else shops
-    found = _as_stores(
-        _open_rows(conn), lambda row: shop_of.get(store_name(row[0]), row[0].upper())
-    )
+    names = shop_names(conn) if shops is None else shops
+    found = _as_stores(_open_rows(conn), lambda row: shop_of(names, row[0]))
     return sorted(found, key=lambda store: (-store.transactions, store.store))
 
 
@@ -263,7 +266,7 @@ def _still_open(
     An import since may have shown that two names are one store. The name in the list then finds
     that store, once. A name that is still a store's own is never taken for another's.
     """
-    shops = _shop_names(conn)
+    shops = shop_names(conn)
     own = set(shops.values())
     waiting = {store.store: store for store in open_shops(conn, shops)}
     found: list[list[OpenStore]] = []

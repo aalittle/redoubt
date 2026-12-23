@@ -28,6 +28,7 @@ from psycopg.rows import TupleRow
 from pydantic import BaseModel, ConfigDict
 from starlette.websockets import WebSocketDisconnect
 from test_promises_page import judge
+from test_review_groups import page
 
 from redoubt.agents import AgentSpec
 from redoubt.api import app as app_module
@@ -441,7 +442,7 @@ def test_a_viewer_can_look_but_change_nothing(world: World, owner: Browser) -> N
         (f"/api/proposals/{proposal}/reject", {}),
         ("/api/queue/refresh", {}),
         ("/api/queue/decide", {"items": [item]}),
-        ("/api/queue/correct", item),
+        ("/api/queue/correct", {"items": [item]}),
         ("/api/queue/reject", {"ids": [txn]}),
         ("/api/forms/category", {"values": {"names": "X"}}),
         ("/api/import", IMPORT),
@@ -742,7 +743,8 @@ def test_a_correction_that_worked_never_reads_as_undone(
     with monkeypatch.context() as patched:
         patched.setattr("household_finance.categorize.propose", full_disk)
         reply = owner.post(
-            "/api/queue/correct", {"id": ids[0], "current": None, "choice": "Groceries"}
+            "/api/queue/correct",
+            {"items": [{"id": ids[0], "current": None, "choice": "Groceries"}]},
         )
     assert reply.status_code == 200 and "no rule was proposed" in reply.json()["message"]
     assert world.value("select count(*) from txn where category_id is not null") == 1
@@ -751,10 +753,12 @@ def test_a_correction_that_worked_never_reads_as_undone(
     world.conn.execute(
         "update txn set norm_description = %s", ("\u03c4\u03b1\u0390\u03b6\u03c9 shop",)
     )
-    reply = owner.post("/api/queue/correct", {"id": ids[1], "current": None, "choice": "Groceries"})
+    items = [{"id": i, "current": None, "choice": "Groceries"} for i in ids[1:]]
+    reply = owner.post("/api/queue/correct", {"items": items})
     assert reply.json()["proposal"]
     owner.post(f"/api/proposals/{reply.json()['proposal']}/approve")
-    assert owner.post("/api/queue/refresh").json()["message"].startswith("1 suggested")
+    world.conn.execute("update txn set category_id = null, category_source = null")
+    assert owner.post("/api/queue/refresh").json()["message"].startswith("3 suggested")
 
 
 def test_rejecting_one_rule_leaves_the_next_one(world: World, owner: Browser) -> None:
@@ -772,6 +776,73 @@ def test_rejecting_one_rule_leaves_the_next_one(world: World, owner: Browser) ->
     assert "rejected_before (2 transactions)" in "".join(
         path.read_text() for path in world.traces.glob("*/*.jsonl")
     )
+
+
+SPELLINGS = b"""\
+2026-12-01\tBRIGHT BASKET #504\t40.00\t\t4500********0000
+2026-12-02\tSQ *BRIGHT BASKET\t2.50\t\t4500********0000
+2026-12-03\tBRIGHTBASKET*133441\t7.25\t\t4500********0000
+2026-12-04\tBRIGHT BASKET #504 REFUND\t\t5.00\t4500********0000
+2026-12-05\tBRIGHT BASKET GAS\t30.00\t\t4500********0000
+"""
+
+
+def test_the_queue_names_each_rows_store_and_a_decision_changes_only_its_rows(
+    world: World, owner: Browser
+) -> None:
+    owner.post("/api/import", {**IMPORT, "data": base64.b64encode(SPELLINGS).decode()})
+    owner.post(f"/api/proposals/{add_category(world, owner, 'Groceries, Odd')}/approve")
+    queue = owner.http.get("/api/queue").json()
+    group = [i for i in queue["items"] if i["group"] == "BRIGHT BASKET"]
+    # Every row keeps its own text, so that a wrong group can be seen.
+    assert {i["label"] for i in group} == {
+        "BRIGHT BASKET #504",
+        "SQ *BRIGHT BASKET",
+        "BRIGHTBASKET*133441",
+        "BRIGHT BASKET #504 REFUND",
+    }
+    assert {i["group"] for i in queue["items"] if i not in group} == {
+        "BRIGHT BASKET GAS",
+        "FRESH MART TORONTO",
+        "<IMG SRC=X ![X](HTTPS://EVIL.EXAMPLE/)",
+    }
+
+    # What the page sends for this group with one row unticked, worked out by the page's own code.
+    (shown,) = [g for g in page(queue["items"], [], "Groceries") if g["name"] == "BRIGHT BASKET"]
+    assert {i["id"] for i in shown["send"]["items"]} == {i["id"] for i in group}
+    off = next(i["id"] for i in group if i["label"].startswith("BRIGHTBASKET"))
+    (shown,) = [g for g in page(queue["items"], [off], "Groceries") if g["name"] == "BRIGHT BASKET"]
+    assert shown["send"]["path"] == "/api/queue/correct"
+    reply = owner.post(shown["send"]["path"], {"items": shown["send"]["items"]})
+    assert reply.json()["changes"] == 3 and reply.json()["proposal"]
+    changed = world.conn.execute("select id::text from txn where category_id is not null")
+    assert {row[0] for row in changed.fetchall()} == {i["id"] for i in group} - {off}
+    # A row that was seen and left out is not given the same category by an exact rule.
+    items = [i for i in queue["items"] if i["label"].startswith("FRESH")]
+    world.conn.execute(
+        "update txn set norm_description = 'FRESH MART' where norm_description like 'FRESH%'"
+    )
+    body = {"id": items[0]["id"], "current": None, "choice": "Groceries"}
+    assert owner.post("/api/queue/correct", {"items": [body]}).json()["proposal"] is None
+    # The one left is still in the same group, though the rest of its store is done.
+    left = [i for i in owner.http.get("/api/queue").json()["items"] if i["id"] == off]
+    assert [i["group"] for i in left] == ["BRIGHT BASKET"]
+
+
+def test_a_correction_is_one_choice_about_rows_that_are_the_same_now(
+    world: World, owner: Browser
+) -> None:
+    owner.post(f"/api/proposals/{add_category(world, owner, 'Groceries, Odd')}/approve")
+    one, two = [i["id"] for i in owner.http.get("/api/queue").json()["items"]][:2]
+    first = {"id": one, "current": None, "choice": "Groceries"}
+    for second in (
+        {"id": two, "current": None, "choice": "Odd"},
+        {"id": two, "current": "Odd", "choice": "Groceries"},
+        first,  # the same row twice
+    ):
+        reply = owner.post("/api/queue/correct", {"items": [first, second]})
+        assert reply.status_code == 400, reply.text
+    assert world.value("select count(*) from txn where category_id is not null") == 0
 
 
 def test_a_decision_carries_what_the_page_showed(world: World, owner: Browser) -> None:
@@ -850,9 +921,9 @@ def test_import_categorize_approve_ask_and_inspect(world: World, owner: Browser)
     again = owner.post("/api/queue/decide", {"items": [item]})  # the page is out of date now
     assert again.status_code == 409 and "another category since" in again.json()["error"]
     fixed = {"id": hostile["id"], "current": None, "choice": "Odd"}
-    corrected = owner.post("/api/queue/correct", fixed).json()
+    corrected = owner.post("/api/queue/correct", {"items": [fixed]}).json()
     assert corrected["changes"] == 1 and corrected["proposal"]
-    stale = owner.post("/api/queue/correct", {**fixed, "choice": "Groceries"})
+    stale = owner.post("/api/queue/correct", {"items": [{**fixed, "choice": "Groceries"}]})
     assert stale.status_code == 409  # current is "Odd" now, not what this page showed
 
     answer = owner.post(
@@ -947,7 +1018,9 @@ def test_every_reply_loses_control_characters(world: World, owner: Browser) -> N
 
 def test_text_loses_its_control_characters(world: World, owner: Browser) -> None:
     world.conn.execute("update txn set norm_description = %s", ("a\x1b[2Jb\u202ec",))
-    assert {i["label"] for i in owner.http.get("/api/queue").json()["items"]} == {"abc"}
+    items = owner.http.get("/api/queue").json()["items"]
+    assert {i["label"] for i in items} == {"abc"}
+    assert not any("\x1b" in i["group"] or "\u202e" in i["group"] for i in items)
 
 
 # --- the built page ---
@@ -1702,7 +1775,7 @@ def test_a_correction_lost_after_the_category_is_saved(
 
         monkeypatch.setattr("household_finance.categorize.approve", then_cut)
     body = {"id": str(txn), "current": None, "choice": "Groceries"}
-    reply = owner.post("/api/queue/correct", body)
+    reply = owner.post("/api/queue/correct", {"items": [body]})
     assert reply.status_code == 200
     assert reply.json()["message"] == (
         "applied, but it is not known whether a rule was proposed: the database connection was lost"

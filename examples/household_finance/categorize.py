@@ -19,7 +19,17 @@ import psycopg
 from psycopg.rows import TupleRow
 
 import redoubt
-from household_finance.kinds import KINDS, MatchKind, fold, matches
+from household_finance.kinds import (
+    KINDS,
+    AddRule,
+    MatchKind,
+    category_ids,
+    fold,
+    matches,
+    shop_names,
+    shop_of,
+)
+from household_finance.stores import name_start
 from redoubt.agents import PackSpec
 from redoubt.approvals import Outcome, ProposalError, approve, create_proposal
 from redoubt.ask import WEEK1_SESSION, one_line, trace_dir
@@ -97,12 +107,7 @@ def _suggest(conn: Connection, job_id: UUID, trace: TraceWriter) -> JobResult:
         # The model's guesses stay, because this job can't make them again. A rule that matches
         # takes a guess's place below.
         conn.execute("delete from category_suggestion where status = 'pending' and source = 'rule'")
-        rules = [
-            Rule(*row)
-            for row in conn.execute(
-                "select id, pattern, match_kind, category_id from rule order by priority, id"
-            ).fetchall()
-        ]
+        rules = _rules(conn)
         # A paired transfer is not spending, so it needs no category.
         rows = conn.execute(
             "select id, norm_description from txn where category_id is null"
@@ -288,11 +293,109 @@ def current_category(conn: Connection, txn: UUID) -> str | None:
 NO_RULE = "no rule was proposed"
 
 
-def _has_exact_rule(conn: Connection, trace_root: Path, pattern: str) -> bool:
+# A rule from one description comes first, then one for a whole store, then those added by hand,
+# at 100. So correcting one odd row still works after its store has a rule.
+ONE_DESCRIPTION, WHOLE_STORE = 50, 75
+# A short word turns up inside others: ESSO is in ESPRESSO. Nor is a short start a store's name:
+# THE #9 BAY starts with THE.
+ENOUGH_LETTERS = 8
+
+
+def _letters(text: str) -> int:
+    return sum(char.isalnum() for char in text)
+
+
+def _rules(conn: Connection) -> list[Rule]:
+    """In the order they are tried."""
+    rows = conn.execute(
+        "select id, pattern, match_kind, category_id from rule order by priority, id"
+    ).fetchall()
+    return [Rule(*row) for row in rows]
+
+
+def rule_for(
+    conn: Connection, txns: Sequence[UUID], category: str, others_left_out: bool = False
+) -> tuple[AddRule, int] | None:
+    """The one rule to propose after these were given `category`, and how many of them it matches.
+
+    A store's descriptions often differ, so an exact rule may match just one of them. A wider rule
+    is better only if it matches more of these, and nothing else: today it may reach no other store,
+    and no row of this one that has another category or was left out. With `others_left_out` the
+    person saw the store's other rows and left them, so an exact rule may not reach those either.
+    None if there is nothing to add.
+    """
+    rows = conn.execute(
+        "select t.id, t.norm_description, c.name from txn t"
+        " left join category c on c.id = t.category_id"
+        " where t.superseded_by is null and t.transfer_pair_id is null"
+    ).fetchall()
+    chosen = set(txns)
+    written = Counter(str(row[1]) for row in rows if row[0] in chosen)
+    rules, category_id = _rules(conn), category_ids(conn)[category]
+    now = {text: first_match(text, rules) for text in written}
+    # What a rule gives this category already needs no other.
+    needed = {
+        text: count
+        for text, count in written.items()
+        if (rule := now[text]) is None or rule.category_id != category_id
+    }
+    shops = shop_names(conn)
+    stores = {shop_of(shops, description) for description in written}
+    barred = {
+        str(row[1])
+        for row in rows
+        if row[0] not in chosen
+        and not (row[2] == category and shop_of(shops, str(row[1])) in stores)
+    }
+    # Most frequent first, then by name, so that the same rows always give the same rule.
+    exact = sorted(needed, key=lambda text: (-needed[text], text))
+    if others_left_out:
+        exact = [text for text in exact if text not in barred]
+    best: tuple[str, MatchKind, int] | None = None
+    best_count = 0
+    if exact:
+        best = (exact[0], "exact", ONE_DESCRIPTION)
+        best_count = needed[exact[0]]
+    # Of two wide rules the older may win, so where one gives another category, a second might do
+    # nothing. An exact one comes first.
+    disputed = any(now[text] is not None for text in needed)
+    if len(stores) == 1 and not disputed:
+        (store,) = stores
+        starts = {name_start(text) for text in written}
+        long_enough = min(ENOUGH_LETTERS, _letters(store))
+        names = {fold(name) for name in starts if _letters(name) >= long_enough} | {fold(store)}
+        kinds: tuple[tuple[MatchKind, int], ...] = (("prefix", 3), ("contains", ENOUGH_LETTERS))
+        # Longest first, and a later one must match more to win: the narrowest that does the job.
+        for name in sorted(names, key=lambda name: (-len(name), name)):
+            for match, at_least in kinds:
+                if _letters(name) < at_least:
+                    continue
+                count = sum(n for text, n in needed.items() if matches(text, name, match))
+                if count > best_count and not any(matches(text, name, match) for text in barred):
+                    best = (name, match, WHOLE_STORE)
+                    best_count = count
+    if best is None or len(fold(best[0])) < 3:
+        return None
+    pattern, match, priority = best
+    rule = AddRule(pattern=pattern, match=match, category=category, priority=priority)
+    if any((r.pattern, r.match) == (rule.pattern, rule.match) for r in rules):
+        return None
+    waiting = conn.execute(
+        "select 1 from proposal where kind = 'add_rule' and status = 'pending'"
+        " and expires_at > now() and payload->>'pattern' = %s and payload->>'match' = %s"
+        " and payload->>'category' = %s",
+        (rule.pattern, rule.match, category),
+    ).fetchone()
+    if waiting:
+        return None
+    return rule, sum(n for text, n in written.items() if matches(text, rule.pattern, rule.match))
+
+
+def _rule_or_trace(
+    conn: Connection, trace_root: Path, txns: Sequence[UUID], category: str, others_left_out: bool
+) -> tuple[AddRule, int] | None:
     try:
-        found = conn.execute(
-            "select 1 from rule where pattern = %s and match_kind = 'exact'", (pattern,)
-        ).fetchone()
+        return rule_for(conn, txns, category, others_left_out)
     except psycopg.Error as error:
         # Nothing has a trace open at this point, and `correct` doesn't let the error go further.
         trace_id = uuid4()
@@ -301,36 +404,40 @@ def _has_exact_rule(conn: Connection, trace_root: Path, pattern: str) -> bool:
             where = "look for a rule like this one"
             trace.emit(ErrorEvent, where=where, message=describe(error), recoverable=True)
         raise
-    return found is not None
 
 
 def correct(
     conn: Connection,
     member: Member,
     trace_root: Path,
-    txn: UUID,
+    txns: Sequence[UUID],
     category: str,
     seen: str | None = None,
+    others_left_out: bool = False,
 ) -> tuple[Outcome, UUID | None]:
-    """Give one transaction the category the person chose, and propose a rule for next time.
-    Returns the outcome, and the rule's proposal if one was made. The caller says which category
-    the person saw (`seen`), so a change made since is not overwritten."""
-    row = conn.execute("select norm_description from txn where id = %s", (txn,)).fetchone()
-    if row is None:
-        raise CategorizeError(f"there is no transaction {txn}")
-    items = [{"txn": str(txn), "was": seen, "category": category}]
+    """Give these transactions the category the person chose, all or none, and propose one rule for
+    next time. Returns the outcome, and the rule's proposal if one was made. The caller says which
+    category the person saw (`seen`), so a change made since is not overwritten. For
+    `others_left_out` see rule_for."""
+    known = conn.execute("select id from txn where id = any(%s)", (list(txns),)).fetchall()
+    missing = set(txns) - {row[0] for row in known}
+    if missing:
+        raise CategorizeError(f"there is no transaction {min(missing)}")
+    items = [{"txn": str(txn), "was": seen, "category": category} for txn in txns]
     outcome = set_categories(conn, member, trace_root, items, "chosen by hand", "correct")
     if outcome.status != "done":
         return outcome, None
     # The category is stored now. Whatever goes wrong with the rule must not read as "nothing
     # was done", so it is added to a message that says the first part worked.
     try:
-        payload = {"pattern": row[0], "match": "exact", "category": category, "priority": 50}
-        pattern = fold(str(row[0]))
-        if len(pattern) < 3 or _has_exact_rule(conn, trace_root, pattern):
+        found = _rule_or_trace(conn, trace_root, txns, category, others_left_out)
+        if found is None:
             return outcome, None
-        why = "one transaction with this exact description was categorized by hand"
-        rule = propose(conn, member, trace_root, "add_rule", payload, why, "correct", 1)
+        rule, count = found
+        why = f"a category was chosen by hand; this matches {count} of the {len(txns)} rows it set"
+        proposal = propose(
+            conn, member, trace_root, "add_rule", rule.model_dump(), why, "correct", 1
+        )
     except psycopg.Error as error:
         # The database's own words stay out. And if it went during the commit, there is a rule.
         unsure = "it is not known whether a rule was proposed" if is_lost(error) else NO_RULE
@@ -339,7 +446,7 @@ def correct(
     except (ProposalError, TraceError) as error:
         what = "its trace can't be written" if isinstance(error, TraceError) else str(error)
         return replace(outcome, message=f"{outcome.message}, but {NO_RULE}: {what}"), None
-    return outcome, rule
+    return outcome, proposal
 
 
 def reject_suggestions(
@@ -623,7 +730,7 @@ def configure_correct(parser: argparse.ArgumentParser) -> None:
 
     def run(conn: Connection, member: Member, args: argparse.Namespace) -> int:
         outcome, rule = correct(
-            conn, member, trace_dir(), args.txn, args.category, current_category(conn, args.txn)
+            conn, member, trace_dir(), [args.txn], args.category, current_category(conn, args.txn)
         )
         code = _report(outcome)
         return code if rule is None else _proposed(rule)

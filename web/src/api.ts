@@ -30,6 +30,7 @@ export type Proposal = {
 };
 export type QueueItem = {
   id: string;
+  group: string;
   label: string;
   detail: string;
   current: string | null;

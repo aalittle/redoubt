@@ -29,7 +29,8 @@ class SurfaceError(Exception):
 @dataclass(frozen=True)
 class QueueItem:
     id: str
-    label: str
+    group: str  # items with the same group are shown and decided together, under this name
+    label: str  # the item's own text, always shown, so that a wrong group can be seen
     detail: str
     current: str | None  # the choice stored now, sent back with a decision so a change is noticed
     suggested: str | None  # None: nothing suggests a choice, so the person has to
@@ -69,9 +70,10 @@ class ReviewQueue(Protocol):
         ...
 
     def correct(
-        self, conn: Connection, member: Member, trace_root: Path, choice: QueueChoice
+        self, conn: Connection, member: Member, trace_root: Path, choices: Sequence[QueueChoice]
     ) -> tuple[Outcome, UUID | None]:
-        """Apply one choice made by hand. May also propose something for next time: its id."""
+        """Apply one choice made by hand to all of these, or to none. May also propose something for
+        next time: its id."""
         ...
 
     def reject(self, conn: Connection, member: Member, trace_root: Path, ids: Sequence[str]) -> int:

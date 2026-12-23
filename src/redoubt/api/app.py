@@ -370,7 +370,12 @@ def create_app(services: Services) -> Guard:
             view = queue_of().view(conn)
         # `id`, `current` and `suggested` come back in a decision, so they are sent as stored.
         items = [
-            {**asdict(i), "label": strip_controls(i.label), "detail": strip_controls(i.detail)}
+            {
+                **asdict(i),
+                "group": strip_controls(i.group),
+                "label": strip_controls(i.label),
+                "detail": strip_controls(i.detail),
+            }
             for i in view.items
         ]
         return {"items": items, "choices": list(view.choices)}
@@ -389,10 +394,11 @@ def create_app(services: Services) -> Guard:
             return _outcome(queue_of().decide(conn, member, services.trace_root, choices))
 
     @app.post("/api/queue/correct")
-    def correct_queue(body: ChoiceBody, request: Request) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+    def correct_queue(body: DecideQueue, request: Request) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+        choices = [item.value() for item in body.items]
         with database() as conn:
             member = member_of(conn, request)
-            outcome, proposal = queue_of().correct(conn, member, services.trace_root, body.value())
+            outcome, proposal = queue_of().correct(conn, member, services.trace_root, choices)
         return _outcome(outcome, proposal=None if proposal is None else str(proposal))
 
     @app.post("/api/queue/reject")
