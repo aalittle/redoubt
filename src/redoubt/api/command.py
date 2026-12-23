@@ -8,7 +8,7 @@ import psycopg
 
 from redoubt.agents import AgentSpec, Registry, RegistryError
 from redoubt.ask import choose_agent, trace_dir
-from redoubt.db.bootstrap import APP_ROLE
+from redoubt.db.command import command_connection
 from redoubt.db.packs import discover_packs
 from redoubt.db.settings import SettingsError, load_settings
 from redoubt.reading import Reader
@@ -35,7 +35,8 @@ def run(args: argparse.Namespace) -> int:
 
     try:
         settings = load_settings()
-        settings.connect(APP_ROLE).close()  # say so now, rather than on the first click
+        with command_connection("web", trace_dir(), saves=False):
+            pass  # say so now, rather than on the first click
         packs = discover_packs()
         registry = Registry()
         surfaces: list[PackSurface] = []

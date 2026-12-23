@@ -353,6 +353,8 @@ class _Run:
             recorded = "ToolError" if tool.sensitive else message
             if exc.blocked is not None:
                 self.trace.emit(Blocked, what=exc.blocked, detail=f"{name}: {recorded}")
+            if exc.outage:
+                self.trace.emit(ErrorEvent, where=name, message=recorded, recoverable=True)
             self.trace.emit(ToolResultEvent, call_id=call.id, ok=False, error=recorded)
             if not tool.sensitive:
                 self.result.outcomes.append(ToolOutcome(name, error=message))

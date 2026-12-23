@@ -367,7 +367,9 @@ def _command(action: Callable[[Connection, Member, argparse.Namespace], int]) ->
 
     def run(args: argparse.Namespace) -> int:
         try:
-            with command_connection(args.command, trace_dir()) as conn:
+            # The list of suggestions only reads, unless it is told to approve some.
+            saves = args.command != "suggestions" or args.approve_above is not None
+            with command_connection(args.command, trace_dir(), saves=saves) as conn:
                 return action(conn, find_member(conn, args.member), args)
         except TraceError as error:
             text = f"cannot write the trace under {trace_dir()}: {error.strerror}"

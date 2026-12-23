@@ -16,6 +16,7 @@ from redoubt.db.settings import load_settings
 from redoubt.trace import ErrorEvent, TraceError, TraceWriter, trace_path
 
 NO_CONNECTION = "could not connect to the database"
+START_IT = "If it isn't running, start it with `docker compose up -d`."
 
 
 class DatabaseUnavailable(psycopg.OperationalError):
@@ -29,34 +30,32 @@ def command_connection(
     """Connect as the app role for `redoubt <command>`. `saves` is False for one that only reads:
     then there is no doubt about what was saved."""
     settings = load_settings()
-    where = f"redoubt {command}"
     try:
         conn = settings.connect(APP_ROLE, autocommit=autocommit)
     except psycopg.OperationalError as error:
-        _record(root, where, NO_CONNECTION)
+        record_failure(root, command, NO_CONNECTION)
         # The driver's own reason is for the person only. It tells a stopped database from a
         # wrong password, and it names the host and role, which the trace has no need for.
-        why = str(error).strip()
-        raise DatabaseUnavailable(
-            f"{NO_CONNECTION}. Is `docker compose up -d` running? ({why})"
-        ) from error
+        why = " ".join(str(error).split())  # it can have several lines
+        raise DatabaseUnavailable(f"{NO_CONNECTION}: {why}. {START_IT}") from error
     try:
         with conn:
             yield conn
     except psycopg.Error as error:
         lost = LOST_WHILE_SAVING if saves else LOST
         if not is_traced(error):
-            _record(root, where, lost if is_lost(error) else describe(error))
+            record_failure(root, command, lost if is_lost(error) else describe(error))
         if is_lost(error):
             raise DatabaseUnavailable(f"{lost}. Check before you try again.") from error
         raise
 
 
-def _record(root: Path, where: str, message: str) -> None:
+def record_failure(root: Path, command: str, message: str) -> None:
+    """An `error` in a trace file of its own."""
     trace_id = uuid4()
     # The person must hear about the database even when the trace can't be written.
     with (
         suppress(TraceError),
         TraceWriter(trace_path(root, trace_id, datetime.now(UTC).date()), trace_id) as trace,
     ):
-        trace.emit(ErrorEvent, where=where, message=message, recoverable=True)
+        trace.emit(ErrorEvent, where=f"redoubt {command}", message=message, recoverable=True)

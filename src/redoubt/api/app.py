@@ -201,8 +201,9 @@ class ServerLog:
             self._open().emit(Notice, text=f"this browser is now {member.id} ({member.role})")
 
     def _open(self) -> TraceWriter:
-        if self._writer is not None and not self._writer.path.exists():
-            # Deleted while open. Writes to it would still succeed, and nobody could read them.
+        if self._writer is not None and not _readable(self._writer.path):
+            # Deleted or closed off while open. Writes would still succeed, and nobody could read
+            # them.
             self._last_lost = datetime.now(UTC)
             self._writer.close()
             self._writer = None
@@ -210,6 +211,13 @@ class ServerLog:
             path = trace_path(self._root, self.id, datetime.now(UTC).date())
             self._writer = TraceWriter(path, self.id)
         return self._writer
+
+
+def _readable(path: Path) -> bool:
+    try:
+        return path.exists()
+    except OSError:  # its folder can't be opened. An error handler asks this, so it must not fail
+        return False
 
 
 def _error(status: int, message: str) -> JSONResponse:

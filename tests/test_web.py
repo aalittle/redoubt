@@ -1794,6 +1794,35 @@ def test_an_unexpected_failure_leaves_its_type_and_nothing_else(
     assert promises(owner)["not_checked"] == 0
 
 
+def test_a_failure_is_still_explained_when_the_trace_folder_is_closed_off(
+    world: World, owner: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_: Any) -> None:
+        raise KeyError
+
+    monkeypatch.setattr("redoubt.api.app.list_pending", broken)
+    owner.http.get("/api/proposals")  # opens the server's log
+    (folder,) = {path.parent for path in world.traces.glob("*/*.jsonl")}
+    folder.chmod(0)
+    try:
+        reply = owner.http.get("/api/proposals")
+    finally:
+        folder.chmod(0o700)
+    assert reply.status_code == 500 and "the server failed" in reply.json()["error"]
+
+
+def test_a_failure_before_an_endpoint_is_found_is_traced(
+    world: World, owner: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_: Any) -> None:
+        raise KeyError("SECRET")
+
+    monkeypatch.setattr("fastapi.routing.APIRoute.matches", broken)
+    assert owner.http.get("/api/proposals").status_code == 500
+    (error,) = errors(world)
+    assert (error.where, error.message) == ("GET", "unexpected KeyError")
+
+
 def test_a_database_that_never_answers_is_given_up_on(
     world: World, owner: Browser, monkeypatch: pytest.MonkeyPatch
 ) -> None:

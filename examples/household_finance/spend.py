@@ -28,6 +28,7 @@ from redoubt.tools import Table, Tool, ToolContext, ToolError, ToolResult
 
 READ_ROLE = "redoubt_ask"
 NO_NAMES = "could not read the names of your categories, accounts and stores"
+CHECK_IT = "Check that the database runs, and its passwords in .env. Then ask again."
 ROWS_TO_MODEL = 50  # as in the spike: enough for a breakdown, small enough for the context
 
 INSTRUCTIONS = """You answer questions about a household's spending by writing one SQL query.
@@ -85,6 +86,11 @@ class AskSpendingArgs(BaseModel):
     sql: str = Field(description="A single SELECT statement", max_length=4000)
 
 
+def _tool_error(error: QueryError) -> ToolError:
+    outage = isinstance(error, QueryUnavailable)
+    return ToolError(str(error), blocked=error.blocked, outage=outage)
+
+
 def _names(settings: DbSettings, sql: str) -> list[str]:
     pool = open_read_pool(settings, READ_ROLE)
     try:
@@ -129,7 +135,7 @@ def make_ask_spending(run_sql: Callable[[str], QueryResult], description: str) -
             result = run_sql(arguments.sql)
         except QueryError as error:
             # The model sees the message once and may fix its SQL (the one-repair rule).
-            raise ToolError(str(error), blocked=error.blocked) from None
+            raise _tool_error(error) from None
         return to_tool_result(arguments.sql, result)
 
     return Tool(
@@ -177,7 +183,7 @@ def build_pack(
         )
         left_out = _names(settings, "select name from ask.categories where not in_totals")
     except QueryUnavailable as error:  # its message is one of our own
-        unavailable = f"{NO_NAMES}: {error}. Check that the database runs, then ask again."
+        unavailable = f"{NO_NAMES}: {error}. {CHECK_IT}"
     except QueryTimedOut:
         unavailable = f"{NO_NAMES}: the database took too long. Try again."
     except QueryError:
@@ -210,6 +216,6 @@ def make_reading_runner(run_sql: Callable[[str], QueryResult]) -> Callable[[str]
         try:
             return to_tool_result(sql, run_sql(sql))
         except QueryError as error:
-            raise ToolError(str(error), blocked=error.blocked) from None
+            raise _tool_error(error) from None
 
     return run
