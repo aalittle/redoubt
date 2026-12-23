@@ -27,7 +27,7 @@ All documentation lives in `docs/`. `docs/README.md` is the index; update it whe
 
 ## Rules that must never break
 
-One piece named below is not built yet: `runner/` (`docs/architecture.md` shows where it fits). Every rule applies now. Until it is built nothing does that job, so do not rely on it.
+Generated Python runs only through `sandbox.py`, on a Mac (ADR 0024). A Go launcher in `runner/` was planned and is not built.
 
 1. **Nothing in `src/redoubt/` imports from `examples/`, and packs don't import each other.** No domain knowledge in the harness. Agents are `AgentSpec`s on top of one pack (ADR 0005). `tests/test_harness_boundary.py` enforces the import rules.
 2. **No implicit writes.** Tools have effect `read`, `propose_write`, or `exec`. A `propose_write` tool returns a proposal; only `approvals.approve()` writes, after a human approves.
