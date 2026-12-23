@@ -43,3 +43,4 @@ Start with the PRD, then the architecture, then the technical design.
 | [0022](adr/0022-the-router-only-steps-down.md) | The router is asked before every call, and only steps down (proposed) |
 | [0023](adr/0023-the-categorizer-has-no-tools.md) | The categorizer has no tools, and its guesses have no score (proposed) |
 | [0024](adr/0024-a-python-launcher-for-the-sandbox.md) | The sandbox's launcher is Python for now, not Go (proposed) |
+| [0025](adr/0025-accept-the-memory-a-huge-error-takes.md) | Accept the memory a huge database error can take (proposed) |
