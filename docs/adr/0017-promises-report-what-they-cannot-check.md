@@ -34,7 +34,7 @@ The numbers also cross members. A refused attempt can concern another member's p
 - An import run from the terminal does not say who ran it, so its refusal is shown with no name. (Changed by ADR 0018: only an owner sees it.)
 - An import writes without an approval, because a person runs it. It is counted apart, as `changes.imports`.
 - While a run is going, the page can't confirm. It can again once the run ends.
-- A run from the terminal does not record who asked, so only an owner sees it counted (#76).
+- A run from the terminal did not record who asked, so only an owner sees it counted. Questions record it since #76. A terminal import still doesn't.
 - Deciding the same proposal twice the same way leaves a `notice`, not a block: what the person asked for has already happened.
 - If a pack is removed, its past decisions are shown only to whoever proposed them.
 - Trace files deleted one by one are not noticed. The harness can't know what is no longer there.

@@ -358,7 +358,7 @@ const LIMITS: Record<Name, string> = {
   approval:
     "Importing a file adds its rows at once, so totals can change. Demo data is loaded at once too, categories included. Suggestions in Review are not counted: they change nothing until you choose. And Redoubt can’t see a change made straight in the database.",
   cloud:
-    "Only questions you may see are counted: your own, and for an owner also those from the terminal. A job, such as an import, is counted only if it used a model. Network traffic is not recorded, so this does not say that nothing left your computer.",
+    "Only questions you may see are counted: your own, and for an owner also those from the terminal that don’t say who asked. A job, such as an import, is counted only if it used a model. Network traffic is not recorded, so this does not say that nothing left your computer.",
   blocked:
-    "Only what Redoubt refused and recorded. It can’t list something it failed to notice. What was refused inside another member’s questions or imports is not shown or counted here, nor, for a viewer, inside those from the terminal.",
+    "Only what Redoubt refused and recorded. It can’t list something it failed to notice. What was refused inside another member’s questions or imports is not shown or counted here, nor, for a viewer, inside those from the terminal that don’t say who ran them.",
 };

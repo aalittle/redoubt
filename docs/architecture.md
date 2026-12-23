@@ -97,8 +97,10 @@ redoubt/
 │   │   └── rules.py               # "no model" provider
 │   ├── routing.py                 # policy table, budget-driven degradation
 │   ├── budget.py
-│   ├── identity.py                # household, user, membership, session
-│   ├── capabilities.py            # token mint / verify
+│   ├── members.py                 # who is acting, and their role
+│   ├── sessions.py                # open, join and end a session
+│   ├── capabilities.py            # token mint / check / renew / revoke
+│   ├── access.py                  # one run's tokens, and storing what it proposes
 │   ├── signing.py                 # per-machine key, derived subkeys
 │   ├── approvals.py               # proposals, approve / reject
 │   ├── memory.py
@@ -161,7 +163,7 @@ A write follows the same path until step 4, where the tool's effect is `propose_
 | Import (Must) | `examples/household_finance/importers/csv.py` |
 | Ask (Must) | `query_isolation.py` + example tool `ask_spending` |
 | Sign-off (Must) | `approvals.py`, `tools.py` (effect = propose_write forces a proposal) |
-| Identity (Must) | `identity.py`, `capabilities.py` |
+| Identity (Must) | `members.py`, `sessions.py`, `capabilities.py`, `access.py` |
 | Memory (Must) | `memory.py` (memory writes are proposals too) |
 | Routing / Budget (Must) | `routing.py`, `budget.py` |
 | Trace (Must) | `trace.py`, `cli/trace.py` |
