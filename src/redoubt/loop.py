@@ -261,6 +261,11 @@ class _Run:
         # With a private tool or memory around, a near-miss name or a cut-off reply may hold
         # private text.
         self.has_sensitive = bool(memory) or any(tool.sensitive for tool in tools.values())
+        # Whether the model has read private text, or written some itself for a private tool.
+        # From then on its prose may repeat it in other words.
+        self.private_seen = bool(memory)
+        for note in memory:
+            trace.private.add(note.text)
         self.stored: list[UUID] = []  # proposals now waiting, whatever happens to the run
         self.tokens_in = 0
         self.tokens_out = 0
@@ -273,13 +278,28 @@ class _Run:
             self.trace.emit(Blocked, what="limit", detail="wall clock limit reached")
             raise _Stop("limit_reached", "the run reached its time limit")
 
+    def traced_prose(self, text: str | None, private: bool = False) -> str | None:
+        return content_hash(text) if text and (private or self.private_seen) else text
+
     def traced_arguments(self, call: ToolCall, tool: AnyTool | None) -> str:
-        private = tool.sensitive if tool else self.has_sensitive
-        return content_hash(call.function.arguments) if private else call.function.arguments
+        text = call.function.arguments
+        if tool.sensitive if tool else self.has_sensitive:
+            return content_hash(text)
+        if not self.private_seen:
+            return text
+        # Decoded, so that a quote written as \u0053ECRET is found when the trace is written.
+        arguments = _parse_arguments(text)
+        return (
+            content_hash(text) if arguments is None else json.dumps(arguments, ensure_ascii=False)
+        )
 
     def emit_tool_call(self, call: ToolCall) -> AnyTool | None:
         tool = self.tools.get(call.function.name)
         self.result.tool_calls += 1
+        if tool is not None and tool.sensitive:
+            self.private_seen = True
+            arguments = _parse_arguments(call.function.arguments)
+            self.trace.private.add(call.function.arguments if arguments is None else arguments)
         self.trace.emit(
             ToolCallEvent,
             call_id=call.id,
@@ -366,6 +386,8 @@ class _Run:
             outcome = tool.run(self.context, arguments)
         except ToolError as exc:
             message = _short(str(exc))
+            if tool.sensitive:
+                self.trace.private.add(message)
             recorded = "ToolError" if tool.sensitive else message
             if exc.blocked is not None:
                 self.trace.emit(Blocked, what=exc.blocked, detail=f"{name}: {recorded}")
@@ -404,6 +426,8 @@ class _Run:
             json.dumps(outcome.data)
         except (TypeError, ValueError) as exc:
             raise ToolContractError(f"tool {tool.name} returned data that isn't JSON") from exc
+        if tool.sensitive:
+            self.trace.private.add(outcome.data)
         message = self.document(call.id, outcome.data, private=tool.sensitive)
         self.trace.emit(
             ToolResultEvent,
@@ -504,8 +528,8 @@ class _Run:
             latency_ms=response.latency_ms,
             temperature=request.temperature,
             seed=request.seed,
-            tool_plan=None if private else reply.tool_plan,
-            raw_output=None if private or not response.raw else response.raw[:RAW_OUTPUT_LIMIT],
+            tool_plan=self.traced_prose(reply.tool_plan, private),
+            raw_output=self.traced_prose((response.raw or "")[:RAW_OUTPUT_LIMIT] or None, private),
         )
         return reply
 
@@ -706,7 +730,8 @@ def run_agent(
     except Exception as exc:  # a harness or handler bug: end the run cleanly, with a record
         result.stop_reason = "error"
         result.error = f"internal error: {type(exc).__name__}"
-        _emit_quietly(trace, where="harness", message=_describe(exc))
+        described = type(exc).__name__ if run.private_seen else _describe(exc)
+        _emit_quietly(trace, where="harness", message=described)
     except BaseException:  # Ctrl-C and friends: record it, then let it through
         result.stop_reason = "error"
         result.error = "interrupted"
@@ -760,7 +785,7 @@ def _finish(run: _Run) -> None:
             RunEnd,
             stop_reason=result.stop_reason,
             error=result.error,
-            answer=result.answer,
+            answer=run.traced_prose(result.answer),
             steps=result.steps,
             tool_calls=result.tool_calls,
             tokens_in=run.tokens_in,

@@ -38,3 +38,4 @@ Start with the PRD, then the architecture, then the technical design.
 | [0017](adr/0017-promises-report-what-they-cannot-check.md) | The three promises report what they could not check (proposed) |
 | [0018](adr/0018-an-import-is-a-run.md) | An import is a run, and a change shows the step that proposed it (proposed) |
 | [0019](adr/0019-a-token-is-for-one-run.md) | A token is for one run, and storing a proposal checks it again (proposed) |
+| [0020](adr/0020-private-text-stays-out-of-traces.md) | After reading private text, prose is hashed and quotes are blanked (proposed) |
