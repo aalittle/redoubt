@@ -5,9 +5,10 @@ can do is put a category name next to a number, and a person approves before any
 """
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -15,7 +16,7 @@ import psycopg
 
 import redoubt
 from household_finance.categorize import CategorizeError, Connection, refused
-from household_finance.stores import store_name
+from household_finance.kinds import OpenStore, open_stores, suggest_for
 from redoubt.agents import AgentSpec, PackSpec
 from redoubt.ask import Caller, identify, run_question
 from redoubt.db.errors import database_errors_traced
@@ -23,6 +24,8 @@ from redoubt.loop import RunResult
 from redoubt.members import Member
 from redoubt.providers.base import ModelProvider
 from redoubt.trace import Notice, RunEnd, RunStart, TraceWriter, trace_path
+
+type Note = Callable[[str], None]  # says in the job's trace what was done with a batch
 
 BATCH = 10
 MAX_FAILURES = 2  # batches; then the model is not doing the job, and more tries won't help
@@ -50,15 +53,6 @@ def categorizer() -> AgentSpec:
     )
 
 
-@dataclass(frozen=True)
-class Item:
-    """One question: every transaction at one store, with money going one way."""
-
-    store: str
-    money: str  # "in" or "out"
-    descriptions: tuple[str, ...]  # as in the table; the branches of one store differ
-
-
 @dataclass
 class ModelResult:
     job_id: UUID
@@ -83,47 +77,14 @@ def parse_answer(answer: str, count: int, categories: Sequence[str]) -> dict[int
     return {n: name for n, name in found.items() if name is not None and 1 <= n <= count}
 
 
-def _open_items(conn: Connection) -> list[Item]:
-    """What still has no category and no suggestion, most frequent first."""
-    rows = conn.execute(
-        "select t.norm_description, case when t.amount_cents > 0 then 'in' else 'out' end"
-        " from txn t where t.category_id is null and t.superseded_by is null"
-        " and t.transfer_pair_id is null and not exists (select 1 from category_suggestion s"
-        "   where s.txn_id = t.id and s.status = 'pending')"
-        " group by 1, 2 order by count(*) desc, 1, 2"
-    ).fetchall()
-    stores: dict[tuple[str, str], list[str]] = {}  # a dict keeps the order things went in
-    for description, money in rows:
-        stores.setdefault((store_name(description).upper(), money), []).append(description)
-    return [Item(store, money, tuple(names)) for (store, money), names in stores.items()]
-
-
-def _store(conn: Connection, job_id: UUID, items: Sequence[Item], answers: dict[int, str]) -> int:
-    """Checked again here: while the model worked, a rule or a person may have been first."""
-    stored = 0
-    for number, category in answers.items():
-        item = items[number - 1]
-        stored += conn.execute(
-            "insert into category_suggestion (txn_id, job_id, category_id, source)"
-            " select t.id, %(job)s, c.id, 'model' from txn t join category c on c.name = %(name)s"
-            " where t.norm_description = any(%(descriptions)s)"
-            " and (t.amount_cents > 0) = %(money_in)s"
-            " and t.category_id is null and t.superseded_by is null"
-            " and t.transfer_pair_id is null and not exists (select 1 from category_suggestion s"
-            "   where s.txn_id = t.id and (s.status = 'pending' or (s.status = 'rejected'"
-            "     and s.source = 'model' and s.category_id = c.id)))",
-            {
-                "job": job_id,
-                "name": category,
-                "descriptions": list(item.descriptions),
-                "money_in": item.money == "in",
-            },
-        ).rowcount
-    return stored
+def _store(
+    conn: Connection, job_id: UUID, items: Sequence[OpenStore], answers: dict[int, str]
+) -> int:
+    return sum(suggest_for(conn, job_id, items[n - 1], name) for n, name in answers.items())
 
 
 def _ask(
-    items: Sequence[Item],
+    items: Sequence[OpenStore],
     categories: Sequence[str],
     pack: PackSpec,
     provider: ModelProvider,
@@ -161,16 +122,66 @@ def run_model_job(
 ) -> ModelResult:
     """Ask the model about everything still open. Each batch is saved as it comes, so stopping
     partway keeps what was done."""
+    categories = [
+        str(row[0]) for row in conn.execute("select name from category order by name").fetchall()
+    ]
+    if member.role == "owner" and not categories:
+        raise CategorizeError(
+            "there are no categories yet; `redoubt category suggest` can suggest some, or add your"
+            " own with `redoubt category add`"
+        )
+
+    def save(
+        job: ModelResult,
+        batch: Sequence[OpenStore],
+        answers: dict[int, str],
+        note: Note,
+    ) -> None:
+        with conn.transaction():
+            # As the rules job does, so that two can't suggest for one transaction.
+            conn.execute("lock table category_suggestion in share row exclusive mode")
+            stored = _store(conn, job.job_id, batch, answers)
+            note(f"{stored} transactions suggested")
+        job.suggested += stored
+
+    what = "ask the local model for category suggestions"
+    return ask_in_batches(
+        conn,
+        member,
+        root,
+        pack,
+        provider,
+        master_key,
+        categories,
+        find=open_stores,
+        what=what,
+        save=save,
+    )
+
+
+def ask_in_batches(
+    conn: Connection,
+    member: Member,
+    root: Path,
+    pack: PackSpec,
+    provider: ModelProvider,
+    master_key: bytes,
+    categories: Sequence[str],
+    *,
+    find: Callable[[Connection], Sequence[OpenStore]],
+    what: str,
+    save: Callable[[ModelResult, Sequence[OpenStore], dict[int, str], Note], None],
+) -> ModelResult:
+    """Ask which of `categories` fits each store that `find` gives.
+
+    `save` gets each batch's usable answers. It must call `note` with what it did, before it
+    commits: what can't be traced must not be kept.
+    """
     if member.role != "owner":
         raise refused(member, root, "only an owner may categorize household data")
     job = ModelResult(uuid4())
     started = datetime.now(UTC)
-    categories = [
-        str(row[0]) for row in conn.execute("select name from category order by name").fetchall()
-    ]
-    if not categories:
-        raise CategorizeError("there are no categories yet; add some with `redoubt category add`")
-    items = _open_items(conn)
+    items = find(conn)
     caller = identify(conn, member, "cli")
     failures = 0
     with TraceWriter(trace_path(root, job.job_id, started.date()), job.job_id) as trace:
@@ -182,13 +193,13 @@ def run_model_job(
             surface="cli",
             agent=AGENT,
             pack=pack.name,
-            user_input="ask the local model for category suggestions",
+            user_input=what,
             harness_version=redoubt.__version__,
             eval_mode=False,
             kind="job",
         )
         try:
-            with database_errors_traced(trace, "ask the model for category suggestions"):
+            with database_errors_traced(trace, what):
                 for start in range(0, len(items), BATCH):
                     batch = items[start : start + BATCH]
                     result = _ask(batch, categories, pack, provider, root, conn, caller, master_key)
@@ -203,22 +214,18 @@ def run_model_job(
                             break
                         continue
                     answers = parse_answer(result.answer or "", len(batch), categories)
-                    with conn.transaction():
-                        # As the rules job does, so that two can't suggest for one transaction.
-                        conn.execute("lock table category_suggestion in share row exclusive mode")
-                        stored = _store(conn, job.job_id, batch, answers)
-                        text = (
-                            f"batch {result.run_id}: {len(answers)} of {len(batch)} stores"
-                            f" answered, {stored} transactions suggested"
-                        )
-                        trace.emit(Notice, text=text)
-                    job.suggested += stored
+                    asked = f"batch {result.run_id}: {len(answers)} of {len(batch)} stores answered"
+                    save(job, batch, answers, partial(_note, trace, asked))
                     job.unsure += len(batch) - len(answers)
         except psycopg.Error:
             _end(trace, started, "error", "the database failed")
             raise
         _end(trace, started, "error" if job.stopped else "suggested", job.stopped)
     return job
+
+
+def _note(trace: TraceWriter, asked: str, done: str) -> None:
+    trace.emit(Notice, text=f"{asked}, {done}")
 
 
 def _end(trace: TraceWriter, started: datetime, stop_reason: str, error: str | None) -> None:

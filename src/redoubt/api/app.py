@@ -409,7 +409,7 @@ def create_app(services: Services) -> Guard:
         path = trace_path(services.trace_root, trace_id, datetime.now(UTC).date())
         with database() as conn:
             member = member_of(conn, request)
-            draft = form.draft(body.values)
+            draft = form.draft(conn, body.values)
             with (
                 TraceWriter(path, trace_id) as trace,
                 database_errors_traced(trace, "propose a change"),
@@ -425,6 +425,14 @@ def create_app(services: Services) -> Guard:
                     source=f"web form: {form.name}",
                     affected_rows=draft.affected_rows,
                 )
+            if draft.replaces is not None:
+                note = f"replaced by {proposal}"
+                old = reject(
+                    conn, services.kinds, draft.replaces, member.id, services.trace_root, note
+                )
+                if old.status not in ("done", "already"):
+                    why = f"the old one is not closed: {old.message}"
+                    raise HTTPException(409, f"the new proposal is waiting, but {why}")
         return {"proposal": str(proposal)}
 
     @app.post("/api/import")

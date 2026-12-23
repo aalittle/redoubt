@@ -5,7 +5,8 @@ approval card. The harness runs them; nothing else in the pack may write these t
 """
 
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -15,13 +16,16 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validat
 
 from household_finance.generator.profiles import format_cents
 from household_finance.importer import normalize
+from household_finance.stores import group_stores, store_name
 from redoubt.agents import MemoryType
 from redoubt.approvals import ApplyContext, ApplyError, Change, ProposalKind
 from redoubt.memory import memory_kind
 
 Connection = psycopg.Connection[TupleRow]
 MatchKind = Literal["exact", "prefix", "contains"]
+SUGGESTED = "add_suggested_categories"
 INCOME = "Income"  # ask.transactions leaves exactly this category out of spending
+CARD_PAYMENTS = "Card payments"
 SHOWN_ON_CARD = 8
 
 
@@ -68,6 +72,29 @@ class AddCategory(BaseModel):
     def no_repeats(self) -> "AddCategory":
         if len({name.lower() for name in self.names}) != len(self.names):
             raise ValueError("a category is listed twice")
+        return self
+
+
+class SuggestedCategory(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: CategoryName
+    stores: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1)
+
+
+class AddSuggestedCategories(BaseModel):
+    """New categories, and which stores a model would put in each. `job` is the model's job."""
+
+    model_config = ConfigDict(extra="forbid")
+    job: UUID
+    categories: list[SuggestedCategory] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def no_repeats(self) -> "AddSuggestedCategories":
+        if len({category.name.lower() for category in self.categories}) != len(self.categories):
+            raise ValueError("a category is listed twice")
+        stores = [store for category in self.categories for store in category.stores]
+        if len(set(stores)) != len(stores):
+            raise ValueError("a store is in two categories")
         return self
 
 
@@ -147,6 +174,134 @@ def apply_add_category(
         ).fetchone()
         assert row is not None
         changes.append(Change("category", str(row[0]), None, {"name": name}))
+    return changes
+
+
+@dataclass(frozen=True)
+class OpenStore:
+    """One store's transactions that still need a category."""
+
+    store: str
+    ways: tuple[str, ...]  # "out", "in", or both
+    descriptions: tuple[str, ...]  # as in the table; the branches of one store differ
+    transactions: int
+    cents_out: int
+    cents_in: int
+
+    @property
+    def money(self) -> str:
+        """What to tell the model: a store you pay is still a store when it gives a refund."""
+        return "out" if "out" in self.ways else "in"
+
+
+OpenRow = tuple[str, str, int, int]  # description, "in" or "out", transactions, cents
+
+
+def _open_rows(conn: Connection) -> list[OpenRow]:
+    """What still has no category and no suggestion, most frequent first."""
+    rows = conn.execute(
+        "select t.norm_description, case when t.amount_cents > 0 then 'in' else 'out' end,"
+        " count(*), sum(t.amount_cents)"
+        " from txn t where t.category_id is null and t.superseded_by is null"
+        " and t.transfer_pair_id is null and not exists (select 1 from category_suggestion s"
+        "   where s.txn_id = t.id and s.status = 'pending')"
+        " group by 1, 2 order by count(*) desc, 1, 2"
+    ).fetchall()
+    return [(str(row[0]), str(row[1]), int(row[2]), int(row[3])) for row in rows]
+
+
+def _as_stores(rows: Sequence[OpenRow], store_of: Callable[[OpenRow], Any]) -> list[OpenStore]:
+    groups: dict[Any, list[OpenRow]] = {}  # a dict keeps the order things went in
+    for row in rows:
+        groups.setdefault(store_of(row), []).append(row)
+    return [
+        OpenStore(
+            key if isinstance(key, str) else key[0],
+            tuple(sorted({way for _, way, _, _ in group})),
+            tuple(sorted({description for description, _, _, _ in group})),
+            sum(count for _, _, count, _ in group),
+            sum(cents for _, way, _, cents in group if way == "out"),
+            sum(cents for _, way, _, cents in group if way == "in"),
+        )
+        for key, group in groups.items()
+    ]
+
+
+def open_stores(conn: Connection) -> list[OpenStore]:
+    """For `categorize --model`: each way a store's name is written, with money in and out apart.
+    The published accuracy was measured on this."""
+    return _as_stores(_open_rows(conn), lambda row: (store_name(row[0]).upper(), row[1]))
+
+
+def _shop_names(conn: Connection) -> dict[str, str]:
+    """Each way a store's name is written -> the store. From every transaction, not only the open
+    ones, so that giving some a category doesn't change what a store is called."""
+    rows = conn.execute("select distinct norm_description from txn").fetchall()
+    spellings = group_stores(str(row[0]) for row in rows).spellings
+    return {
+        store_name(written): store.upper()
+        for store, group in spellings.items()
+        for written in group
+    }
+
+
+def open_shops(conn: Connection) -> list[OpenStore]:
+    """For suggesting categories: every spelling of a store is one, and its refunds with it."""
+    shops = _shop_names(conn)
+    found = _as_stores(_open_rows(conn), lambda row: shops.get(store_name(row[0]), row[0].upper()))
+    return sorted(found, key=lambda store: (-store.transactions, store.store))
+
+
+def _still_open(conn: Connection, payload: AddSuggestedCategories) -> list[list[OpenStore]]:
+    """For each category in the list, its stores that still need one. An import since may have
+    shown that two names are one store. The name in the list then finds that store, once."""
+    shops = _shop_names(conn)
+    waiting = {store.store: store for store in open_shops(conn)}
+    found: list[list[OpenStore]] = []
+    for category in payload.categories:
+        names = [shops.get(name.lower(), name) for name in category.stores]
+        # dict.fromkeys drops repeats and keeps the order; pop makes a store count only once
+        found.append([waiting.pop(name) for name in dict.fromkeys(names) if name in waiting])
+    return found
+
+
+def suggest_for(conn: Connection, job: UUID, store: OpenStore, category: str) -> int:
+    """Put one store's transactions in the review queue. Returns how many. Checked again here:
+    since the model was asked, a rule or a person may have been first."""
+    return conn.execute(
+        "insert into category_suggestion (txn_id, job_id, category_id, source)"
+        " select t.id, %(job)s, c.id, 'model' from txn t join category c on c.name = %(name)s"
+        " where t.norm_description = any(%(descriptions)s)"
+        " and case when t.amount_cents > 0 then 'in' else 'out' end = any(%(ways)s)"
+        " and t.category_id is null and t.superseded_by is null"
+        " and t.transfer_pair_id is null and not exists (select 1 from category_suggestion s"
+        "   where s.txn_id = t.id and (s.status = 'pending' or (s.status = 'rejected'"
+        "     and s.source = 'model' and s.category_id = c.id)))",
+        {
+            "job": job,
+            "name": category,
+            "descriptions": list(store.descriptions),
+            "ways": list(store.ways),
+        },
+    ).rowcount
+
+
+def apply_suggested_categories(
+    conn: Connection, context: ApplyContext, payload: AddSuggestedCategories
+) -> Sequence[Change]:
+    """Add the categories, and put each store's guess in the review queue.
+
+    No transaction gets a category here: the model is often wrong, so each guess waits for a
+    person like any other. Suggestions are a review queue, not household data, so only the new
+    categories are reported as changes.
+    """
+    names = AddCategory(names=[category.name for category in payload.categories])
+    changes = apply_add_category(conn, context, names)
+    # As the jobs do, so that two can't suggest for one transaction.
+    conn.execute("lock table category_suggestion in share row exclusive mode")
+    for category, stores in zip(payload.categories, _still_open(conn, payload), strict=True):
+        for store in stores:
+            suggest_for(conn, payload.job, store, category.name)
     return changes
 
 
@@ -256,6 +411,43 @@ def describe_add_rule(conn: Connection, payload: AddRule) -> list[tuple[str, str
     ]
 
 
+def describe_suggested_categories(
+    conn: Connection, payload: AddSuggestedCategories
+) -> list[tuple[str, str]]:
+    """Counted from the data as it is now, never by the model. Every store is named: a cut list is
+    where a bad guess would hide."""
+    lines: list[tuple[str, str]] = []
+    placed: set[str] = set()
+    for category, stores in zip(payload.categories, _still_open(conn, payload), strict=True):
+        placed.update(store.store for store in stores)
+        count = sum(store.transactions for store in stores)
+        money = [
+            f"{format_cents(abs(cents))} {way}"
+            for way, cents in (
+                ("out", sum(store.cents_out for store in stores)),
+                ("in", sum(store.cents_in for store in stores)),
+            )
+            if cents
+        ]
+        named = "; ".join(store.store for store in stores)  # a store's name can hold a comma
+        text = f"{_count(count, 'transaction')}, {' and '.join(money)}: {named}"
+        lines.append((category.name, text if stores else "nothing is waiting for it any more"))
+    left = [store.store for store in open_shops(conn) if store.store not in placed]
+    if left:
+        text = f"{_count(len(left), 'store')}, left for you to set: {'; '.join(left)}"
+        lines.append(("Not placed", text))
+    lines.append(
+        ("If you approve", "the categories are added, and each store waits in review as a guess")
+    )
+    if any(category.name == CARD_PAYMENTS for category in payload.categories):
+        lines.append(("Then", f"leave {CARD_PAYMENTS} out of totals: paying a card isn't spending"))
+    return lines
+
+
+def _count(number: int, word: str) -> str:
+    return f"{number} {word}{'' if number == 1 else 's'}"
+
+
 def describe_set_category_totals(
     conn: Connection, payload: SetCategoryTotals
 ) -> list[tuple[str, str]]:
@@ -324,6 +516,13 @@ KINDS: dict[str, ProposalKind[Any]] = {
     kind.name: kind
     for kind in (
         ProposalKind("add_category", AddCategory, "household", apply_add_category),
+        ProposalKind(
+            SUGGESTED,
+            AddSuggestedCategories,
+            "household",
+            apply_suggested_categories,
+            describe_suggested_categories,
+        ),
         ProposalKind(
             "set_category_totals",
             SetCategoryTotals,
