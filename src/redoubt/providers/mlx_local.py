@@ -183,5 +183,7 @@ class MlxProvider:
         except ProviderError:
             raise
         except Exception as error:  # Metal out of memory and the like
-            raise ProviderError(f"generation failed: {type(error).__name__}") from None
+            failed = ProviderError(f"generation failed: {type(error).__name__}")
+            failed.usage = Usage(tokens_in=tokens_in, tokens_out=tokens_out)
+            raise failed from None
         return "".join(pieces), tokens_in, tokens_out

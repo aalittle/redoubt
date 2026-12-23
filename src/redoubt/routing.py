@@ -114,6 +114,7 @@ class Router:
         self._api = api
         self._try_api = use_api
         self._reason = "agent_default"
+        self._left_api: str | None = None  # why, until it is known what comes next
         self._route = ""  # the last one traced
         self._warned: set[tuple[str, Scope]] = set()
         self.notices: list[str] = []
@@ -132,8 +133,10 @@ class Router:
                 else:
                     assert self._api is not None  # no provider is the "no_key" refusal
                     return self._go(self._api, "asked_for")
-            if "local" in self._agent.routing.routes and self._has_room("local"):
+            if self._has_room("local"):
+                self._say_left("Using the local model.")
                 return self._go(self._local, self._reason)
+        self._say_left("The local model's budget is used up too.")
         self._only_rules("degraded:local_budget_exhausted")
         return None
 
@@ -214,7 +217,12 @@ class Router:
     def _leave_api(self, reason: str, why: str) -> None:
         self._try_api = False
         self._reason = reason
-        self.notices.append(f"The cloud model is not used: {why}. Using the local model.")
+        self._left_api = f"The cloud model is not used: {why}."
+
+    def _say_left(self, then: str) -> None:
+        if self._left_api is not None:
+            self.notices.append(f"{self._left_api} {then}")
+            self._left_api = None
 
     def _only_rules(self, reason: str) -> None:
         self.rules_only = True
