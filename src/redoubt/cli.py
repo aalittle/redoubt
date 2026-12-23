@@ -1,7 +1,6 @@
 """The `redoubt` command line entry point."""
 
 import argparse
-import logging
 import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -128,8 +127,6 @@ def run_ask_command(
     member_name: str | None = None,
     use_api: bool = False,
 ) -> int:
-    # The pool logs every failed reconnect. One clear error at the end says more than twelve.
-    logging.getLogger("psycopg.pool").setLevel(logging.CRITICAL)
     try:
         # First of all, so that a database that is down is said once, and at once.
         with command_connection("ask", trace_dir(), saves=False) as conn:

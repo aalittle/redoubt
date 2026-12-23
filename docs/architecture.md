@@ -107,7 +107,7 @@ redoubt/
 │   ├── injection.py               # sanitize(), strip_controls(), the scanner
 │   ├── query_isolation.py         # runs SQL as the pack's read role
 │   ├── trace.py                   # trace schema + writer
-│   ├── db/                        # roles, migration runner, pack discovery; pool to come
+│   ├── db/                        # roles, migration runner, pack discovery
 │   │   └── migrations/0001_init.sql ...
 │   ├── cli.py                     # `redoubt` command
 │   └── api/                       # FastAPI app for the web UI

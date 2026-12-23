@@ -2,9 +2,9 @@
 
 Generated SQL is untrusted. The read role's grants are the boundary; everything here keeps the
 harness safe from what that role can still do: run for a long time, return a huge result, or
-change session settings for whoever uses the connection next.
+leave something in the session for the next query to read.
 
-Each call does this, on one pooled connection:
+Each call does this, on a connection of its own:
 
 1. Check the session really is the pack's read role, in a read-only transaction.
 2. Start the timer that cancels from outside at 5 seconds.
@@ -12,7 +12,7 @@ Each call does this, on one pooled connection:
    statements and gives us the column list.
 4. Run a projection that cuts every value on the server, through a server-side cursor, one row
    at a time, until the row limit or the byte budget stops it.
-5. ROLLBACK, then DISCARD ALL. If either fails, or the timer fired, close the connection instead.
+5. ROLLBACK, then close the connection. The next query logs in again.
 
 Values come back as text, whatever their SQL type. ADR 0009 says why.
 
@@ -26,6 +26,7 @@ import os
 import re
 import socket
 import threading
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from itertools import pairwise
@@ -35,7 +36,6 @@ from typing import Literal, Self
 import psycopg
 from psycopg import errors
 from psycopg.rows import TupleRow
-from psycopg_pool import ConnectionPool, PoolTimeout
 
 from redoubt.db.bootstrap import APP_ROLE, MAINT_ROLE, OWNER_ROLE
 from redoubt.db.settings import SUPERUSER, DbSettings
@@ -51,8 +51,8 @@ TIMEOUT_SECONDS = 5.0
 # before the timer starts, quick: some inputs take it time proportional to the length squared.
 MAX_SQL_CHARS = 20_000
 
-# How long a caller waits for the connection. Separate from the timer, which covers only the query.
-POOL_WAIT_SECONDS = 10.0
+# How long a caller waits to log in. Separate from the timer, which covers only the query.
+LOGIN_WAIT_SECONDS = 10.0
 # How long a cancel gets to work before the timer cuts the connection.
 HARD_STOP_GRACE_SECONDS = 1.0
 CURSOR_NAME = "redoubt_generated_sql"
@@ -95,7 +95,7 @@ class QueryTimedOut(QueryError):
 
 
 class QueryUnavailable(QueryError):
-    """No usable connection: the pool timed out or the connection was lost."""
+    """No usable connection: no free slot in time, no server, or a connection lost partway."""
 
 
 class WrongRoleError(Exception):
@@ -123,44 +123,44 @@ class QueryResult:
         return self.row_limit_reached or self.byte_limit_reached or bool(self.cut_values)
 
 
-def open_read_pool(settings: DbSettings, read_role: str) -> ConnectionPool[psycopg.Connection]:
-    """A one-connection pool that logs in as `read_role`.
+@dataclass(frozen=True)
+class ReadLogin:
+    """How to log in as a pack's read role. Each query logs in for itself: see _end_session."""
 
-    One connection on purpose: the read role has a connection limit of 2, and there is one local
-    user. A second concurrent question waits its turn. `check` replaces a connection that died
-    while idle, so the model does not get an error that has nothing to do with its SQL.
-    """
-    return ConnectionPool(
-        min_size=1,
-        max_size=1,
-        open=True,
-        check=ConnectionPool.check_connection,
-        kwargs={
-            "host": settings.host,
-            "port": settings.port,
-            "dbname": settings.database,
-            "user": read_role,
-            "password": settings.password_for(read_role),
-            "client_encoding": "UTF8",  # _fetch_capped relies on this and checks it stays so
-        },
-    )
+    settings: DbSettings
+    read_role: str
+    options: str = ""  # server settings for the session, for tests
+
+    def connect(self) -> psycopg.Connection[TupleRow]:
+        """The read role may hold two connections at once, so a third question waits its turn."""
+        deadline = time.monotonic() + LOGIN_WAIT_SECONDS
+        while True:
+            try:
+                return psycopg.connect(
+                    host=self.settings.host,
+                    port=self.settings.port,
+                    dbname=self.settings.database,
+                    user=self.read_role,
+                    password=self.settings.password_for(self.read_role),
+                    client_encoding="UTF8",  # _fetch_capped relies on this and checks it stays so
+                    connect_timeout=int(LOGIN_WAIT_SECONDS),
+                    options=self.options,
+                )
+            except psycopg.OperationalError as error:
+                # The server gives no code to a login it refuses, so its words are all there is.
+                if "too many connections" not in str(error):
+                    raise QueryUnavailable("could not connect to the database") from None
+                if time.monotonic() > deadline:
+                    raise QueryUnavailable("timed out waiting for a database connection") from None
+            time.sleep(0.05)
 
 
-def run_generated_sql(
-    pool: ConnectionPool[psycopg.Connection[TupleRow]], read_role: str, generated_sql: str
-) -> QueryResult:
+def run_generated_sql(login: ReadLogin, read_role: str, generated_sql: str) -> QueryResult:
     """Run one model-written query as `read_role`. Raises QueryError if there is no result."""
     if read_role in _NEVER_READ_ROLES:
         raise WrongRoleError(f"{read_role} is not a read role")
     statement = _clean_statement(generated_sql)
-
-    # getconn/putconn rather than `with pool.connection()`, because that context manager COMMITs
-    # on a clean exit. This path must have no way to reach a COMMIT, even an empty one.
-    try:
-        conn = pool.getconn(timeout=POOL_WAIT_SECONDS)
-    except PoolTimeout:
-        raise QueryUnavailable("timed out waiting for a database connection") from None
-
+    conn = login.connect()
     timer = _CancelTimer(conn)
     try:
         conn.autocommit = False
@@ -177,12 +177,7 @@ def run_generated_sql(
         # The row arrived in the encoding the same row switched to, before the check could run.
         translated = QueryRejected("the query changed the client encoding", blocked="query")
     finally:
-        # Nested so that even a KeyboardInterrupt during cleanup gives the connection back. With a
-        # pool of one, losing it would hang every later query.
-        try:
-            _end_session(conn, reusable=not timer.fired)
-        finally:
-            pool.putconn(conn)
+        _end_session(conn)
     raise translated from None
 
 
@@ -503,24 +498,17 @@ def _cap_error(message: str) -> str:
     return message[:MAX_ERROR_CHARS] + " [truncated]"
 
 
-def _end_session(conn: psycopg.Connection[TupleRow], *, reusable: bool) -> None:
-    """ROLLBACK, always, then leave the connection clean or close it. Never raises for the DB.
+def _end_session(conn: psycopg.Connection[TupleRow]) -> None:
+    """ROLLBACK, then close. Never raises for the database.
 
-    ROLLBACK undoes `set_config(..., false)` and drops the cursor. DISCARD ALL covers session state
-    a rollback leaves behind. Today we know of nothing generated SQL can create that needs it, so
-    it is a second line of defence. Neither clears
-    everything: the random seed and the names of custom settings survive both (#38). DISCARD ALL
-    cannot run
-    inside a transaction, hence the switch to autocommit. A timed-out connection is closed rather
-    than reused, because a cancel still on its way could hit whichever query runs next.
+    Closed rather than cleaned, because Postgres has no command that cleans everything. After
+    ROLLBACK and DISCARD ALL, a later query could still see the random seed an earlier one set,
+    and the names of settings it made up. Names can spell out text, so one member's private note
+    could have reached another member's run that way (#38). A new login costs a few milliseconds.
     """
     try:
         conn.rollback()
-        if reusable:
-            conn.autocommit = True
-            conn.execute("discard all")
-            conn.autocommit = False
-        else:
-            conn.close()
     except psycopg.Error:
-        conn.close()  # the pool replaces a closed connection
+        pass  # closing ends the transaction too, and never commits it
+    finally:
+        conn.close()
