@@ -31,6 +31,7 @@ from redoubt.tools import Table, Tool, ToolContext, ToolError, ToolResult
 READ_ROLE = "redoubt_ask"
 NO_NAMES = "could not read the names of your categories, accounts and stores"
 CHECK_IT = "Check that the database runs, and its passwords in .env. Then ask again."
+PAGE, MAX_PAGES = 400, 50  # names read at a time, and at most: 20,000
 ROWS_TO_MODEL = 50  # as in the spike: enough for a breakdown, small enough for the context
 
 INSTRUCTIONS = """You answer questions about a household's spending by writing one SQL query.
@@ -94,14 +95,22 @@ def _tool_error(error: QueryError) -> ToolError:
 
 
 def _names(settings: DbSettings, sql: str) -> list[str]:
+    """Every name the query gives, in pages: one query returns at most 500 rows."""
     pool = open_read_pool(settings, READ_ROLE)
+    names: list[str] = []
     try:
-        result = run_generated_sql(pool, READ_ROLE, sql)
+        for page in range(MAX_PAGES):
+            page_sql = f"{sql} limit {PAGE} offset {page * PAGE}"
+            result = run_generated_sql(pool, READ_ROLE, page_sql)
+            names += [row[0] for row in result.rows if row[0] is not None]
+            if result.truncated:  # by its size
+                break
+            if len(result.rows) < PAGE:
+                return names
     finally:
         pool.close()
-    if result.truncated:  # a cut list would hide names; fail and let the caller go without
-        raise QueryError(f"name list cut short: {sql}")
-    return [row[0] for row in result.rows if row[0] is not None]
+    # A cut list would hide names. Fail, and let the caller go without.
+    raise QueryError(f"name list cut short: {sql}")
 
 
 def describe_tool(categories: Sequence[str], accounts: Sequence[str]) -> str:
@@ -206,7 +215,9 @@ def build_pack(
         descriptions = _names(
             settings, "select distinct description from ask.transactions order by 1"
         )
-        left_out = _names(settings, "select name from ask.categories where not in_totals")
+        left_out = _names(
+            settings, "select name from ask.categories where not in_totals order by 1"
+        )
     except QueryUnavailable as error:  # its message is one of our own
         unavailable = f"{NO_NAMES}: {error}. {CHECK_IT}"
     except QueryTimedOut:
