@@ -36,6 +36,7 @@ from typing import TextIO
 import psycopg
 from psycopg.rows import TupleRow
 
+import redoubt
 from household_finance.generator.marker import verify
 from household_finance.generator.profiles import (
     CHEQUING_PROFILE,
@@ -44,11 +45,19 @@ from household_finance.generator.profiles import (
     ImportProfile,
     format_cents,
 )
-from redoubt.ask import trace_dir
-from redoubt.db.errors import database_errors_traced
+from redoubt.ask import WEEK1_MEMBERSHIP, WEEK1_SESSION, trace_dir
+from redoubt.db.errors import LOST_WHILE_SAVING, database_errors_traced, describe, is_lost
 from redoubt.db.settings import SettingsError, load_settings
 from redoubt.signing import load_or_create_key
-from redoubt.trace import Blocked, Notice, TraceError, TraceWriter, trace_path
+from redoubt.trace import (
+    Blocked,
+    Notice,
+    RunEnd,
+    RunStart,
+    TraceError,
+    TraceWriter,
+    trace_path,
+)
 
 APP_ROLE = "redoubt_app"
 MAX_CENTS = 10**12  # numeric(12,2) holds up to 9,999,999,999.99
@@ -712,26 +721,63 @@ def import_data(
     kind: str | None,
     imported_by: str | None = None,
     must_be_first: bool = False,
+    surface: str = "cli",
 ) -> tuple[ImportSummary, list[str]]:
     """One whole file, from bytes to rows, with a trace. Used by the command and the web UI."""
     trace_id = uuid.uuid4()
     path = trace_path(trace_root, trace_id, datetime.now(UTC).date())
     digest = hashlib.sha256(data).hexdigest()
-    with TraceWriter(path, trace_id) as trace, database_errors_traced(trace, "import"):
-        try:
-            summary, notes = _import_data(
-                conn, data, digest, profile_name, account, kind, imported_by, must_be_first
+    started = datetime.now(UTC)
+    with TraceWriter(path, trace_id) as trace:
+        # A run, so that the person who made it can open it. The member is the stand-in for the
+        # terminal, which doesn't say who ran it, and for the first import, before anyone exists.
+        trace.emit(
+            RunStart,
+            session_id=WEEK1_SESSION,
+            membership_id=WEEK1_MEMBERSHIP if imported_by is None else uuid.UUID(imported_by),
+            role="owner",
+            surface=surface,
+            agent="importer",
+            pack="household_finance",
+            user_input="import a bank file",
+            harness_version=redoubt.__version__,
+            eval_mode=False,
+            kind="job",
+        )
+
+        def ended(stop_reason: str, error: str | None = None) -> None:
+            trace.emit(
+                RunEnd,
+                stop_reason=stop_reason,
+                error=error,
+                answer=None,
+                steps=0,
+                tool_calls=0,
+                tokens_in=0,
+                tokens_out=0,
+                latency_ms=int((datetime.now(UTC) - started).total_seconds() * 1000),
             )
+
+        try:
+            with database_errors_traced(trace, "import"):
+                summary, notes = _import_data(
+                    conn, data, digest, profile_name, account, kind, imported_by, must_be_first
+                )
+        except psycopg.Error as error:
+            ended("error", LOST_WHILE_SAVING if is_lost(error) else describe(error))
+            raise
         except ImportFileError:  # its message can quote the file, so it stays out of the trace
             by = None if imported_by is None else uuid.UUID(imported_by)
             # The command stops reading an oversized file, so what we have is not its hash.
             too_large = len(data) > MAX_FILE_BYTES
             which = "a file over the size limit" if too_large else f"file {digest}"
             trace.emit(Blocked, what="import", detail=f"import refused, {which}", by=by)
+            ended("refused", "the file was refused")
             raise
         who = imported_by or "the household's first owner"
         added = f"{summary.rows_added} of {summary.rows_seen} rows"
         trace.emit(Notice, text=f"imported {added} from file {digest} as {who}")
+        ended("imported")
     return summary, notes
 
 

@@ -6,7 +6,7 @@ import { Import } from "../Import";
 import { Review } from "../Review";
 import { Info, Message, useAction } from "../shared";
 import { Strip } from "../Strip";
-import { Talk } from "../Talk";
+import { Talk, type Wanted } from "../Talk";
 
 const SCREENS = ["Ask", "Import", "Review"] as const;
 type Screen = (typeof SCREENS)[number];
@@ -18,7 +18,7 @@ export default function Page() {
   const [switches, setSwitches] = useState(0);
   const [changes, setChanges] = useState(0); // times something here may have changed the data
   const [looks, setLooks] = useState(0); // times the person came back to this window
-  const [wanted, setWanted] = useState<{ id: string; at: number } | null>(null); // a run to open
+  const [wanted, setWanted] = useState<Wanted | null>(null); // a run or change to open
   const { busy, note, act } = useAction();
 
   const load = useCallback(async () => {
@@ -64,6 +64,10 @@ export default function Page() {
   const reload = () => {
     setChanges((n) => n + 1);
     void act(load);
+  };
+  const openSteps = (id: string, change?: string) => {
+    setScreen("Ask");
+    setWanted({ id, change, at: Date.now() });
   };
   const member = session?.member ?? null;
   const first = session?.members.length === 0;
@@ -118,10 +122,7 @@ export default function Page() {
         }
         looks={looks}
         onReview={() => setScreen("Review")}
-        onRun={(id) => {
-          setScreen("Ask");
-          setWanted({ id, at: Date.now() });
-        }}
+        onRun={openSteps}
       />
       {/* The key makes each screen start again after a switch, so nothing of the last member stays.
           It has the member too, because another tab can switch the profile for this one. */}
@@ -135,7 +136,7 @@ export default function Page() {
             <Talk shown={screen === "Ask"} looks={looks} changes={changes} wanted={wanted} />
           </div>
         )}
-        {pack && member && screen === "Review" && <Review pack={pack} owner={owner} onChanged={reload} />}
+        {pack && member && screen === "Review" && <Review pack={pack} owner={owner} onChanged={reload} onSteps={openSteps} />}
         {pack?.importer && screen === "Import" && (
           <Import importer={pack.importer} first={first ?? false} owner={owner || (first ?? false)} onChanged={reload} />
         )}

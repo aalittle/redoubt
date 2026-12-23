@@ -313,6 +313,12 @@ def visible_proposal(conn: Connection, kinds: Kinds, proposal_id: UUID, member: 
     return row[1] == member or (kind is not None and kind.scope == "household")
 
 
+def proposed_at(conn: Connection, proposal_id: UUID) -> datetime | None:
+    """When a proposal was stored. Says nothing about who may know it: ask `visible_proposal`."""
+    row = conn.execute("select created_at from proposal where id = %s", (proposal_id,)).fetchone()
+    return None if row is None else row[0]
+
+
 def _summary(
     conn: Connection, kind: ProposalKind[Any] | None, payload: dict[str, Any]
 ) -> tuple[tuple[str, str], ...]:

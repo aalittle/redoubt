@@ -201,6 +201,7 @@ class CsvImporter:
                 kind=None if kind == NEW_ACCOUNT else kind,
                 imported_by=None if member is None else str(member.id),
                 must_be_first=member is None,
+                surface="web",
             )
         except ImportFileError as error:
             raise SurfaceError(str(error)) from None

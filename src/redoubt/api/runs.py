@@ -6,12 +6,12 @@ sees runs from the CLI, which does not record who asked.
 """
 
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 from uuid import UUID
 
-from redoubt.approvals import Connection, Kinds, visible_proposal
+from redoubt.approvals import Connection, Kinds, proposed_at, visible_proposal
 from redoubt.ask import WEEK1_MEMBERSHIP, find_decision_traces, find_trace
 from redoubt.injection import strip_controls_value
 from redoubt.members import Member
@@ -71,12 +71,44 @@ def list_runs(root: Path, member: Member) -> list[dict[str, Any]]:
             "stop_reason": last.stop_reason if last.type == "run_end" else None,
             # Asking the same words again without these would give another answer.
             "corrections": _corrections(events),
+            "kind": start.kind,
+            "corrects": None if start.corrects is None else str(start.corrects),
         }
         found.append((start.ts, summary))
         if len(found) == LISTED:
             break
     found.sort(key=lambda pair: pair[0], reverse=True)
     return cast(list[dict[str, Any]], strip_controls_value([summary for _, summary in found]))
+
+
+def may_open(root: Path, member: Member, run_id: UUID) -> bool:
+    path = find_trace(root, str(run_id))
+    events = [] if path is None else _read(path)
+    return bool(events) and isinstance(events[0], RunStart) and may_see(events[0], member)
+
+
+def _find_proposing(root: Path, proposal_id: UUID, at: datetime) -> list[TraceEvent]:
+    """The trace in which a person's proposal was made. Its file is named after itself, not after
+    the proposal, so look inside each file of that day. Folders are named by the UTC date when the
+    file was opened, which can be just before midnight for a proposal stored just after."""
+    wanted = str(proposal_id).encode()
+    day = at.astimezone(UTC).date()
+    for folder in (root / day.isoformat(), root / (day - timedelta(days=1)).isoformat()):
+        for path in folder.glob("*.jsonl"):
+            if path.name.startswith("approval-"):  # those are the decisions
+                continue
+            try:
+                if wanted not in path.read_bytes():
+                    continue
+            except OSError:
+                continue
+            events = _read(path)
+            # A run is someone's own. It is opened as a run, by whoever may see it.
+            if events and isinstance(events[0], RunStart):
+                continue
+            if any(isinstance(e, ProposalEvent) and e.proposal_id == proposal_id for e in events):
+                return events
+    return []
 
 
 def show_run(
@@ -95,6 +127,10 @@ def show_run(
         proposals = [event.proposal_id for event in events if isinstance(event, ProposalEvent)]
     elif visible_proposal(conn, kinds, run_id, member.id):
         proposals = [run_id]
+        at = proposed_at(conn, run_id)
+        proposing = [] if at is None else _find_proposing(root, run_id, at)
+        # Said even when it can't be found, so that a missing step does not look like none.
+        sections.append(_section("Change proposed", proposing))
     else:
         return None
     for proposal in proposals:

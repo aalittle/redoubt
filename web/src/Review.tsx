@@ -27,7 +27,17 @@ const stored = (payload: Proposal["payload"]): [string, string][] =>
 const choices = (items: QueueItem[], choice: (item: QueueItem) => string) =>
   items.map((item) => ({ id: item.id, current: item.current, choice: choice(item) }));
 
-export function Review({ pack, owner, onChanged }: { pack: Pack; owner: boolean; onChanged: () => void }) {
+export function Review({
+  pack,
+  owner,
+  onChanged,
+  onSteps,
+}: {
+  pack: Pack;
+  owner: boolean;
+  onChanged: () => void;
+  onSteps: (id: string, change: string) => void;
+}) {
   const [proposals, setProposals] = useState<Proposal[]>([]);
   const [queue, setQueue] = useState<Queue>({ items: [], choices: [] });
   const [shown, setShown] = useState(PAGE);

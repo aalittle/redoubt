@@ -30,6 +30,7 @@ const TITLES: Record<string, string> = {
 
 function title(event: TraceEvent): string {
   if (event.type === "tool_result" && !event.ok) return "The tool failed";
+  if (event.type === "run_start" && event.kind === "job") return "Job started";
   if (event.type === "run_start" && event.surface !== "web" && event.surface !== "cli") return "Run started";
   return TITLES[event.type] ?? event.type.replaceAll("_", " ");
 }

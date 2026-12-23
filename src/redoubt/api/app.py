@@ -28,7 +28,7 @@ from starlette.exceptions import HTTPException
 from redoubt.agents import AgentSpec
 from redoubt.api.guard import COOKIE, Guard, csrf_token, policy, read_cookies
 from redoubt.api.promises import NO_MORE, report, start_of_today
-from redoubt.api.runs import list_runs, show_run
+from redoubt.api.runs import list_runs, may_open, show_run
 from redoubt.api.session import LIFETIME, Session, new_cookie, read_session
 from redoubt.api.static import StaticFile
 from redoubt.approvals import (
@@ -129,6 +129,7 @@ class ImportBody(_Body):
 class AskBody(_Body):
     question: Text = Field(min_length=1, max_length=2000)
     corrections: dict[Text, Text] = Field(default_factory=dict[str, str])
+    corrects: UUID | None = None  # the run these corrections are for
 
 
 class _NoDatabase(Exception):
@@ -420,11 +421,20 @@ def create_app(services: Services) -> Guard:
     def ask(body: AskBody, request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         with database() as conn:
             member = member_of(conn, request)
+        # The same words for "no such run" and "not yours", as when opening one.
+        if body.corrects is not None and not may_open(services.trace_root, member, body.corrects):
+            raise HTTPException(404, "the question you are correcting has no trace; ask it again")
         agent, reader = services.asker()
         caller = Caller(membership_id=member.id, role=member.role, surface="web")
         pairs = [f"{name}={value}" for name, value in body.corrections.items()]
         outcome, _ = run_reading(
-            body.question, agent, reader, pairs, services.trace_root, caller=caller
+            body.question,
+            agent,
+            reader,
+            pairs,
+            services.trace_root,
+            caller=caller,
+            corrects=body.corrects,
         )
         return _answer(outcome, reader.fields())
 

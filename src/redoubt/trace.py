@@ -71,6 +71,10 @@ class RunStart(_Event):
     user_input: str
     harness_version: str
     eval_mode: bool
+    # A job, such as an import, is started by a button or a command. `user_input` then says what it
+    # is, and is not something to ask again. The default is what older traces mean.
+    kind: Literal["question", "job"] = "question"
+    corrects: UUID | None = None  # the run this one asks again, with something put right
 
 
 class RouteEvent(_Event):

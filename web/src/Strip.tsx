@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { afterPost, get } from "./api";
 import { CANT, factsFrom, judge, NAMES, type Facts, type Name, type Verdict } from "./promises";
-import { Info, plural, when } from "./shared";
+import { Info, plural, sentence, when } from "./shared";
 
 const SAID: Record<Name, { long: string; short: string }> = {
   approval: { long: "No category or rule changes without approval", short: "Approval" },
@@ -30,7 +30,7 @@ export function Strip({
 }: {
   idle: string | null;
   looks: number;
-  onRun: (id: string) => void;
+  onRun: (id: string, change?: string) => void;
   onReview: () => void;
 }) {
   const [facts, setFacts] = useState<Facts | null>(null);
@@ -165,10 +165,10 @@ export function Strip({
                 checking={checking}
                 at={at}
                 onReview={onReview}
-                onRun={(id) => {
+                onRun={(id, change) => {
                   // On a narrow screen the proof would cover the steps it leads to.
                   if (window.matchMedia("(max-width: 899px)").matches) setOpen(null);
-                  onRun(id);
+                  onRun(id, change);
                 }}
               />
             ) : (
@@ -209,7 +209,7 @@ function Proof({
   verdict: Verdict;
   checking: boolean;
   at: Date | null;
-  onRun: (id: string) => void;
+  onRun: (id: string, change?: string) => void;
   onReview: () => void;
 }) {
   const { changes, runs, blocks } = facts;
@@ -241,6 +241,9 @@ function Proof({
                   </span>
                 </div>
                 <span>{plural(item.changes, "row")} written</span>
+                <button className="small" onClick={() => onRun(item.id, sentence(item.kind))}>
+                  Show the steps
+                </button>
               </li>
             ))}
             {changes.waiting + changes.decided_total === 0 && <li>Nothing waiting, and nothing decided today.</li>}
@@ -319,9 +322,4 @@ const LIMITS: Record<Name, string> = {
     "Only your own runs are counted. Network traffic is not recorded, so this does not say that nothing left your computer.",
   blocked:
     "Only what Redoubt refused and recorded. It can’t list something it failed to notice. For another member’s private data, you see less.",
-};
-
-const sentence = (text: string) => {
-  const words = text.replaceAll("_", " ");
-  return words.charAt(0).toUpperCase() + words.slice(1);
 };

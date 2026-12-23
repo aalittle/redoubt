@@ -160,6 +160,7 @@ def run_job(conn: Connection, member: Member, trace_root: Path, surface: str = "
             user_input="look for category suggestions",
             harness_version=redoubt.__version__,
             eval_mode=False,
+            kind="job",
         )
 
         def ended(stop_reason: str, error: str | None = None) -> None:

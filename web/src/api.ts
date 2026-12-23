@@ -55,6 +55,8 @@ export type Run = {
   input: string;
   stop_reason: string | null;
   corrections: Record<string, string>;
+  kind: "question" | "job" | "change"; // a change is not in the server's list: it is not a run
+  corrects: string | null;
 };
 export type TraceEvent = { type: string; seq: number; ts: string } & Record<string, unknown>;
 export type Section = { title: string; events: TraceEvent[] };
