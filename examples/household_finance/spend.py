@@ -230,26 +230,43 @@ def transactions_csv(settings: DbSettings) -> bytes:
 ANALYST = """You answer questions that need more than a total, by writing one short Python program.
 Today's date is {today}.
 - Call the analyze tool once, with a program that prints the answer.
-- SNAPSHOT is the path of a CSV file of the transactions. Its columns are posted_on (2026-08-31),
-  month (2026-08), description, category, account, spend, amount, status and is_transfer (t or f).
+- The variable rows is ready to use: a list with one dict for each transaction. Read no file.
+- Its keys are posted_on (already a datetime.date), month ('2026-08'), description,
+  category, account, spend and amount (numbers), status ('posted' or 'pending') and is_transfer (True or False).
 - spend is positive for purchases, negative for refunds, and 0 for income and transfers.
-- Use only Python's standard library: csv, statistics, datetime, collections, decimal.
+- Use only Python's standard library, such as statistics and collections.
 - Then say what the program printed. Never work a number out yourself.
 
 Example:
 What was my median grocery purchase?
-import csv, statistics
-rows = csv.DictReader(open(SNAPSHOT))
-print(statistics.median(float(r["spend"]) for r in rows
-    if r["category"] == "Groceries" and float(r["spend"]) > 0))"""
+import statistics
+print(statistics.median(r["spend"] for r in rows
+    if r["category"] == "Groceries" and r["spend"] > 0))"""
+
+# Decimal, not float: 0.1 + 0.2 must be 0.3 when it is money.
+PRELUDE = """
+import csv as _csv, datetime as _datetime, decimal as _decimal
+with open(SNAPSHOT, newline="") as _file:
+    rows = [
+        {
+            **r,
+            "posted_on": _datetime.date.fromisoformat(r["posted_on"]),
+            "spend": _decimal.Decimal(r["spend"]),
+            "amount": _decimal.Decimal(r["amount"]),
+            "is_transfer": r["is_transfer"] in ("t", "true"),
+        }
+        for r in _csv.DictReader(_file)
+    ]
+"""
 
 
 def analyze_tool(snapshot: Callable[[], bytes]) -> Tool[Any]:
     return code_tool(
         "analyze",
-        "Run a Python program on the transactions and return what it prints. It can read only the"
-        " file at SNAPSHOT. It has no network, can't write files, and can't start programs.",
+        "Run a Python program on the transactions and return what it prints. They are"
+        " in the variable rows. It has no network, can't write files, and can't start programs.",
         lambda _: snapshot(),
+        prelude=PRELUDE,
     )
 
 
@@ -257,7 +274,7 @@ def data_analyst(today: date) -> AgentSpec:
     return AgentSpec(
         name="data_analyst",
         pack="household_finance",
-        description="Answers with a small program it writes, run in a sandbox. Not measured yet.",
+        description="Experimental: writes a small program and runs it in a sandbox. Often wrong.",
         instructions=ANALYST.format(today=today.isoformat()),
         tools=frozenset({"analyze"}),
         temperature=0.0,
