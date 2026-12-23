@@ -6,7 +6,7 @@ import { Import } from "../Import";
 import { Review } from "../Review";
 import { Info, Message, useAction } from "../shared";
 import { Strip } from "../Strip";
-import { Talk, type Wanted } from "../Talk";
+import { Talk, type Target, type Wanted } from "../Talk";
 
 const SCREENS = ["Ask", "Import", "Review"] as const;
 type Screen = (typeof SCREENS)[number];
@@ -18,7 +18,7 @@ export default function Page() {
   const [switches, setSwitches] = useState(0);
   const [changes, setChanges] = useState(0); // times something here may have changed the data
   const [looks, setLooks] = useState(0); // times the person came back to this window
-  const [wanted, setWanted] = useState<Wanted | null>(null); // a run or change to open
+  const [wanted, setWanted] = useState<(Wanted & { member: string }) | null>(null); // to open
   const { busy, note, act } = useAction();
 
   const load = useCallback(async () => {
@@ -43,7 +43,6 @@ export default function Page() {
         // Even when it failed: the switch may have happened and only the reply been lost. If the
         // server can't say who this is now, show nobody rather than the old name.
         setSwitches((n) => n + 1);
-        setWanted(null); // it was the last member's
         await load().catch((error: unknown) => {
           setSession(null);
           throw error;
@@ -65,11 +64,12 @@ export default function Page() {
     setChanges((n) => n + 1);
     void act(load);
   };
-  const openSteps = (id: string, change?: string) => {
-    setScreen("Ask");
-    setWanted({ id, change, at: Date.now() });
-  };
   const member = session?.member ?? null;
+  const openSteps = (target: Target) => {
+    if (!member) return;
+    setScreen("Ask");
+    setWanted({ ...target, at: Date.now(), member: member.id });
+  };
   const first = session?.members.length === 0;
   const owner = member?.role === "owner";
   return (
@@ -123,6 +123,8 @@ export default function Page() {
         looks={looks}
         onReview={() => setScreen("Review")}
         onRun={openSteps}
+        member={member?.id ?? null}
+        onLost={() => void load().then(() => setLooks((n) => n + 1), () => undefined)}
       />
       {/* The key makes each screen start again after a switch, so nothing of the last member stays.
           It has the member too, because another tab can switch the profile for this one. */}
@@ -133,7 +135,7 @@ export default function Page() {
             another screen. */}
         {pack && member && (
           <div className="screen" hidden={screen !== "Ask"}>
-            <Talk shown={screen === "Ask"} looks={looks} changes={changes} wanted={wanted} />
+            <Talk shown={screen === "Ask"} looks={looks} changes={changes} wanted={wanted?.member === member.id ? wanted : null} />
           </div>
         )}
         {pack && member && screen === "Review" && <Review pack={pack} owner={owner} onChanged={reload} onSteps={openSteps} />}

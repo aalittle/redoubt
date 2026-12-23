@@ -61,6 +61,22 @@ export type Run = {
 export type TraceEvent = { type: string; seq: number; ts: string } & Record<string, unknown>;
 export type Section = { title: string; events: TraceEvent[] };
 
+/** A request the server refused or could not do, with its status. */
+export class Failed extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+/** For the promises strip: something is about to change ("before"), or may have, or the server
+ * just failed at something ("after"). Any of these can make its last answer untrue. */
+export type News = "before" | "after";
+export const listeners = new Set<(news: News) => void>();
+const tell = (news: News) => listeners.forEach((listener) => listener(news));
+
 let csrf = "";
 
 export function setToken(value: string) {
@@ -75,18 +91,24 @@ async function send<T>(path: string, options: RequestInit): Promise<T> {
     throw new Error("The server did not answer. Is `redoubt web` still running?");
   }
   const body = await reply.json().catch(() => ({ error: "The server failed. See its terminal." }));
-  if (!reply.ok) throw new Error(String(body.error ?? "The request failed."));
+  if (!reply.ok) throw new Failed(String(body.error ?? "The request failed."), reply.status);
   return body as T;
 }
 
-export const get = <T>(path: string, signal?: AbortSignal) => send<T>(path, { signal });
+export const get = <T>(path: string) =>
+  send<T>(path, {}).catch((error: unknown) => {
+    tell("after");
+    throw error;
+  });
 
-/** Called after every POST, whether it worked or not: a refused one is news as well. */
-export const afterPost = new Set<() => void>();
+/** For the strip itself: tells it nothing, or a failure would make it ask again for ever. */
+export const getQuietly = (path: string, signal: AbortSignal) => send<unknown>(path, { signal });
 
-export const post = <T>(path: string, body: unknown = {}) =>
-  send<T>(path, {
+export function post<T>(path: string, body: unknown = {}) {
+  tell("before"); // while a question runs, nobody knows how it will be answered
+  return send<T>(path, {
     method: "POST",
     headers: { "content-type": "application/json", "x-csrf-token": csrf },
     body: JSON.stringify(body),
-  }).finally(() => afterPost.forEach((tell) => tell()));
+  }).finally(() => tell("after")); // a refused one is news as well
+}

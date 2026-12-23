@@ -27,6 +27,7 @@ import unicodedata
 import uuid
 from collections import Counter
 from collections.abc import Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from difflib import SequenceMatcher
@@ -54,8 +55,10 @@ from redoubt.trace import (
     Notice,
     RunEnd,
     RunStart,
+    SavedWithoutTrace,
     TraceError,
     TraceWriter,
+    already_saved,
     trace_path,
 )
 
@@ -764,7 +767,8 @@ def import_data(
                     conn, data, digest, profile_name, account, kind, imported_by, must_be_first
                 )
         except psycopg.Error as error:
-            ended("error", LOST_WHILE_SAVING if is_lost(error) else describe(error))
+            with suppress(TraceError):  # the database error is the one to report
+                ended("error", LOST_WHILE_SAVING if is_lost(error) else describe(error))
             raise
         except ImportFileError:  # its message can quote the file, so it stays out of the trace
             by = None if imported_by is None else uuid.UUID(imported_by)
@@ -776,8 +780,9 @@ def import_data(
             raise
         who = imported_by or "the household's first owner"
         added = f"{summary.rows_added} of {summary.rows_seen} rows"
-        trace.emit(Notice, text=f"imported {added} from file {digest} as {who}")
-        ended("imported")
+        with already_saved():
+            trace.emit(Notice, text=f"imported {added} from file {digest} as {who}")
+            ended("imported")
     return summary, notes
 
 
@@ -845,6 +850,8 @@ def run(args: argparse.Namespace) -> int:
         return 1
     except TraceError as error:
         text = f"cannot write the trace under {trace_dir()}: {error.strerror}"
+        if isinstance(error, SavedWithoutTrace):
+            text += "; the import itself was saved"
         print(f"error: {text}", file=sys.stderr)
         return 1
     except OSError as error:

@@ -36,3 +36,4 @@ Start with the PRD, then the architecture, then the technical design.
 | [0015](adr/0015-local-web-server.md) | The web server has one guard, and packs offer screens as data (proposed) |
 | [0016](adr/0016-categories-left-out-of-totals.md) | A category can be left out of totals, and every answer says so (proposed) |
 | [0017](adr/0017-promises-report-what-they-cannot-check.md) | The three promises report what they could not check (proposed) |
+| [0018](adr/0018-an-import-is-a-run.md) | An import is a run, and a change shows the step that proposed it (proposed) |

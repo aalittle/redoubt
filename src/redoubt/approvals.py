@@ -525,8 +525,8 @@ def _record_failure(
     where = f"{decision} proposal"
     if conn.closed:
         # It may have died during the commit, so the write may have gone through. Don't guess.
-        # And only the error's type: the driver's own words help nobody here.
-        detail = f"outcome unknown, connection lost: {type(cause).__name__}"
+        # The driver's own words are left out: they add nothing to this.
+        detail = "outcome unknown: the database connection was lost"
         trace.emit(ErrorEvent, where=where, message=detail, recoverable=False)
         return Outcome(
             "failed", "the database connection was lost; check whether the proposal is still listed"

@@ -2,8 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { get, type Run, type Section, type TraceEvent } from "./api";
 import { asText, Heading, Info, Message, plural, useAction } from "./shared";
 
-/** One step to point at. `at` tells two requests for the same step apart. */
-export type Step = { type: string; field?: string; at: number };
+/** One step to point at: the last of its type, or the one at `ts`. `at` tells two requests for the same step apart. */
+export type Step = { type: string; field?: string; ts?: string; at: number };
 
 type Mark = "stop" | "blocked" | "error";
 
@@ -142,7 +142,9 @@ export function Trace({ run, step }: { run: Run | null; step: Step | null }) {
   // screen the link has just been hidden, so the keyboard would otherwise be nowhere.
   useEffect(() => {
     if (!step) return;
-    const found = keys(sections).findLast(([, event]) => event.type === step.type);
+    const found = keys(sections).findLast(
+      ([, event]) => event.type === step.type && (step.ts === undefined || Date.parse(event.ts) === Date.parse(step.ts)),
+    );
     if (!found) return;
     setOpened(new Set([found[0]]));
     setField(step.field);

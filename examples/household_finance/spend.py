@@ -27,6 +27,7 @@ from redoubt.query_isolation import (
 from redoubt.tools import Table, Tool, ToolContext, ToolError, ToolResult
 
 READ_ROLE = "redoubt_ask"
+NO_NAMES = "could not read the names of your categories, accounts and stores"
 ROWS_TO_MODEL = 50  # as in the spike: enough for a breakdown, small enough for the context
 
 INSTRUCTIONS = """You answer questions about a household's spending by writing one SQL query.
@@ -175,11 +176,10 @@ def build_pack(
             settings, "select distinct description from ask.transactions order by 1"
         )
         left_out = _names(settings, "select name from ask.categories where not in_totals")
-    except (QueryUnavailable, QueryTimedOut) as error:  # both have fixed messages of our own
-        unavailable = (
-            f"could not read the names of your categories, accounts and stores: {error}."
-            " Is the database up? Then ask again."
-        )
+    except QueryUnavailable as error:  # its message is one of our own
+        unavailable = f"{NO_NAMES}: {error}. Is the database up? Then ask again."
+    except QueryTimedOut:
+        unavailable = f"{NO_NAMES}: the database took too long. Try again."
     except QueryError:
         pass  # e.g. `redoubt db setup` not run since an update; the reading says so
 

@@ -57,7 +57,15 @@ from redoubt.members import Member, list_members
 from redoubt.reading import Reader
 from redoubt.signing import derive_key
 from redoubt.surface import PackSurface, QueueChoice, SurfaceError
-from redoubt.trace import Blocked, ErrorEvent, Notice, TraceError, TraceWriter, trace_path
+from redoubt.trace import (
+    Blocked,
+    ErrorEvent,
+    Notice,
+    SavedWithoutTrace,
+    TraceError,
+    TraceWriter,
+    trace_path,
+)
 
 MAX_BLOCKS_TRACED = 200  # for each reason: a page that keeps trying must not fill the disk
 MAX_ERRORS_TRACED = 20  # for each endpoint and reason, each day
@@ -493,7 +501,9 @@ def create_app(services: Services) -> Guard:
     @app.exception_handler(TraceError)
     def no_trace(_: Request, error: TraceError) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
         log.lost()
-        return _error(500, f"the trace can't be written ({error.strerror}), so nothing was done")
+        saved = isinstance(error, SavedWithoutTrace)
+        so = "but the work itself was saved" if saved else "so nothing was done"
+        return _error(500, f"the trace can't be written ({error.strerror}), {so}")
 
     # What is traced is the endpoint as we wrote it, without the ids in the address. Not the
     # question, or the database's own words, which can quote data: nobody has checked who is asking.

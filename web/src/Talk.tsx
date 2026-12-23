@@ -24,9 +24,11 @@ const RECENT = 5; // earlier runs shown until asked for the rest
 /** An answer is kept only here, in the page. The trace holds the steps, never the result's rows. */
 type Turn = { run: Run; answer: Answer; changes: number };
 
-/** Something to open that was asked for elsewhere on the page. `change` is the name of a change to
- * the data, which has a trace but is not a run. `at` tells two requests for the same one apart. */
-export type Wanted = { id: string; change?: string; at: number };
+/** Something to open that is not in the list, or may not be. With `event`, at the refusal that
+ * happened then. `change` is the name of a change to the data, which has a trace but is not a run. */
+export type Target = { id: string; event?: string; change?: string };
+/** Asked for elsewhere on the page. `at` tells two requests for the same one apart. */
+export type Wanted = Target & { at: number };
 
 /** The conversation on the left, and the trace of the open run on the right. */
 export function Talk({
@@ -54,6 +56,7 @@ export function Talk({
   const moveTo = useRef<"open" | "list" | null>(null); // where the keyboard goes after a redraw
   const loaded = useRef(false);
   const { busy, note, act, clear } = useAction();
+  const opening = useAction();
 
   const refresh = useCallback(async () => {
     const { runs: latest } = await get<{ runs: Run[] }>("/api/runs");
@@ -88,32 +91,33 @@ export function Talk({
     setOpen(id);
     setStep(null);
   };
-  const reading = useRef(0);
-  /** Open something that may not be in the list: it can be older, or not a run at all. */
-  const fetchAndOpen = ({ id, change }: Omit<Wanted, "at">, step: string) =>
-    act(async () => {
-      const mine = ++reading.current;
+  const newest = useRef(0);
+  const fetchAndOpen = ({ id, event, change }: Target) =>
+    // Not `act`: that would make a question that is still running look finished.
+    opening.act(async () => {
+      const mine = ++newest.current;
       const path = `/api/runs/${encodeURIComponent(id)}`;
       const { sections } = await get<{ sections: Section[] }>(path);
-      if (mine !== reading.current) return; // something else was asked for since
+      if (mine !== newest.current) return; // something else was asked for since
       const run = change === undefined ? runFrom(id, sections) : changeFrom(id, change, sections);
       setRuns((old) => (old.some((other) => other.id === id) ? old : [...old, run]));
       show(id);
-      point(step);
+      point(change !== undefined ? "proposal" : event !== undefined ? "blocked" : "run_start", undefined, event);
     });
   useEffect(() => {
-    if (wanted) void fetchAndOpen(wanted, wanted.change === undefined ? "blocked" : "proposal");
+    if (wanted) void fetchAndOpen(wanted);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wanted]);
   /** Point at one step of the open run. `at` is new each time, so the same link works twice. */
-  const point = (type: string, field?: string) => {
+  const point = (type: string, field?: string, ts?: string) => {
     setPane("trace");
-    setStep({ type, field, at: Date.now() });
+    setStep({ type, field, ts, at: Date.now() });
   };
 
   /** `corrects` is the run being asked again with something put right. */
   const ask = (text: string, corrections: Record<string, string>, typed: boolean, corrects: string | null = null) =>
     act(async () => {
+      opening.clear();
       setSaid("");
       const at = new Date().toISOString();
       const before = openNow.current;
@@ -191,7 +195,7 @@ export function Talk({
                     stale={(mine.get(run.id)?.changes ?? changes) !== changes}
                     busy={busy}
                     onAsk={(corrections, corrects) => void ask(run.input, corrections, false, corrects)}
-                    onFirst={(id) => void fetchAndOpen({ id }, "run_start")}
+                    onFirst={(id) => void fetchAndOpen({ id })}
                     onPoint={point}
                   />
                 </li>
@@ -199,6 +203,7 @@ export function Talk({
                 <li key={run.id}>
                   <button className="run" 
                     onClick={() => {
+                      opening.clear();
                       clear(); // it was about something else
                       moveTo.current = "open";
                       show(run.id);
@@ -220,7 +225,7 @@ export function Talk({
             void ask(question, {}, true);
           }}
         >
-          <Message note={note} />
+          <Message note={note ?? opening.note} />
           <label>
             <span>Question</span>
             <input

@@ -22,6 +22,6 @@
   "error": { "text": "Something went wrong, where, and whether the run could go on.", "doc": "docs/technical-design.md#11-failure-behaviour" },
   "run_end": { "text": "Why the run stopped, and its totals.", "doc": "docs/technical-design.md#loop-limits-and-stop-conditions" },
   "promise_approval": { "text": "A category or rule changes only when a member who may do so approves the exact change shown. This lists what waits and what was decided today.", "doc": "docs/technical-design.md#approval-flow-end-to-end" },
-  "promise_cloud": { "text": "How each of your questions today was answered. A run whose trace can't be read, or has no end, is never counted as local.", "doc": "docs/adr/0017-promises-report-what-they-cannot-check.md" },
-  "promise_blocked": { "text": "Everything a rule or a limit stopped today. If a refusal could not be recorded, this says so instead of showing a lower number.", "doc": "docs/adr/0017-promises-report-what-they-cannot-check.md" }
+  "promise_cloud": { "text": "How each question you can see today was answered. A job, such as an import, is counted only if it used a model. A run whose trace can't be read, or has no end, is never counted as local.", "doc": "docs/adr/0017-promises-report-what-they-cannot-check.md" },
+  "promise_blocked": { "text": "What a rule or a limit stopped today, as far as you may see it. If a refusal could not be recorded, this says so instead of showing a lower number.", "doc": "docs/adr/0017-promises-report-what-they-cannot-check.md" }
 }

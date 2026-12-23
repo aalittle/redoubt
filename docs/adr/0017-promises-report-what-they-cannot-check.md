@@ -16,6 +16,7 @@ The numbers also cross members. A refused attempt can concern another member's p
 4. A `blocked` event outside a run carries `by`, the member refused, and `private`, true when it concerns one member's own data or a proposal that can't be found.
 5. A member sees: blocks in the runs they may already open; every block that is not private; and private blocks of their own, with one fixed sentence in place of the reason. The recorded reason tells "no such proposal" apart from "someone else's", which the person refused was not told.
 6. Runs are counted for the member asking, by the same rule as the run list. The page must say whose they are.
+7. The reply names its member, and the page treats a reply about anyone else as no answer. The profile belongs to the browser, so another tab can switch it.
 
 ## Alternatives
 
@@ -30,7 +31,7 @@ The numbers also cross members. A refused attempt can concern another member's p
 - An approved change that can't be applied counts, whatever the reason, even a category name with a typo: a person said yes and the harness did not do it.
 - Not recorded as blocked: opening a run that is not yours, which looks the same as one that doesn't exist, and `redoubt demo-load` into a database that already has data.
 - A tool the model asks for by a name that doesn't exist, and arguments of the wrong shape, are counted as mistakes, not blocks.
-- An import run from the terminal does not say who ran it, so its refusal is shown to every member with no name.
+- An import run from the terminal does not say who ran it, so its refusal is shown with no name. (Changed by ADR 0018: only an owner sees it.)
 - An import writes without an approval, because a person runs it. It is counted apart, as `changes.imports`.
 - While a run is going, the page can't confirm. It can again once the run ends.
 - A run from the terminal does not record who asked, so only an owner sees it counted (#76).

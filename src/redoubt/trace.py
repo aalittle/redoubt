@@ -5,6 +5,8 @@ so a crash still leaves a useful file. See docs/technical-design.md section 9.
 """
 
 import hashlib
+from collections.abc import Generator
+from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
 from types import TracebackType
@@ -264,6 +266,20 @@ def approval_trace_path(root: Path, proposal_id: UUID, day: date) -> Path:
 class TraceError(OSError):
     """The trace itself can't be written. Its own type, so that a caller can tell it from any
     other OSError, such as a closed terminal, and say truthfully what did not happen."""
+
+
+class SavedWithoutTrace(TraceError):
+    """The work was saved, and then its trace could not be finished. Told apart, because after any
+    other TraceError nothing was done."""
+
+
+@contextmanager
+def already_saved() -> Generator[None]:
+    """Around what is traced after a commit."""
+    try:
+        yield
+    except TraceError as error:
+        raise SavedWithoutTrace(error.errno, error.strerror) from error
 
 
 class TraceWriter:
