@@ -241,6 +241,15 @@ def test_non_ascii_arguments_survive() -> None:
         ("<|START_RESPONSE|>   <|END_RESPONSE|>", "empty_response"),
         # Deep nesting must be a parse error, not a RecursionError escaping to the caller.
         ("<|START_ACTION|>" + "[" * 200_000 + "<|END_ACTION|>", "bad_action_json"),
+        # Shallow enough for json.loads to read, and too deep for anything after it.
+        (
+            '<|START_ACTION|>[{"tool_name": "a", "parameters": '
+            + '{"a": ' * 900
+            + "1"
+            + "}" * 901
+            + "]<|END_ACTION|>",
+            "bad_action_json",
+        ),
     ],
 )
 def test_malformed_output_gives_a_clear_reason(raw: str, reason: str) -> None:
