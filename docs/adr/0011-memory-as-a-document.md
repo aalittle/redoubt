@@ -23,4 +23,4 @@ Memory enters as a document in a tool-call turn the harness writes, right after 
 
 - Memory has only the rank of tool output, so a model may follow it less reliably than a system instruction. Nobody has measured this. The memory eval should.
 - R7B's template wraps tool results in a system-token turn. Placement alone is not a defense there, so sanitizing is still what stops control tokens.
-- Nothing calls `run_agent(memory=...)` yet: the memory store is later week 2 work. It must not until #31 is settled: the fresh review showed a note the model quotes reaches the trace through the plan, a tool's arguments, and the answer. That breaks `CLAUDE.md` rule 11, and only flagged notes are hashed today.
+- Nothing calls `run_agent(memory=...)` yet: the memory store is later week 2 work. The way a quoted note could reach the trace was closed in [ADR 0020](0020-private-text-stays-out-of-traces.md).
