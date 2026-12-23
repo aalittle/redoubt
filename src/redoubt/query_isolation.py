@@ -190,6 +190,12 @@ def _clean_statement(generated_sql: str) -> bytes:
         raise QueryRejected("the query contains a NUL character", blocked="query")
     if len(generated_sql) > MAX_SQL_CHARS:
         raise QueryRejected(f"the query is longer than {MAX_SQL_CHARS} characters", blocked="limit")
+    # XPath that is grammar and not a function, so there is no grant to take away.
+    # Like the XPath functions, it can ignore a cancel and hold one of the role's two connections.
+    # A keyword can't be escaped or split, so looking for the letters finds every use. It also
+    # refuses a store of that name, which is a fair price.
+    if "xmltable" in generated_sql.lower():
+        raise QueryRejected("the query uses XMLTABLE, which is not allowed", blocked="query")
     try:
         # Bytes also tell psycopg's types this is not a string built from a literal, which it
         # is not. With no parameters passed, psycopg does not look for % placeholders in it.
