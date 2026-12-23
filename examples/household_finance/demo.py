@@ -26,9 +26,10 @@ from household_finance.generator.household import (
     Txn,
     build_clean,
 )
-from redoubt.db.settings import SettingsError, load_settings
+from redoubt.ask import trace_dir
+from redoubt.db.command import command_connection
+from redoubt.db.settings import SettingsError
 
-APP_ROLE = "redoubt_app"
 HOUSEHOLD_NAME = "Demo household (synthetic)"
 MEMBER_NAME = "demo"
 PROFILE = "demo-load"
@@ -209,8 +210,7 @@ def configure(parser: argparse.ArgumentParser) -> None:
 def run(args: argparse.Namespace) -> int:
     rows = build_clean(DEFAULT_SEED, EVAL_TODAY)
     try:
-        settings = load_settings()
-        with settings.connect(APP_ROLE) as conn:
+        with command_connection("demo-load", trace_dir(), autocommit=False) as conn:
             count = load_demo(conn, rows)
     except (DemoLoadError, SettingsError, psycopg.Error) as error:
         print(f"error: {error}", file=sys.stderr)

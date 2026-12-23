@@ -177,7 +177,7 @@ def build_pack(
         )
         left_out = _names(settings, "select name from ask.categories where not in_totals")
     except QueryUnavailable as error:  # its message is one of our own
-        unavailable = f"{NO_NAMES}: {error}. Is the database up? Then ask again."
+        unavailable = f"{NO_NAMES}: {error}. Check that the database runs, then ask again."
     except QueryTimedOut:
         unavailable = f"{NO_NAMES}: the database took too long. Try again."
     except QueryError:

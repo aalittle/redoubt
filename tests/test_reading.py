@@ -9,7 +9,7 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-from household_finance.demo import APP_ROLE, load_demo
+from household_finance.demo import load_demo
 from household_finance.generator.household import DEFAULT_SEED, EVAL_TODAY, build_clean
 from household_finance.reading import (
     FIELD_HELP,
@@ -21,6 +21,7 @@ from household_finance.reading import (
 from household_finance.spend import build_pack, spend_analyst
 
 from redoubt.ask import report_reading, run_reading
+from redoubt.db.bootstrap import APP_ROLE
 from redoubt.db.settings import DbSettings
 from redoubt.reading import CorrectionError, Reading, ReadingField, parse_corrections
 from redoubt.tools import Table, ToolError, ToolResult

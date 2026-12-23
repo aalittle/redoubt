@@ -6,7 +6,6 @@ from decimal import Decimal
 import psycopg
 import pytest
 from household_finance.demo import (
-    APP_ROLE,
     DemoLoadError,
     load_demo,
     pair_transfers,
@@ -14,6 +13,7 @@ from household_finance.demo import (
 )
 from household_finance.generator.household import DEFAULT_SEED, EVAL_TODAY, build_clean
 
+from redoubt.db.bootstrap import APP_ROLE
 from redoubt.db.settings import DbSettings
 
 ROWS = build_clean(DEFAULT_SEED, EVAL_TODAY)

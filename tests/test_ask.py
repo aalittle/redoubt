@@ -8,12 +8,13 @@ from uuid import uuid4
 
 import pytest
 from fakes import FakeProvider, answer, calls
-from household_finance.demo import APP_ROLE, load_demo
+from household_finance.demo import load_demo
 from household_finance.generator.household import DEFAULT_SEED, EVAL_TODAY, build_clean
 from household_finance.spend import build_pack, make_ask_spending, spend_analyst
 
 from redoubt.agents import PackSpec
 from redoubt.ask import allow_reads_only, find_trace, report, run_question, show_trace
+from redoubt.db.bootstrap import APP_ROLE
 from redoubt.db.settings import DbSettings
 from redoubt.messages import AssistantMessage
 from redoubt.query_isolation import Column, QueryResult, QueryUnavailable

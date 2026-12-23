@@ -508,7 +508,8 @@ def create_app(services: Services) -> Guard:
     # What is traced is the endpoint as we wrote it, without the ids in the address. Not the
     # question, or the database's own words, which can quote data: nobody has checked who is asking.
     def endpoint(request: Request) -> str:
-        return f"{request.method} {request.scope['route'].path}"
+        route = request.scope.get("route")  # none if it failed before one was found
+        return request.method if route is None else f"{request.method} {route.path}"
 
     @app.exception_handler(_NoDatabase)
     def no_database(request: Request, _: _NoDatabase) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
@@ -526,7 +527,9 @@ def create_app(services: Services) -> Guard:
         return _error(503, f"{why}. Check before you try again.")
 
     @app.exception_handler(Exception)
-    def unexpected(_: Request, error: Exception) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+    def unexpected(request: Request, error: Exception) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+        # Its type only. Its words can quote anything, and nobody has checked who is asking.
+        log.failed(endpoint(request), f"unexpected {type(error).__name__}")
         return _error(500, "the server failed. Its terminal shows why.")
 
     return Guard(app, services.port, csrf_key, log.blocked, log.id)
