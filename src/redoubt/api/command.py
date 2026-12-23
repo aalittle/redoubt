@@ -75,7 +75,7 @@ def run(args: argparse.Namespace) -> int:
         )
     )
     print(f"Redoubt is at http://{HOST}:{args.port}  (Ctrl-C stops it)")
-    print(f"Refused requests are in: redoubt trace {app.log_id}  (once there are any)")
+    print(f"Refused and failed requests are in: redoubt trace {app.log_id}  (once there are any)")
     print("The profile switcher says who you are. It is not a login.")
     # proxy_headers would let a request claim another address. The access log would put ids from
     # URLs in the terminal.

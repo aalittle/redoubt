@@ -83,7 +83,8 @@ Other questions are listed in the order they were asked, including ones an owner
 
 | What you see | What to do |
 |---|---|
-| "the database can't be reached" | `docker compose up -d` |
+| "could not connect to the database" | `docker compose up -d`. If it is running, check the passwords in `.env` and run `uv run redoubt db setup` |
+| "the database connection was lost, so this may or may not have been saved" | Look for the change on the page before you do it again |
 | "The screens are not built yet" | `uv run python web/build.py` |
 | "address already in use" | It is already running, or use `--port 8322` |
 | "the CSRF token is missing or wrong" | Reload the page. Another tab changed the profile, or 12 hours passed. |
