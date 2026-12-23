@@ -108,6 +108,17 @@ class CapabilityCheck(_Event):
     reason: str
 
 
+class CapabilityToken(_Event):
+    """A token's life. `jti` names it; the token itself is a secret and is never here."""
+
+    type: Literal["capability_token"] = "capability_token"
+    # withheld: this member may not use the tool, so the run holds no token for it
+    action: Literal["issued", "withheld", "renewed", "revoked"]
+    tool: str
+    effect: str
+    jti: UUID | None = None
+
+
 class ToolCallEvent(_Event):
     type: Literal["tool_call"] = "tool_call"
     call_id: str
@@ -236,6 +247,7 @@ TraceEvent = Annotated[
     | RouteEvent
     | ModelCall
     | CapabilityCheck
+    | CapabilityToken
     | ToolCallEvent
     | ToolResultEvent
     | InjectionCheck

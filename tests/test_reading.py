@@ -4,9 +4,11 @@ Postgres. See docs/adr/0012-show-the-reading.md."""
 import io
 import time
 from collections.abc import Mapping
+from contextlib import nullcontext
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from household_finance.demo import load_demo
@@ -20,7 +22,7 @@ from household_finance.reading import (
 )
 from household_finance.spend import build_pack, spend_analyst
 
-from redoubt.ask import report_reading, run_reading
+from redoubt.ask import Caller, report_reading, run_reading
 from redoubt.db.bootstrap import APP_ROLE
 from redoubt.db.settings import DbSettings
 from redoubt.reading import CorrectionError, Reading, ReadingField, parse_corrections
@@ -28,6 +30,7 @@ from redoubt.tools import Table, ToolError, ToolResult
 from redoubt.trace import Blocked, ReadingEvent, RunEnd, ToolCallEvent, read_trace
 
 TODAY = date(2026, 11, 2)
+CALLER = Caller(uuid4(), "owner", "cli", uuid4())  # a reading never looks these up
 VOCAB = Vocabulary.from_names(
     descriptions=[
         "LOBLAWS 1023",
@@ -228,7 +231,7 @@ def ask(question: str, tmp_path: Path, run: FakeRun, corrections: Mapping[str, s
     agent = spend_analyst(TODAY, reader(run))
     assert agent.reader is not None
     pairs = [f"{k}={v}" for k, v in (corrections or {}).items()]
-    outcome, path = run_reading(question, agent, agent.reader, pairs, tmp_path)
+    outcome, path = run_reading(question, agent, agent.reader, pairs, tmp_path, caller=CALLER)
     out, err = io.StringIO(), io.StringIO()
     code = report_reading(outcome, path, FIELD_HELP, out, err)
     return code, out.getvalue(), err.getvalue(), path
@@ -288,7 +291,7 @@ def test_data_in_the_reading_cannot_print_at_the_margin(tmp_path: Path) -> None:
     vocab = Vocabulary.from_names([hostile], ["Groceries"], [])
     agent = spend_analyst(TODAY, FinanceReader(vocab, TODAY, FakeRun()))
     assert agent.reader is not None
-    outcome, path = run_reading("loblaws total", agent, agent.reader, [], tmp_path)
+    outcome, path = run_reading("loblaws total", agent, agent.reader, [], tmp_path, caller=CALLER)
     out = io.StringIO()
     report_reading(outcome, path, FIELD_HELP, out, io.StringIO())
     assert "\x1b" not in out.getvalue()
@@ -307,7 +310,12 @@ def test_the_reader_answers_on_the_demo_household_as_the_read_role(
     agent = pack.agents[0]
     assert agent.reader is not None
     outcome, _ = run_reading(
-        "How much did I spend on groceries in Q3 2026?", agent, agent.reader, [], tmp_path
+        "How much did I spend on groceries in Q3 2026?",
+        agent,
+        agent.reader,
+        [],
+        tmp_path,
+        caller=CALLER,
     )
     assert outcome.error is None
     assert outcome.result is not None and outcome.result.table is not None
@@ -397,6 +405,9 @@ def test_the_command_line_passes_corrections_and_refuses_them_with_model_sql(
 
     run = FakeRun()
     agent = spend_analyst(TODAY, reader(run))
+    monkeypatch.setattr(cli, "command_connection", lambda *_, **__: nullcontext())
+    monkeypatch.setattr(cli, "find_member", lambda *_: None)
+    monkeypatch.setattr(cli, "identify", lambda *_: CALLER)
     monkeypatch.setattr(cli, "discover_packs", lambda: [])
     monkeypatch.setattr(cli, "choose_agent", lambda packs, name: (agent, None))
     monkeypatch.setenv("REDOUBT_TRACE_DIR", str(tmp_path))

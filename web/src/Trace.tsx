@@ -13,6 +13,7 @@ const TITLES: Record<string, string> = {
   route: "Way to answer chosen",
   model_call: "Model called",
   capability_check: "Access checked",
+  capability_token: "Permission",
   tool_call: "Tool called",
   tool_result: "Result came back",
   injection_check: "Data scanned",
@@ -53,6 +54,8 @@ function gist(event: TraceEvent): string {
       return `${asText(event.tokens_in)} tokens in, ${asText(event.tokens_out)} out`;
     case "capability_check":
       return `${event.allowed ? "allowed" : "refused"}: ${asText(event.tool)}`;
+    case "capability_token":
+      return `${asText(event.action)}: ${asText(event.tool)}`;
     case "tool_call":
       return asText(event.tool);
     case "tool_result":

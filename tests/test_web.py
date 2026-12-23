@@ -45,10 +45,11 @@ from redoubt.approvals import (
     create_proposal,
     list_decided,
 )
-from redoubt.ask import WEEK1_MEMBERSHIP, Caller, run_question, run_reading
+from redoubt.ask import WEEK1_MEMBERSHIP, Caller, identify, run_question, run_reading
 from redoubt.cli import main
-from redoubt.db.bootstrap import APP_ROLE
+from redoubt.db.bootstrap import APP_ROLE, OWNER_ROLE
 from redoubt.db.settings import SUPERUSER, DbSettings
+from redoubt.members import list_members
 from redoubt.query_isolation import QueryResult, QueryTimedOut, _fetch_capped  # pyright: ignore[reportPrivateUsage]
 from redoubt.reading import Reader, Reading, ReadingField
 from redoubt.signing import derive_key
@@ -152,6 +153,11 @@ class World:
 
     def owner(self) -> UUID:
         return self.value("select id from membership where role = 'owner'")
+
+    def caller(self) -> Caller:
+        """The owner, at the terminal."""
+        (owner,) = [m for m in list_members(self.conn) if m.id == self.owner()]
+        return identify(self.conn, owner, "cli")
 
     def blocks(self) -> str:
         return "".join(
@@ -667,15 +673,18 @@ def test_runs_are_filtered_by_member(world: World, owner: Browser) -> None:
     viewer = world.add_viewer()
     mine = owner.post("/api/ask", {"question": "What did I spend in total in 2026?"}).json()
     agent, reader = world.services.asker()
-    _, cli_path = run_reading("from the cli", agent, reader, [], world.traces)
+    _, cli_path = run_reading(
+        "from the cli", agent, reader, [], world.traces, caller=world.caller()
+    )
     cli_run = cli_path.stem
+    old = write_run(world, WEEK1_MEMBERSHIP, END).stem  # from before the terminal said who asked
     listed = {run["id"] for run in owner.http.get("/api/runs").json()["runs"]}
-    assert {mine["run_id"], cli_run} <= listed
+    assert {mine["run_id"], cli_run, old} <= listed
     assert owner.http.get(f"/api/runs/{mine['run_id']}").status_code == 200
 
     owner.become(viewer)
     assert owner.http.get("/api/runs").json()["runs"] == []
-    for run in (mine["run_id"], cli_run, str(uuid4())):
+    for run in (mine["run_id"], cli_run, old, str(uuid4())):
         reply = owner.http.get(f"/api/runs/{run}")
         assert (reply.status_code, reply.json()) == (404, {"error": "no such run"})
     theirs = owner.post("/api/ask", {"question": "total for 2026?"}).json()["run_id"]
@@ -969,13 +978,23 @@ def test_a_script_hash_matches_the_browsers() -> None:
 
 
 def test_a_run_records_who_asked(world: World, owner: Browser) -> None:
-    agent, reader = world.services.asker()
-    _, path = run_reading("q", agent, reader, [], world.traces, caller=Caller(world.owner()))
-    start = read_trace(path)[0]
-    assert start.type == "run_start" and start.membership_id == world.owner()
-    _, path = run_reading("q", agent, reader, [], world.traces)
-    start = read_trace(path)[0]
-    assert start.type == "run_start" and start.membership_id == WEEK1_MEMBERSHIP
+    def start() -> RunStart:
+        run = owner.post("/api/ask", {"question": "total for 2026?"}).json()["run_id"]
+        (path,) = world.traces.glob(f"*/{run}.jsonl")
+        event = read_trace(path)[0]
+        assert isinstance(event, RunStart)
+        return event
+
+    first, second = start(), start()
+    assert (first.membership_id, first.role, first.surface) == (world.owner(), "owner", "web")
+    assert first.session_id == second.session_id == world.value("select id from session")
+
+
+def test_asking_on_a_database_that_was_not_updated(world: World, owner: Browser) -> None:
+    with world.settings.connect(OWNER_ROLE, autocommit=True) as conn:
+        conn.execute("alter table session drop column last_used_at")
+    reply = owner.post("/api/ask", {"question": "total for 2026?"})
+    assert reply.status_code == 503 and "redoubt db setup" in reply.json()["error"]
 
 
 def test_a_category_is_left_out_of_totals_from_the_browser(world: World, owner: Browser) -> None:
@@ -1355,7 +1374,16 @@ def test_sql_the_database_refuses_is_shown_as_blocked(world: World, owner: Brows
     def ask(sql: str) -> dict[str, Any]:
         pack = build_pack(world.settings)
         script = FakeProvider(calls(("ask_spending", json.dumps({"sql": sql}))), answer())
-        run_question("q", pack.agents[0], pack, script, world.traces)
+        run_question(
+            "q",
+            pack.agents[0],
+            pack,
+            script,
+            world.traces,
+            conn=world.conn,
+            caller=world.caller(),
+            master_key=KEY,
+        )
         return promises(owner)["blocks"]
 
     assert ask("selct amount")["total"] == 0  # a typo is only a typo
@@ -1375,7 +1403,7 @@ def test_refused_sql_from_a_reading_is_shown_as_blocked(world: World, owner: Bro
         def read(self, question: str, corrections: Mapping[str, str]) -> Reading:
             return Reading((ReadingField("kind", "total", "question"),), PRIVATE_SQL)
 
-    run_reading("q", agent, Bad(), [], world.traces)
+    run_reading("q", agent, Bad(), [], world.traces, caller=world.caller())
     (block,) = promises(owner)["blocks"]["items"]
     assert (block["what"], block["detail"]) == (
         "query",

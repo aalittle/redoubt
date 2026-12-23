@@ -42,7 +42,7 @@ from redoubt.approvals import (
     list_pending,
     reject,
 )
-from redoubt.ask import Caller, ReadingResult, run_reading
+from redoubt.ask import ReadingResult, identify, run_reading
 from redoubt.db.bootstrap import APP_ROLE
 from redoubt.db.errors import (
     LOST,
@@ -55,6 +55,7 @@ from redoubt.db.settings import DbSettings
 from redoubt.injection import strip_controls, strip_controls_value
 from redoubt.members import Member, list_members
 from redoubt.reading import Reader
+from redoubt.sessions import SessionError
 from redoubt.signing import derive_key
 from redoubt.surface import PackSurface, QueueChoice, SurfaceError
 from redoubt.trace import (
@@ -437,13 +438,16 @@ def create_app(services: Services) -> Guard:
     def ask(body: AskBody, request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         with database() as conn:
             member = member_of(conn, request)
+            try:
+                caller = identify(conn, member, "web")
+            except SessionError as error:
+                raise HTTPException(503, str(error)) from None
         # The same words for "no such run" and "not yours", as when opening one.
         if body.corrects is not None and not may_correct(
             services.trace_root, member, body.corrects
         ):
             raise HTTPException(404, "the question you are correcting has no trace; ask it again")
         agent, reader = services.asker()
-        caller = Caller(membership_id=member.id, role=member.role, surface="web")
         pairs = [f"{name}={value}" for name, value in body.corrections.items()]
         outcome, _ = run_reading(
             body.question,

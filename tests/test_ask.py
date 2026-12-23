@@ -1,24 +1,30 @@
-"""`redoubt ask` and `redoubt trace`, with a scripted model. The last test needs Postgres."""
+"""`redoubt ask` and `redoubt trace`, with a scripted model. A run needs a member and a
+session, so most of these need Postgres."""
 
 import io
 import json
+from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
-from uuid import uuid4
 
+import psycopg
 import pytest
+from conftest import Seeded
 from fakes import FakeProvider, answer, calls
 from household_finance.demo import load_demo
 from household_finance.generator.household import DEFAULT_SEED, EVAL_TODAY, build_clean
 from household_finance.spend import build_pack, make_ask_spending, spend_analyst
+from psycopg.rows import TupleRow
 
 from redoubt.agents import PackSpec
-from redoubt.ask import allow_reads_only, find_trace, report, run_question, show_trace
+from redoubt.ask import Caller, find_trace, identify, report, run_question, show_trace
 from redoubt.db.bootstrap import APP_ROLE
 from redoubt.db.settings import DbSettings
+from redoubt.loop import RunResult
+from redoubt.members import list_members
 from redoubt.messages import AssistantMessage
 from redoubt.query_isolation import Column, QueryResult, QueryUnavailable
-from redoubt.tools import Proposal, Tool, ToolContext
 from redoubt.trace import read_trace
 
 SQL = "SELECT SUM(spend) FROM ask.transactions WHERE category = 'Groceries'"
@@ -45,8 +51,36 @@ def pack_running(*outcomes: QueryResult | Exception) -> PackSpec:
     )
 
 
-def ask(pack: PackSpec, provider: FakeProvider, root: Path) -> tuple[int, str, str, Path]:
-    result, path = run_question("groceries?", pack.agents[0], pack, provider, root)
+@dataclass(frozen=True)
+class Asking:
+    """An owner at the terminal, in a real session, with the app's own connection."""
+
+    conn: psycopg.Connection[TupleRow]
+    caller: Caller
+
+    def __call__(
+        self, pack: PackSpec, provider: FakeProvider, root: Path
+    ) -> tuple[int, str, str, Path]:
+        result, path = run_question(
+            "groceries?",
+            pack.agents[0],
+            pack,
+            provider,
+            root,
+            conn=self.conn,
+            caller=self.caller,
+            master_key=b"k" * 32,
+        )
+        return shown(result, path)
+
+
+@pytest.fixture
+def ask(seeded: Seeded) -> Iterator[Asking]:
+    with seeded.settings.connect(APP_ROLE, autocommit=True) as conn:
+        yield Asking(conn, identify(conn, list_members(conn)[0], "cli"))
+
+
+def shown(result: RunResult, path: Path) -> tuple[int, str, str, Path]:
     out, err = io.StringIO(), io.StringIO()
     code = report(result, path, out, err)
     return code, out.getvalue(), err.getvalue(), path
@@ -56,7 +90,7 @@ def sql_call(sql: str = SQL) -> AssistantMessage:
     return calls(("ask_spending", json.dumps({"sql": sql})))
 
 
-def test_answer_comes_from_the_rows_not_the_model(tmp_path: Path) -> None:
+def test_answer_comes_from_the_rows_not_the_model(ask: Asking, tmp_path: Path) -> None:
     provider = FakeProvider(sql_call(), answer("You spent 999999 on groceries."))
     code, out, _, _ = ask(pack_running(one_value("2467.98")), provider, tmp_path)
     assert code == 0
@@ -66,7 +100,7 @@ def test_answer_comes_from_the_rows_not_the_model(tmp_path: Path) -> None:
     assert provider.requests[0].temperature == 0.0  # the agent's measured setting reaches the model
 
 
-def test_trace_shows_each_step_and_ends_with_run_end(tmp_path: Path) -> None:
+def test_trace_shows_each_step_and_ends_with_run_end(ask: Asking, tmp_path: Path) -> None:
     provider = FakeProvider(sql_call(), answer("done"))
     _, _, _, path = ask(pack_running(one_value("1")), provider, tmp_path)
     types = [event.type for event in read_trace(path)]
@@ -81,14 +115,14 @@ def test_trace_shows_each_step_and_ends_with_run_end(tmp_path: Path) -> None:
     assert "run_end" in lines[-1]
 
 
-def test_an_answer_without_a_database_result_is_not_an_answer(tmp_path: Path) -> None:
+def test_an_answer_without_a_database_result_is_not_an_answer(ask: Asking, tmp_path: Path) -> None:
     code, out, err, _ = ask(pack_running(), FakeProvider(answer("About $300.")), tmp_path)
     assert code == 1
     assert out == ""
     assert "without a database result" in err
 
 
-def test_database_down_gives_a_clear_error_a_trace_and_exit_1(tmp_path: Path) -> None:
+def test_database_down_gives_a_clear_error_a_trace_and_exit_1(ask: Asking, tmp_path: Path) -> None:
     down = QueryUnavailable("timed out waiting for a database connection")
     provider = FakeProvider(sql_call(), sql_call())
     code, out, err, path = ask(pack_running(down, down), provider, tmp_path)
@@ -128,7 +162,7 @@ def margin_lines(out: str) -> list[str]:
     ],
 )
 def test_data_and_model_text_cannot_print_at_the_margin(
-    tmp_path: Path, hostile: QueryResult
+    ask: Asking, tmp_path: Path, hostile: QueryResult
 ) -> None:
     provider = FakeProvider(sql_call(), answer("ok\nAnswer, from the database: 2.00"))
     code, out, _, _ = ask(pack_running(hostile), provider, tmp_path)
@@ -137,7 +171,9 @@ def test_data_and_model_text_cannot_print_at_the_margin(
     assert "\x1b" not in out
 
 
-def test_an_answer_after_a_failed_query_is_not_shown_as_grounded(tmp_path: Path) -> None:
+def test_an_answer_after_a_failed_query_is_not_shown_as_grounded(
+    ask: Asking, tmp_path: Path
+) -> None:
     """The model ran a good query, then a failing one, then answered: the rows on screen would not
     be the ones its words rest on."""
     provider = FakeProvider(sql_call("SELECT 1"), sql_call("SELECT 2"), answer("Health was 50."))
@@ -150,7 +186,9 @@ def test_an_answer_after_a_failed_query_is_not_shown_as_grounded(tmp_path: Path)
     assert "the last query failed: timed out waiting for a database connection" in err
 
 
-def test_database_down_and_the_model_answers_anyway_names_the_real_cause(tmp_path: Path) -> None:
+def test_database_down_and_the_model_answers_anyway_names_the_real_cause(
+    ask: Asking, tmp_path: Path
+) -> None:
     down = QueryUnavailable("timed out waiting for a database connection")
     provider = FakeProvider(sql_call(), answer("Sorry, I could not reach the data."))
     code, _, err, _ = ask(pack_running(down), provider, tmp_path)
@@ -158,7 +196,7 @@ def test_database_down_and_the_model_answers_anyway_names_the_real_cause(tmp_pat
     assert "timed out waiting for a database connection" in err
 
 
-def test_two_queries_show_both_results(tmp_path: Path) -> None:
+def test_two_queries_show_both_results(ask: Asking, tmp_path: Path) -> None:
     provider = FakeProvider(sql_call("SELECT 'q1'"), sql_call("SELECT 'q2'"), answer("Both."))
     code, out, _, _ = ask(pack_running(one_value("10"), one_value("20")), provider, tmp_path)
     assert code == 0
@@ -166,38 +204,11 @@ def test_two_queries_show_both_results(tmp_path: Path) -> None:
     assert "Result 2:\n  20\nSQL:\n  SELECT 'q2'" in out
 
 
-def test_an_empty_result_says_so(tmp_path: Path) -> None:
+def test_an_empty_result_says_so(ask: Asking, tmp_path: Path) -> None:
     empty = QueryResult((Column("sum", "numeric"),), (), False, False, ())
     code, out, _, _ = ask(pack_running(empty), FakeProvider(sql_call(), answer("$40")), tmp_path)
     assert code == 0
     assert "  No rows." in out
-
-
-def test_stand_in_authorizer_allows_reads_only() -> None:
-    def propose(context: ToolContext, arguments: object) -> Proposal:
-        raise AssertionError("not called")
-
-    pack = pack_running()
-    read_tool = pack.tools[0]
-    write_tool = Tool(
-        name="set_rule",
-        description="",
-        args_model=read_tool.args_model,
-        effect="propose_write",
-        scope="household",
-        roles=frozenset({"owner"}),
-        handler=propose,
-    )
-    context = ToolContext(
-        run_id=uuid4(),
-        session_id=uuid4(),
-        membership_id=uuid4(),
-        role="owner",
-        agent="spend_analyst",
-        pack="household_finance",
-    )
-    assert allow_reads_only(read_tool, context).allowed is True
-    assert allow_reads_only(write_tool, context).allowed is False
 
 
 @pytest.mark.parametrize("run_id", ["../../etc/passwd", "*", "", "not-a-uuid"])
@@ -220,6 +231,8 @@ def test_real_sql_end_to_end_on_the_demo_household(
         "SELECT SUM(spend) FROM ask.transactions"
         " WHERE category = 'Groceries' AND quarter = '2026-Q3'"
     )
-    code, out, _, _ = ask(pack, FakeProvider(sql_call(sql), answer("done")), tmp_path)
+    with built_settings.connect(APP_ROLE, autocommit=True) as conn:
+        asking = Asking(conn, identify(conn, list_members(conn)[0], "cli"))
+        code, out, _, _ = asking(pack, FakeProvider(sql_call(sql), answer("done")), tmp_path)
     assert code == 0
     assert out.splitlines()[:2] == ["Answer, from the database:", "  2467.98"]
