@@ -45,6 +45,7 @@ from household_finance.generator.profiles import (
     format_cents,
 )
 from redoubt.ask import trace_dir
+from redoubt.db.errors import database_errors_traced
 from redoubt.db.settings import SettingsError, load_settings
 from redoubt.signing import load_or_create_key
 from redoubt.trace import Blocked, Notice, TraceError, TraceWriter, trace_path
@@ -716,7 +717,7 @@ def import_data(
     trace_id = uuid.uuid4()
     path = trace_path(trace_root, trace_id, datetime.now(UTC).date())
     digest = hashlib.sha256(data).hexdigest()
-    with TraceWriter(path, trace_id) as trace:
+    with TraceWriter(path, trace_id) as trace, database_errors_traced(trace, "import"):
         try:
             summary, notes = _import_data(
                 conn, data, digest, profile_name, account, kind, imported_by, must_be_first

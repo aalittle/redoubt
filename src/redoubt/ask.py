@@ -24,7 +24,13 @@ from redoubt.db.packs import PackDb
 from redoubt.injection import strip_controls
 from redoubt.loop import Decision, RunResult, run_agent
 from redoubt.providers.base import ModelProvider
-from redoubt.reading import CorrectionError, Reader, Reading, parse_corrections
+from redoubt.reading import (
+    CorrectionError,
+    Reader,
+    Reading,
+    ReadingUnavailable,
+    parse_corrections,
+)
 from redoubt.tools import Table, ToolContext, ToolError, ToolResult
 from redoubt.trace import (
     Blocked,
@@ -176,6 +182,9 @@ def run_reading(
                 outcome.error, outcome.refused, stop = str(error), True, "refused"
                 trace.emit(Blocked, what="correction", detail=f"{list(pairs)}: {error}")
                 reading = None
+            except ReadingUnavailable as error:
+                outcome.error, reading = str(error), None
+                trace.emit(ErrorEvent, where="reading", message=str(error), recoverable=True)
             outcome.reading = reading
         except Exception as exc:  # end the run with a record, as the agent loop does
             outcome.error = f"internal error: {type(exc).__name__}"

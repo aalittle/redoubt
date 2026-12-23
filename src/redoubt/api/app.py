@@ -44,6 +44,13 @@ from redoubt.approvals import (
 )
 from redoubt.ask import Caller, ReadingResult, run_reading
 from redoubt.db.bootstrap import APP_ROLE
+from redoubt.db.errors import (
+    LOST,
+    LOST_WHILE_SAVING,
+    database_errors_traced,
+    describe,
+    is_lost,
+)
 from redoubt.db.settings import DbSettings
 from redoubt.injection import strip_controls, strip_controls_value
 from redoubt.members import Member, list_members
@@ -376,7 +383,10 @@ def create_app(services: Services) -> Guard:
         with database() as conn:
             member = member_of(conn, request)
             draft = form.draft(body.values)
-            with TraceWriter(path, trace_id) as trace:
+            with (
+                TraceWriter(path, trace_id) as trace,
+                database_errors_traced(trace, "propose a change"),
+            ):
                 proposal = create_proposal(
                     conn,
                     services.kinds,
@@ -487,15 +497,11 @@ def create_app(services: Services) -> Guard:
 
     @app.exception_handler(psycopg.OperationalError)
     def database_failed(request: Request, error: psycopg.OperationalError) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
-        state = error.sqlstate
-        if state is not None and not state.startswith("57P"):  # it answered, e.g. a deadlock
-            log.failed(endpoint(request), f"the database could not finish: {state}")
+        if not is_lost(error):  # it answered, e.g. a deadlock
+            log.failed(endpoint(request), describe(error))
             return _error(503, "the database could not finish that. Try again.")
         # Lost partway. If it went during the commit, the change was saved. Don't guess.
-        if request.method == "GET":
-            why = "the database connection was lost"
-        else:
-            why = "the database connection was lost, so this may or may not have been saved"
+        why = LOST if request.method == "GET" else LOST_WHILE_SAVING
         log.failed(endpoint(request), why)
         return _error(503, f"{why}. Check before you try again.")
 

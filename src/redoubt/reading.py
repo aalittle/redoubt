@@ -28,6 +28,12 @@ class CorrectionError(ValueError):
     """A correction the pack can't check against its data. The run stops; nothing is guessed."""
 
 
+class ReadingUnavailable(Exception):
+    """The pack could not get the data it reads questions with, such as when the database is down.
+    Not a declined reading: the question was never looked at properly, so nothing about it may be
+    shown. The message is shown to the person."""
+
+
 @dataclass(frozen=True)
 class ReadingField:
     name: str
@@ -56,7 +62,8 @@ class Reader(Protocol):
         ...
 
     def read(self, question: str, corrections: Mapping[str, str]) -> Reading:
-        """Raises CorrectionError for a correction it can't check."""
+        """Raises CorrectionError for a correction it can't check, and ReadingUnavailable when
+        the pack's own data can't be read."""
         ...
 
     def run(self, sql: str) -> ToolResult:

@@ -19,6 +19,8 @@ from redoubt.db.settings import DbSettings, load_settings
 from redoubt.query_isolation import (
     QueryError,
     QueryResult,
+    QueryTimedOut,
+    QueryUnavailable,
     open_read_pool,
     run_generated_sql,
 )
@@ -156,12 +158,14 @@ def build_pack(
     settings: DbSettings | None = None, today: Callable[[], date] = date.today
 ) -> PackSpec:
     """The pack's tools and agents. Reads category and account names as the read role; if the
-    database is down the lists are left out, and the run itself will report the outage."""
+    database is down the lists are left out, and the run itself will report the outage: the reader
+    refuses to read, and a model's query fails."""
     settings = settings or load_settings()
     categories: list[str] = []
     accounts: list[str] = []
     descriptions: list[str] = []
     left_out: list[str] | None = None  # unknown until read: an answer must not hide it
+    unavailable: str | None = None
     try:  # one failure skips the rest: each lookup would wait for the database again
         categories = _names(settings, "select name from ask.categories order by name")
         accounts = _names(
@@ -171,8 +175,13 @@ def build_pack(
             settings, "select distinct description from ask.transactions order by 1"
         )
         left_out = _names(settings, "select name from ask.categories where not in_totals")
+    except (QueryUnavailable, QueryTimedOut) as error:  # both have fixed messages of our own
+        unavailable = (
+            f"could not read the names of your categories, accounts and stores: {error}."
+            " Is the database up? Then ask again."
+        )
     except QueryError:
-        pass
+        pass  # e.g. `redoubt db setup` not run since an update; the reading says so
 
     def run_sql(sql: str) -> QueryResult:
         pool = open_read_pool(settings, READ_ROLE)
@@ -182,7 +191,7 @@ def build_pack(
             pool.close()
 
     vocab = Vocabulary.from_names(descriptions, categories, accounts, left_out)
-    reader = FinanceReader(vocab, today(), make_reading_runner(run_sql))
+    reader = FinanceReader(vocab, today(), make_reading_runner(run_sql), unavailable)
     return PackSpec(
         name="household_finance",
         read_schema="ask",

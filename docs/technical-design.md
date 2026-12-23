@@ -931,8 +931,10 @@ Why budget a local model at all? It costs nothing in money but it does cost time
 | Failure | User sees | Trace | Behaviour |
 |---|---|---|---|
 | Postgres down, web UI | "could not connect to the database. Is `docker compose up -d` running?" (503), within about 5 seconds | `error` in the server's own log, with the endpoint and not the question. At most 20 a day for each endpoint and reason. | No retry loop. |
-| Postgres lost partway, web UI | "the database connection was lost", and for a change, that it may or may not have been saved | `error` in the server's own log. A question lost after the member check is traced in its own run, as a failed `tool_result` or a declined reading. | No retry loop. |
-| Postgres down, terminal | The error. `ask` declines, and asks if the database is up. | No `error` yet (#102) | Exit non-zero. No retry loop. |
+| Postgres lost partway, web UI | "the database connection was lost", and for a change, that it may or may not have been saved | `error` in the server's own log, and in the trace of the work it interrupted: a question, import, job, proposal or rejected suggestion. A job also gets its `run_end`. If the question's own query was cut off, that is a failed `tool_result` instead. | No retry loop. |
+| Postgres lost while the reader gets its names | "could not read the names of your categories, accounts and stores", and why. No reading is shown, because one without the names would blame the question. | `error` (reading), `run_end` with `error` | Not answered. No retry loop. |
+| Postgres lost after a correction is saved, before its rule is proposed | That the category was applied, and that nobody knows whether a rule was proposed. | `error` in a trace of its own | The category stays. |
+| Postgres down, terminal | The error. `ask` says it could not read the names, and asks if the database is up. | `ask` leaves an `error`. The other commands don't yet (#102). | Exit non-zero. No retry loop. |
 | Model OOM / fails to load | "Local model unavailable: <reason>. Using rules only." | `error`, `route` degraded | Continue on rules. |
 | Malformed tool call | Answer or a clear "couldn't build a valid query" | `error` + repair attempt | One repair, then stop. |
 | SQL timeout | "Query took longer than 5 s and was stopped." | `blocked` (limit), `tool_result ok=false` | One repair, then stop. |
