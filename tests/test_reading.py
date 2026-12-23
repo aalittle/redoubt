@@ -15,12 +15,12 @@ from household_finance.demo import load_demo
 from household_finance.generator.household import DEFAULT_SEED, EVAL_TODAY, build_clean
 from household_finance.reading import (
     FIELD_HELP,
-    MERCHANT_SQL,
     FinanceReader,
     Vocabulary,
     build_sql,
 )
 from household_finance.spend import build_pack, spend_analyst
+from household_finance.stores import STORE_SQL
 
 from redoubt.ask import Caller, report_reading, run_reading
 from redoubt.db.bootstrap import APP_ROLE
@@ -152,7 +152,7 @@ def test_a_correction_changes_the_sql_and_is_marked() -> None:
 def test_grouping_by_merchant_groups_store_numbers_together() -> None:
     reading = read("top 2 merchants this year")
     assert reading.sql is not None
-    assert MERCHANT_SQL in reading.sql
+    assert STORE_SQL in reading.sql
     assert "LIMIT 2" in reading.sql
 
 
@@ -367,7 +367,7 @@ def test_income_with_income_left_out_is_declined() -> None:
 def test_merchants_are_filtered_by_key_so_every_store_counts() -> None:
     reading = read("How much at Sobeys in October?")
     assert reading.sql is not None
-    assert f"{MERCHANT_SQL} IN ('sobeys')" in reading.sql
+    assert f"{STORE_SQL} IN ('sobeys')" in reading.sql
 
 
 def test_but_not_at_leaves_a_merchant_out() -> None:

@@ -15,6 +15,7 @@ import psycopg
 
 import redoubt
 from household_finance.categorize import CategorizeError, Connection, refused
+from household_finance.stores import store_name
 from redoubt.agents import AgentSpec, PackSpec
 from redoubt.ask import Caller, identify, run_question
 from redoubt.db.errors import database_errors_traced
@@ -58,21 +59,6 @@ class Item:
     descriptions: tuple[str, ...]  # as in the table; the branches of one store differ
 
 
-# What a bank or a card reader writes in front of the store's name.
-_IN_FRONT = re.compile(
-    r"^(POS PURCHASE|PURCHASE|POS|REFUND|SQ ?\*|TST ?\*)\s*(?=\w)", re.IGNORECASE
-)
-_REFERENCE = re.compile(r"[*#]\S*\d\S*")  # an order number, as in STORE*133441
-
-
-def store_of(description: str) -> str:
-    """Only the store's name, so that all its branches and orders are one question. A word with a
-    digit is a branch number. The first word always stays: 7-ELEVEN."""
-    name = _REFERENCE.sub(" ", _IN_FRONT.sub("", description))
-    words = [w for i, w in enumerate(name.split()) if i == 0 or not any(c.isdigit() for c in w)]
-    return " ".join(words).upper() or description
-
-
 @dataclass
 class ModelResult:
     job_id: UUID
@@ -108,7 +94,7 @@ def _open_items(conn: Connection) -> list[Item]:
     ).fetchall()
     stores: dict[tuple[str, str], list[str]] = {}  # a dict keeps the order things went in
     for description, money in rows:
-        stores.setdefault((store_of(description), money), []).append(description)
+        stores.setdefault((store_name(description).upper(), money), []).append(description)
     return [Item(store, money, tuple(names)) for (store, money), names in stores.items()]
 
 

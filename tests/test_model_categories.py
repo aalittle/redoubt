@@ -21,7 +21,6 @@ from household_finance.model_categories import (
     ModelResult,
     parse_answer,
     run_model_job,
-    store_of,
 )
 from household_finance.spend import build_pack
 from psycopg.rows import TupleRow
@@ -275,10 +274,3 @@ def test_the_branches_of_a_store_are_one_question(world: World) -> None:
     assert len({world.waiting()[d] for d in ("FRESH MART #1", "FRESH MART #2")}) == 1
     asked = str(world.provider.requests[0].messages[-1])
     assert "FRESH MART" in asked and "#" not in asked and "7-ELEVEN" in asked
-
-
-def test_the_name_of_a_store_is_all_that_is_asked() -> None:
-    for text in ("FRESH MART", "POS PURCHASE FRESH MART", "Fresh Mart #12", "SQ *FRESH MART 9A"):
-        assert store_of(text) == "FRESH MART"
-    assert store_of("FRESHMART*133441") == "FRESHMART"
-    assert store_of("REFUND") == "REFUND" and store_of("#12") == "#12"
