@@ -9,10 +9,13 @@ import psycopg
 import psycopg.errors
 import pytest
 
+from redoubt.ask import ReadingResult, _run_reading_sql  # pyright: ignore[reportPrivateUsage]
 from redoubt.cli import main
 from redoubt.db.command import NO_CONNECTION, START_IT
 from redoubt.db.errors import LOST, LOST_WHILE_SAVING, database_errors_traced, is_traced
 from redoubt.query_isolation import QueryTimedOut, QueryUnavailable
+from redoubt.reading import Reader
+from redoubt.tools import ToolError
 from redoubt.trace import ErrorEvent, RunEnd, TraceError, TraceEvent, TraceWriter, read_trace
 
 ID = str(uuid4())
@@ -181,3 +184,19 @@ def test_the_finance_tools_call_an_outage_an_outage() -> None:
 
     assert _tool_error(QueryUnavailable("gone")).outage
     assert not _tool_error(QueryTimedOut("server_timeout")).outage
+
+
+def test_a_question_that_loses_the_database_during_its_query_leaves_an_error(
+    tmp_path: Path,
+) -> None:
+    class Gone:
+        def run(self, sql: str) -> None:
+            raise ToolError("the database connection was lost", outage=True)
+
+    path = tmp_path / "run.jsonl"
+    outcome = ReadingResult(uuid4(), None, {})
+    with TraceWriter(path, uuid4()) as trace:
+        _run_reading_sql(cast(Reader, Gone()), "select 1", trace, outcome)
+    (error,) = [e for e in read_trace(path) if isinstance(e, ErrorEvent)]
+    assert (error.where, error.message) == ("reading_sql", "the database connection was lost")
+    assert outcome.error == error.message
