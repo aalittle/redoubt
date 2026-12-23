@@ -155,7 +155,7 @@ export function Talk({
   // The server's list, plus any answer it has not listed yet, oldest first.
   const listed = new Set(runs.map((run) => run.id));
   const items = [...runs, ...turns.map((turn) => turn.run).filter((run) => !listed.has(run.id))].sort(
-    (a, b) => Date.parse(a.at) - Date.parse(b.at),
+    (a, b) => time(a) - time(b),
   );
   const mine = new Map(turns.map((turn) => [turn.run.id, turn]));
   const recent = new Set(items.slice(-RECENT).map((run) => run.id));
@@ -209,7 +209,7 @@ export function Talk({
                       show(run.id);
                     }}
                   >
-                    <time dateTime={run.at}>{shortTime(run.at)}</time>
+                    <time dateTime={run.at}>{run.at ? shortTime(run.at) : "Time not known"}</time>
                     <span className="asked">{run.input || "(no question)"}</span>
                     <span className="ending">{ending(run)}</span>
                   </button>
@@ -283,7 +283,7 @@ function changeFrom(id: string, name: string, sections: Section[]): Run {
   const first = sections.flatMap((section) => section.events)[0];
   return {
     id,
-    at: first?.ts ?? new Date().toISOString(),
+    at: first?.ts ?? "", // not known, and the page must not make one up
     agent: "",
     surface: "",
     input: name,
@@ -293,6 +293,9 @@ function changeFrom(id: string, name: string, sections: Section[]): Run {
     corrects: null,
   };
 }
+
+/** For the order of the list: something with no known time goes last. */
+const time = (run: Run) => (run.at ? Date.parse(run.at) : Number.MAX_SAFE_INTEGER);
 
 const ending = (run: Run) =>
   run.kind === "change"
@@ -333,7 +336,7 @@ function Opened({
   const heading = (
     <>
       <p className="quiet">
-        {when(run.at)}
+        {run.at ? when(run.at) : "Time not known"}
         {run.surface === "cli" && (run.kind === "job" ? " · from the terminal" : " · asked in the terminal")}
       </p>
       <h2 tabIndex={-1}>{run.input || "(no question)"}</h2>
