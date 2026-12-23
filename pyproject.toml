@@ -8,6 +8,7 @@ authors = [
 ]
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "httpx==0.28.1",      # the cloud model's API; FastAPI's test client can't use 0.29 yet
     "fastapi==0.168.4",   # the web UI's API (PRD constraint 1)
     # MLX needs Apple Silicon; on Linux (CI, the Docker image) the harness runs without it.
     "mlx-lm>=0.32.2; sys_platform == 'darwin' and platform_machine == 'arm64'",
@@ -70,7 +71,6 @@ addopts = "-ra"
 
 [dependency-groups]
 dev = [
-    "httpx==0.28.1",      # FastAPI's test client; Starlette does not support 0.29 yet
     "pyright[nodejs]>=1.1.414",
     "pytest>=9.2.0",
     "ruff>=0.17.3",

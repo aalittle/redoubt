@@ -27,7 +27,7 @@ All documentation lives in `docs/`. `docs/README.md` is the index; update it whe
 
 ## Rules that must never break
 
-Some pieces named below are not built yet: the cloud API route and `runner/` (`docs/architecture.md` shows where each fits). Every rule applies now. Where a rule names one of these pieces, it also says how that piece must work when it is built; until then nothing does that job, so do not rely on it.
+One piece named below is not built yet: `runner/` (`docs/architecture.md` shows where it fits). Every rule applies now. Until it is built nothing does that job, so do not rely on it.
 
 1. **Nothing in `src/redoubt/` imports from `examples/`, and packs don't import each other.** No domain knowledge in the harness. Agents are `AgentSpec`s on top of one pack (ADR 0005). `tests/test_harness_boundary.py` enforces the import rules.
 2. **No implicit writes.** Tools have effect `read`, `propose_write`, or `exec`. A `propose_write` tool returns a proposal; only `approvals.approve()` writes, after a human approves.
@@ -64,6 +64,9 @@ uv run redoubt categorize               # suggestions from rules; changes no tra
 uv run redoubt suggestions [--approve-above 0.9]
 uv run redoubt correct TXN CATEGORY
 uv run redoubt ask "..." [--as MEMBER]   # --model-sql needs the model in ~/.redoubt/models/
+uv run redoubt ask "..." --route api     # Command A: made-up data only, after `redoubt cloud on`
+uv run redoubt cloud on|off|status [--as MEMBER]
+uv run redoubt budget [--set local|api --session N --month N --for MEMBER] [--as MEMBER]
 uv run redoubt memory list|add TYPE TEXT|delete ID|share ID|unshare ID [--as MEMBER]
 uv run redoubt session end [--as MEMBER]   # end your sessions and revoke their tokens
 uv run redoubt trace <run_id>           # a proposal's id works too

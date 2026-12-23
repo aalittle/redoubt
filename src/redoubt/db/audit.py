@@ -27,7 +27,7 @@ from redoubt.db.settings import DbSettings
 
 PUBLIC = "public"  # the pseudo-role meaning "every role"
 APP_WRITES = {"SELECT", "INSERT", "UPDATE", "DELETE"}
-APP_MAY_NOT_UPDATE = {"write_log", "memory_change", "approval"}
+APP_MAY_NOT_UPDATE = {"write_log", "memory_change", "approval", "budget_ledger"}
 APP_MAY_NOT_DELETE = {
     "write_log",
     "memory_change",
@@ -35,6 +35,8 @@ APP_MAY_NOT_DELETE = {
     "proposal",
     "approval",
     "capability_token",
+    "budget_ledger",
+    "budget_cap",
 }
 APP_PROPOSAL_UPDATE_COLUMNS = {"status"}  # what was shown is what gets applied (ADR 0014)
 APP_TOKEN_UPDATE_COLUMNS = {"revoked_at"}  # a token may be revoked, never widened or extended

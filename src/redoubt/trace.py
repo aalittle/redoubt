@@ -155,6 +155,7 @@ class Blocked(_Event):
         "sandbox",
         "limit",
         "budget",
+        "cloud",
         "proposal",
         "correction",
         "web",

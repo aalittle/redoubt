@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from household_finance.kinds import KINDS, MEMORY_TYPES
 from household_finance.reading import FinanceReader, Vocabulary
 from household_finance.screens import SURFACE
-from redoubt.agents import AgentSpec, PackSpec
+from redoubt.agents import AgentSpec, PackSpec, RoutingPolicy
 from redoubt.db.settings import DbSettings, load_settings
 from redoubt.memory import suggest_tool
 from redoubt.query_isolation import (
@@ -159,6 +159,7 @@ def spend_analyst(today: date, reader: FinanceReader | None = None) -> AgentSpec
         tools=frozenset({"ask_spending"}),
         temperature=0.0,  # as measured
         reader=reader,
+        routing=RoutingPolicy(routes=("local", "api")),
         memory_reads=frozenset(kind.name for kind in MEMORY_TYPES),
     )
 
@@ -223,6 +224,7 @@ def build_pack(
     reader = FinanceReader(vocab, today(), make_reading_runner(run_sql), unavailable)
     return PackSpec(
         name="household_finance",
+        supports_synthetic=True,
         read_schema="ask",
         tools=[
             make_ask_spending(run_sql, describe_tool(categories, accounts)),

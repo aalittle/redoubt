@@ -40,3 +40,4 @@ Start with the PRD, then the architecture, then the technical design.
 | [0019](adr/0019-a-token-is-for-one-run.md) | A token is for one run, and storing a proposal checks it again (proposed) |
 | [0020](adr/0020-private-text-stays-out-of-traces.md) | After reading private text, prose is hashed and quotes are blanked (proposed) |
 | [0021](adr/0021-memory-is-written-by-its-member.md) | A note is saved only by its member, and a separate agent suggests them (proposed) |
+| [0022](adr/0022-the-router-only-steps-down.md) | The router is asked before every call, and only steps down (proposed) |

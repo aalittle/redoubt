@@ -40,7 +40,13 @@ from redoubt.messages import (
     ToolMessage,
     UserMessage,
 )
-from redoubt.providers.base import ChatRequest, ModelOutputError, ModelProvider, ProviderError
+from redoubt.providers.base import (
+    ChatRequest,
+    ModelOutputError,
+    ModelProvider,
+    ProviderError,
+    Usage,
+)
 from redoubt.tools import Proposal, ToolContext, ToolContractError, ToolError, ToolResult
 from redoubt.trace import (
     RAW_OUTPUT_LIMIT,
@@ -101,6 +107,59 @@ class AccessError(Exception):
     is not a yes. The message is safe to show."""
 
 
+class ModelRouter(Protocol):
+    """Picks the model before each call. In production, `routing.Router`."""
+
+    notices: list[str]  # for the person: warnings, and each step down
+    rules_only: bool  # no model may be used any more
+
+    def choose(self) -> ModelProvider | None:
+        """None when no model may be used. Traces the choice."""
+        ...
+
+    def used(self, provider: ModelProvider, usage: Usage) -> None: ...
+
+    def failed(self, provider: ModelProvider) -> bool:
+        """True if another model takes over."""
+        ...
+
+
+class OneModel:
+    """Always the same model, and no caps. For tests: production runs get a Router."""
+
+    def __init__(
+        self,
+        provider: ModelProvider,
+        trace: TraceWriter,
+        reason: str,
+        budget_ok: Callable[[], bool],
+    ) -> None:
+        self.notices: list[str] = []
+        self.rules_only = False
+        self._provider = provider
+        self._trace = trace
+        self._reason = reason
+        self._budget_ok = budget_ok
+        self._traced = False
+
+    def choose(self) -> ModelProvider | None:
+        if not self._traced:
+            self._trace.emit(
+                RouteEvent,
+                route=self._provider.route,
+                provider=self._provider.name,
+                reason=self._reason,
+            )
+            self._traced = True
+        return self._provider if self._budget_ok() else None
+
+    def used(self, provider: ModelProvider, usage: Usage) -> None:
+        pass
+
+    def failed(self, provider: ModelProvider) -> bool:
+        return False
+
+
 # Stores a proposal and puts it in the trace. Returns its id, or raises ProposalError.
 StoreProposal = Callable[[AnyTool, Proposal, ToolContext], UUID]
 # Called with the stop reason and the tokens in and out, before the run_end.
@@ -136,6 +195,8 @@ class RunResult:
     outcomes: list[ToolOutcome] = field(default_factory=lambda: [])
     steps: int = 0
     tool_calls: int = 0
+    notices: list[str] = field(default_factory=lambda: [])  # what the router has to say
+    rules_only: bool = False  # no model may be used, so the caller may answer from rules
 
 
 class _Stop(Exception):
@@ -230,12 +291,11 @@ class _Run:
         self,
         agent: AgentSpec,
         tools: dict[str, AnyTool],
-        provider: ModelProvider,
+        router: ModelRouter,
         context: ToolContext,
         trace: TraceWriter,
         authorize: Authorizer,
         limits: Limits,
-        budget_ok: Callable[[], bool],
         clock: Callable[[], float],
         memory: Sequence[MemoryNote],
         store: StoreProposal | None,
@@ -246,11 +306,10 @@ class _Run:
         self.store = store
         self.end = end
         self.tools = tools
-        self.provider = provider
+        self.router = router
         self.trace = trace
         self.authorize = authorize
         self.limits = limits
-        self.budget_ok = budget_ok
         self.clock = clock
         self.started = clock()
         self.context = replace(context, seconds_left=self.seconds_left)
@@ -483,7 +542,22 @@ class _Run:
         self.result.proposals.append(proposal)
         return self.document(call.id, {"status": "awaiting_approval"})
 
-    def model_turn(self, messages: list[Message], step: int) -> AssistantMessage | None:
+    def choose(self) -> ModelProvider:
+        provider = self.router.choose()
+        if provider is None:
+            self.trace.emit(Blocked, what="budget", detail="token budget used up")
+            raise _Stop("budget_exhausted", "the token budget is used up")
+        return provider
+
+    def count(self, provider: ModelProvider, usage: Usage | None) -> None:
+        if usage is not None:
+            self.tokens_in += usage.tokens_in
+            self.tokens_out += usage.tokens_out
+            self.router.used(provider, usage)
+
+    def model_turn(
+        self, provider: ModelProvider, messages: list[Message], step: int
+    ) -> AssistantMessage | None:
         """One model call. Returns None when the reply could not be parsed and may be retried."""
         request = ChatRequest(
             messages=messages,
@@ -492,7 +566,7 @@ class _Run:
             timeout_seconds=max(self.seconds_left(), 0.0),
         )
         try:
-            response = self.provider.chat(request)
+            response = provider.chat(request)
         except ModelOutputError as exc:
             self.trace.emit(
                 ErrorEvent,
@@ -502,14 +576,20 @@ class _Run:
                 recoverable=self.malformed < 1,
                 raw=None if self.has_sensitive else exc.raw[:RAW_OUTPUT_LIMIT],
             )
+            self.count(provider, exc.usage)
             self.count_malformed(exc.reason)
             return None
         except ProviderError as exc:
-            self.trace.emit(ErrorEvent, where="provider", message=str(exc), recoverable=False)
-            raise _Stop("error", f"the model is unavailable: {exc}") from exc
+            self.count(provider, exc.usage)
+            another = self.router.failed(provider)
+            self.trace.emit(ErrorEvent, where="provider", message=str(exc), recoverable=another)
+            if not another:
+                raise _Stop("error", f"the model is unavailable: {exc}") from exc
+            # A different model, once. A router only ever moves down, so this can't go round.
+            self.check_time()
+            return self.model_turn(self.choose(), messages, step)
 
-        self.tokens_in += response.usage.tokens_in
-        self.tokens_out += response.usage.tokens_out
+        self.count(provider, response.usage)
         reply = response.message
         # Private arguments would otherwise reach the trace through the model's own text.
         private = any(
@@ -519,7 +599,7 @@ class _Run:
         self.trace.emit(
             ModelCall,
             step=step,
-            provider=self.provider.name,
+            provider=provider.name,
             tokens_in=response.usage.tokens_in,
             tokens_out=response.usage.tokens_out,
             latency_ms=response.latency_ms,
@@ -593,16 +673,14 @@ class _Run:
         if self.memory:
             messages.extend(self.memory_turn())
         while True:
-            if not self.budget_ok():
-                self.trace.emit(Blocked, what="budget", detail="token budget used up")
-                raise _Stop("budget_exhausted", "the token budget is used up")
+            provider = self.choose()
             if self.result.steps >= self.limits.max_steps:
                 self.trace.emit(Blocked, what="limit", detail="max steps reached")
                 raise _Stop("limit_reached", "the run reached its step limit")
             self.check_time()
 
             self.result.steps += 1
-            reply = self.model_turn(messages, self.result.steps)
+            reply = self.model_turn(provider, messages, self.result.steps)
             if reply is None:
                 messages.append(
                     UserMessage(content="Your last reply could not be read. Reply again.")
@@ -669,6 +747,7 @@ def run_agent(
     trace: TraceWriter,
     authorize: Authorizer,
     *,
+    router: ModelRouter | None = None,
     route_reason: str = "agent_default",
     surface: str = "cli",
     eval_mode: bool = False,
@@ -684,21 +763,22 @@ def run_agent(
 
     `begin`, `store` and `end` are the rest of what `authorize` belongs to: they mint the run's
     tokens, store its proposals and revoke the tokens. Without `store`, a proposal is only returned.
+    With `router`, it picks the model for each call and `provider` is not used.
 
     Nothing the model, a tool, or the authorizer does escapes as an exception, and a run_end is
     always attempted. Only a wrong setup (see _check_boundary) or an interrupt such as Ctrl-C is
     raised, and an interrupt still gets its run_end first.
     """
     _check_boundary(agent, tools, context, trace)
+    router = router or OneModel(provider, trace, route_reason, budget_ok)
     run = _Run(
         agent,
         tools,
-        provider,
+        router,
         context,
         trace,
         authorize,
         limits or Limits(),
-        budget_ok,
         clock,
         memory,
         store,
@@ -718,7 +798,6 @@ def run_agent(
             harness_version=redoubt.__version__,
             eval_mode=eval_mode,
         )
-        trace.emit(RouteEvent, route=provider.route, provider=provider.name, reason=route_reason)
         if begin is not None:
             begin()
         run.loop(user_input)
@@ -741,6 +820,7 @@ def run_agent(
         result.error = "interrupted"
         raise
     finally:
+        result.notices, result.rules_only = list(router.notices), router.rules_only
         _finish(run)
     return result
 

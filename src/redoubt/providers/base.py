@@ -14,6 +14,7 @@ class ModelOutputError(ValueError):
 
     def __init__(self, reason: str, detail: str, raw: str) -> None:
         super().__init__(f"{reason}: {detail}")
+        self.usage: Usage | None = None  # a reply that can't be read still cost tokens
         self.reason = reason
         self.detail = detail
         self.raw = raw
@@ -21,6 +22,8 @@ class ModelOutputError(ValueError):
 
 class ProviderError(RuntimeError):
     """The model could not run at all: out of memory, not loaded, or the API failed."""
+
+    usage: "Usage | None" = None  # set when it stopped partway and the count is known
 
 
 class ChatRequest(BaseModel):

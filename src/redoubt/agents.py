@@ -42,12 +42,6 @@ class RoutingPolicy:
 
 
 @dataclass(frozen=True)
-class BudgetCaps:
-    session_tokens: int | None = None
-    month_tokens: int | None = None
-
-
-@dataclass(frozen=True)
 class AgentSpec:
     name: str
     pack: str
@@ -58,7 +52,6 @@ class AgentSpec:
     routing: RoutingPolicy = field(default_factory=RoutingPolicy)
     memory_reads: frozenset[str] = frozenset()
     memory_writes: frozenset[str] = frozenset()
-    budget: BudgetCaps = field(default_factory=BudgetCaps)
     evals: str | None = None
     temperature: float = 0.3  # the spike measured spend questions at 0
     # Reads the question in code before any model, and builds the SQL from that reading. When
@@ -137,6 +130,8 @@ class Registry:
         # Type hints aren't checked at run time, so "API" would otherwise slip past the check below.
         if not set(agent.routing.routes) <= set(get_args(Route)):
             raise RegistryError(f"{where} has unknown routes: {agent.routing.routes}")
+        if "local" not in agent.routing.routes:  # a run must have somewhere to step down to
+            raise RegistryError(f"{where} must allow the local route")
         if agent.mode not in ("chat", "batch"):
             raise RegistryError(f"{where} has unknown mode {agent.mode}")
         if "api" in agent.routing.routes and not pack.supports_synthetic:
