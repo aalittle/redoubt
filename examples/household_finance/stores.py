@@ -43,12 +43,13 @@ def store_name(description: str) -> str:
 
 
 def name_start(description: str) -> str:
-    """What stands before the first number: `SQ *SHELL #12 TORONTO` -> `shell`. Unlike store_name,
-    this is text the description really holds, so a rule can look for it."""
+    """What stands before a branch or order number: `SQ *BLUE DOOR #12 TORONTO` -> `blue door`.
+    Unlike store_name, this is text the description really holds, so a rule can look for it. A bare
+    number may be part of the name, so it stays: `PIER 1 IMPORTS #12` -> `pier 1 imports`."""
     text = " ".join(description.split())
     text = re.sub(_AT_THE_END, "", text, flags=re.IGNORECASE)
     text = re.sub(_IN_FRONT, "", text, flags=re.IGNORECASE)
-    return re.split(f"{_REFERENCE}|{_NUMBER}", text)[0].strip().lower()
+    return re.split(_REFERENCE, text)[0].strip().lower()
 
 
 def _store_sql() -> str:

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { get, post, type Outcome, type Pack, type Proposal, type Queue, type QueueItem } from "./api";
-import { about, agreed, grouped, suggestion, ticked, toReject, toSend, version, type Group } from "./groups";
+import { about, agreed, grouped, suggestion, sureOf, ticked, toReject, toSend, version, type Group } from "./groups";
 import { asText, Fields, filled, Heading, Message, plural, sentence, useAction, when } from "./shared";
 import type { Target } from "./Talk";
 
@@ -31,6 +31,8 @@ export function Review({
   const [proposals, setProposals] = useState<Proposal[]>([]);
   const [queue, setQueue] = useState<Queue>({ items: [], choices: [] });
   const [shown, setShown] = useState(PAGE);
+  // The ids of unticked rows. Here and not in each group, because the button for all of them counts.
+  const [off, setOff] = useState<ReadonlySet<string>>(new Set());
   const [above, setAbove] = useState("0.9");
   const { busy, note, act } = useAction();
 
@@ -66,7 +68,7 @@ export function Review({
   const sure =
     above.trim() === "" || Number.isNaN(limit)
       ? []
-      : queue.items.filter((i) => i.suggested !== null && i.confidence !== null && i.confidence >= limit);
+      : sureOf(queue.items, off, limit);
 
   const done = (outcome: Outcome) =>
     outcome.status === "already" ? outcome.message : `Done: ${plural(outcome.changes, "row")} changed.`;
@@ -204,6 +206,8 @@ export function Review({
               <GroupRow
                 key={version(group)}
                 group={group}
+                off={off}
+                setOff={setOff}
                 options={queue.choices}
                 disabled={busy || !owner}
                 onSave={(items, choice) => change(() => save(items, choice))}
@@ -229,19 +233,22 @@ export function Review({
 
 function GroupRow({
   group,
+  off,
+  setOff,
   options,
   disabled,
   onSave,
   onReject,
 }: {
   group: Group;
+  off: ReadonlySet<string>;
+  setOff: (off: ReadonlySet<string>) => void;
   options: string[];
   disabled: boolean;
   onSave: (items: QueueItem[], choice: string) => void;
   onReject: (ids: string[]) => void;
 }) {
   const [choice, setChoice] = useState(agreed(group.items) ?? "");
-  const [off, setOff] = useState<ReadonlySet<string>>(new Set());
   const items = ticked(group, off);
   const suggested = toReject(items);
   const differ = agreed(group.items) === null && toReject(group.items).length > 0;
@@ -258,7 +265,7 @@ function GroupRow({
           <span className="label">{group.name}</span>
           <span className="quiet">{about(group)}</span>
         </summary>
-        <p className="quiet">Untick a row that is not this store, or needs another choice. Only ticked rows change.</p>
+        <p className="quiet">Untick a row that is not this store, or needs another choice. Every button here, and the one that approves by confidence, leaves unticked rows alone.</p>
         <ul className="details">
           {group.items.map((item) => (
             <li key={item.id}>

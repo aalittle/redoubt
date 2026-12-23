@@ -26,6 +26,7 @@ console.log(JSON.stringify(page.grouped(items).map((group) => {
     version: page.version(group),
     send: page.toSend(ticked, choice),
     reject: page.toReject(ticked),
+    sure: page.sureOf(group.items, new Set(off), 0.9).map((item) => item.id),
   };
 })));
 """
@@ -93,6 +94,12 @@ def test_only_ticked_rows_are_sent() -> None:
     assert shop["reject"] == ["1"]  # and only a row that has a suggestion can lose it
 
 
+def test_approving_by_confidence_leaves_out_unticked_and_unscored_rows() -> None:
+    items = [item("1", **RULE), item("2", **RULE), item("3", **MODEL), item("4"),
+             item("5", **{**RULE, "confidence": 0.5})]  # fmt: skip
+    assert page(items, ["2"], "x")[0]["sure"] == ["1"]
+
+
 def test_a_choice_is_forgotten_when_the_group_changes() -> None:
     def version(*items: dict[str, Any]) -> str:
         return page(list(items), [], "x")[0]["version"]
@@ -113,6 +120,9 @@ def test_the_page_uses_this_code_and_shows_every_rows_text() -> None:
     review = (SOURCE.parent / "Review.tsx").read_text()
     row = review.split("function GroupRow(")[1].split("function AddForm(")[0]
     assert "key={version(group)}" in review and "grouped(queue.items)" in review
+    assert "sureOf(queue.items, off, limit)" in review and "decide(sure," in review
     assert "const items = ticked(group, off);" in row
+    assert 'useState(agreed(group.items) ?? "")' in row
+    assert "checked={!off.has(item.id)}" in row and "tick(item.id, e.target.checked)" in row
     assert "onSave(items, choice)" in row and "onReject(suggested)" in row
     assert re.search(r"group\.items\.map\(\(item\) => \(.*\{item\.label\}", row, re.DOTALL)

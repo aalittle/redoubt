@@ -102,7 +102,7 @@ class CategoryQueue:
         ((category, seen),) = made
         txns = [_txn_id(choice.id) for choice in choices]
         try:
-            return correct(conn, member, trace_root, txns, category, seen)
+            return correct(conn, member, trace_root, txns, category, seen, others_left_out=True)
         except CategorizeError as error:
             raise SurfaceError(str(error)) from None
 

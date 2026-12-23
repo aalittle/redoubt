@@ -753,11 +753,12 @@ def test_a_correction_that_worked_never_reads_as_undone(
     world.conn.execute(
         "update txn set norm_description = %s", ("\u03c4\u03b1\u0390\u03b6\u03c9 shop",)
     )
-    item = {"id": ids[1], "current": None, "choice": "Groceries"}
-    reply = owner.post("/api/queue/correct", {"items": [item]})
+    items = [{"id": i, "current": None, "choice": "Groceries"} for i in ids[1:]]
+    reply = owner.post("/api/queue/correct", {"items": items})
     assert reply.json()["proposal"]
     owner.post(f"/api/proposals/{reply.json()['proposal']}/approve")
-    assert owner.post("/api/queue/refresh").json()["message"].startswith("1 suggested")
+    world.conn.execute("update txn set category_id = null, category_source = null")
+    assert owner.post("/api/queue/refresh").json()["message"].startswith("3 suggested")
 
 
 def test_rejecting_one_rule_leaves_the_next_one(world: World, owner: Browser) -> None:
@@ -816,6 +817,13 @@ def test_the_queue_names_each_rows_store_and_a_decision_changes_only_its_rows(
     assert reply.json()["changes"] == 3 and reply.json()["proposal"]
     changed = world.conn.execute("select id::text from txn where category_id is not null")
     assert {row[0] for row in changed.fetchall()} == {i["id"] for i in group} - {off}
+    # A row that was seen and left out is not given the same category by an exact rule.
+    items = [i for i in queue["items"] if i["label"].startswith("FRESH")]
+    world.conn.execute(
+        "update txn set norm_description = 'FRESH MART' where norm_description like 'FRESH%'"
+    )
+    body = {"id": items[0]["id"], "current": None, "choice": "Groceries"}
+    assert owner.post("/api/queue/correct", {"items": [body]}).json()["proposal"] is None
     # The one left is still in the same group, though the rest of its store is done.
     left = [i for i in owner.http.get("/api/queue").json()["items"] if i["id"] == off]
     assert [i["group"] for i in left] == ["BRIGHT BASKET"]

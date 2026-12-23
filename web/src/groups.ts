@@ -19,8 +19,8 @@ export function grouped(items: QueueItem[]): Group[] {
   return [...groups.values()].sort((a, b) => some(b) - some(a) || b.items.length - a.items.length);
 }
 
-/** Changes when any row or suggestion does. The page then forgets what was chosen and unticked,
- * so that a choice is never sent for rows it was not made about. */
+/** Changes when any row or suggestion does. The page then forgets what was chosen, so that a
+ * choice is never sent for rows it was not made about. What was unticked stays unticked. */
 export const version = (group: Group) =>
   JSON.stringify([group.name, group.items.map((item) => [item.id, item.current, item.suggested])]);
 
@@ -57,6 +57,12 @@ export function toSend(items: QueueItem[], choice: string): Send {
     items: items.map((item) => ({ id: item.id, current: item.current, choice })),
   };
 }
+
+/** What the button for all groups approves. It leaves out unticked rows too. */
+export const sureOf = (items: QueueItem[], off: ReadonlySet<string>, limit: number) =>
+  items.filter(
+    (item) => item.suggested !== null && item.confidence !== null && item.confidence >= limit && !off.has(item.id),
+  );
 
 export const toReject = (items: QueueItem[]) =>
   items.filter((item) => item.suggested !== null).map((item) => item.id);

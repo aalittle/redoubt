@@ -16,6 +16,7 @@ from household_finance.categorize import (
     pending_suggestions,
     propose,
     reject_suggestions,
+    rule_for,
     run_job,
     set_categories,
 )
@@ -23,7 +24,7 @@ from household_finance.categorize import Rule as JobRule
 from household_finance.kinds import KINDS, category_name, matches, rule_pattern
 from psycopg.rows import TupleRow
 
-from redoubt.approvals import ProposalError, approve, list_pending
+from redoubt.approvals import ProposalError, approve, list_pending, reject
 from redoubt.cli import main
 from redoubt.db.bootstrap import APP_ROLE
 from redoubt.db.settings import DbSettings
@@ -298,8 +299,10 @@ def buy(world: World, *descriptions: str) -> list[UUID]:
     return made
 
 
-def rule_after(world: World, txns: list[UUID], category: str = "A") -> tuple[str, str, int] | None:
-    """Correct these rows, and read the rule that then waits for approval."""
+def rule_after(
+    world: World, txns: list[UUID], category: str = "A", decide: bool = True
+) -> tuple[str, str, int] | None:
+    """Correct these rows, and read the rule that then waits. It is rejected unless told not to."""
     outcome, rule = correct(world.conn, world.owner, world.traces, txns, category)
     assert (outcome.status, outcome.changes) == ("done", len(txns)), outcome.message
     if rule is None:
@@ -310,6 +313,8 @@ def rule_after(world: World, txns: list[UUID], category: str = "A") -> tuple[str
         (rule,),
     ).fetchone()
     assert row is not None
+    if decide:
+        reject(world.conn, KINDS, rule, world.owner.id, world.traces)
     return row[0], row[1], row[2]
 
 
@@ -326,6 +331,16 @@ def rule_after(world: World, txns: list[UUID], category: str = "A") -> tuple[str
         # A short name is looked for only at the start: ESSO is in ESPRESSO BAR.
         (("ESSO #1", "ESSO #2", "SQ *ESSO"), ("ESSO", "prefix", 75)),
         (("ESSO", "SQ *ESSO"), ("ESSO", "exact", 50)),
+        (("BP #1", "BP #2"), ("BP #1", "exact", 50)),
+        # A number in the name stays in the rule. Never `prefix THE`, `PIER` or `FOREVER`.
+        (("THE 1 STOP SHOP #1", "THE 1 STOP SHOP #2"), ("THE 1 STOP SHOP", "prefix", 75)),
+        (("PIER 1 IMPORTS #12", "PIER 1 IMPORTS #15"), ("PIER 1 IMPORTS", "prefix", 75)),
+        (("FOREVER 21 #55", "FOREVER 21 #56"), ("FOREVER 21", "prefix", 75)),
+        (("E-TRANSFER 123 BOB", "E-TRANSFER 456 BOB"), ("E-TRANSFER 123 BOB", "exact", 50)),
+        # One odd line can't widen it.
+        (("THE BAY #1", "THE BAY #2", "THE #9 BAY"), ("THE BAY", "prefix", 75)),
+        # Two stores.
+        (("BLUE DOOR #1", "BLUE DOOR CAFE"), ("BLUE DOOR #1", "exact", 50)),
     ],
 )
 def test_the_rule_for_a_store_with_several_spellings(
@@ -363,6 +378,37 @@ def test_a_rule_that_is_there_already_is_not_proposed_again(world: World) -> Non
     world.apply("add_category", {"names": ["A", "B"]}, 2)
     world.rule("BLUE DOOR", "A", "prefix")
     assert rule_after(world, buy(world, "BLUE DOOR #1", "BLUE DOOR #2")) is None
+
+
+def test_only_what_no_rule_covers_gets_a_rule(world: World) -> None:
+    world.apply("add_category", {"names": ["A"]})
+    world.rule("BLUE DOOR", "A", "prefix")
+    rows = buy(world, "BLUE DOOR #1", "BLUE DOOR #1", "BLUEDOOR*77")
+    assert rule_after(world, rows) == ("BLUEDOOR*77", "exact", 50)
+
+
+def test_the_same_rule_does_not_wait_twice(world: World) -> None:
+    world.apply("add_category", {"names": ["A"]})
+    first = rule_after(world, buy(world, "BLUE DOOR #1", "BLUE DOOR #2"), decide=False)
+    assert first == ("BLUE DOOR", "prefix", 75)
+    assert rule_after(world, buy(world, "BLUE DOOR #1", "BLUE DOOR #2")) is None
+
+
+def test_another_stores_wider_rule_can_not_make_a_new_one_useless(world: World) -> None:
+    world.apply("add_category", {"names": ["A", "B"]}, 2)
+    world.rule("PIER", "B", "prefix", 75)
+    rows = buy(world, "PIERRE DENTAL #1", "PIERRE DENTAL #2")
+    assert rule_after(world, rows) == ("PIERRE DENTAL #1", "exact", 50)
+
+
+def test_an_exact_rule_does_not_reach_a_row_that_was_seen_and_left_out(world: World) -> None:
+    world.apply("add_category", {"names": ["A"]})
+    one, two, _left, other = buy(world, "BLUE DOOR", "BLUE DOOR", "BLUE DOOR", "BLUEDOOR*7")
+    found = rule_for(world.conn, [one, two, other], "A", others_left_out=True)
+    assert found is not None and (found[0].pattern, found[0].match) == ("BLUEDOOR*7", "exact")
+    assert rule_for(world.conn, [one, two], "A", others_left_out=True) is None
+    # `redoubt correct` shows no other rows, so nothing was left out.
+    assert rule_for(world.conn, [one], "A") is not None
 
 
 def test_a_store_whose_rule_says_otherwise_gets_an_exact_one(world: World) -> None:
