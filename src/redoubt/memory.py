@@ -9,7 +9,7 @@ acting (`as_member`). Nothing takes a member's id from a model, a payload or an 
 """
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -21,15 +21,18 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from redoubt.agents import AgentSpec, MemoryType, PackSpec
 from redoubt.approvals import (
+    STILL_PENDING,
     ApplyContext,
     ApplyError,
     Change,
     Kinds,
+    NotNow,
     Outcome,
     PrepareContext,
     ProposalKind,
     approve,
     create_proposal,
+    reject,
 )
 from redoubt.db.bootstrap import MAINT_ROLE
 from redoubt.db.settings import DbSettings
@@ -37,7 +40,7 @@ from redoubt.injection import content_hash, strip_controls
 from redoubt.loop import MemoryNote
 from redoubt.members import THE_MEMBER, as_member
 from redoubt.tools import Proposal, Tool, ToolContext, ToolError
-from redoubt.trace import MemoryWrite, TraceWriter, trace_path
+from redoubt.trace import ErrorEvent, MemoryWrite, TraceError, TraceWriter, trace_path
 
 Connection = psycopg.Connection[TupleRow]
 
@@ -149,7 +152,7 @@ def memory_kind(types: Sequence[MemoryType]) -> ProposalKind[MemoryPayload]:
         name, text = found
         live = conn.execute("select count(*) from memory_entry where status = 'live'").fetchone()
         if live is not None and live[0] >= MAX_LIVE:
-            raise ApplyError(f"there are already {MAX_LIVE} memories; delete one first")
+            raise NotNow(f"there are already {MAX_LIVE} memories; delete one first")
         days = _find_type(types, name).retention_days
         conn.execute(
             "update memory_entry set status = 'live', expires_at = now() + %s where id = %s",
@@ -196,12 +199,18 @@ def memory_kind(types: Sequence[MemoryType]) -> ProposalKind[MemoryPayload]:
         ).fetchone()
         if row is None:
             return [("Remember", "(the text is gone; suggest it again)")]
-        days = _find_type(types, row[0]).retention_days
+        # A type can be removed from the pack while a note waits. Approving that note then fails.
+        kind = next((t for t in types if t.name == row[0]), None)
+        if kind is None:
+            kept = "it can't be kept; this type of note is no longer used"
+        else:
+            days = kind.retention_days
+            kept = "until you delete it" if days is None else f"{days} days"
         return [
             ("Remember", row[1]),
             ("Type", row[0]),
             ("Used by", "all of your agents" if row[2] is None else f"only {row[2]}"),
-            ("Kept", "until you delete it" if days is None else f"{days} days"),
+            ("Kept", kept),
         ]
 
     return ProposalKind(
@@ -304,7 +313,43 @@ class MemberMemory:
                 source="memory",
                 affected_rows=1,
             )
-        return approve(self._conn, kinds, proposal, self._member, self._root)
+        try:
+            outcome = approve(self._conn, kinds, proposal, self._member, self._root)
+        except TraceError:
+            self._take_back(proposal)  # the caller will say that nothing was done, so make it true
+            raise
+        if outcome.status == "failed" and not self._conn.closed:
+            # They see the error now, and will type it again. It should not wait in Review too.
+            if reject(self._conn, kinds, proposal, self._member, self._root).status != "done":
+                self._take_back(proposal)
+            said = outcome.message.removesuffix(STILL_PENDING)
+            return replace(outcome, message=said)
+        return outcome
+
+    def _take_back(self, proposal: UUID) -> None:
+        """Undo the first half of `add` when the second half did not happen and a rejection can't
+        be traced. memory_change still records it."""
+        with self._conn.transaction():
+            as_member(self._conn, self._member, THE_MEMBER)
+            row = self._conn.execute(
+                "select m.id, m.content from memory_entry m join proposal p"
+                " on p.payload ->> 'memory_entry' = m.id::text"
+                " where p.id = %s and p.status = 'pending' and m.status = 'pending'"
+                " for update of m",
+                (proposal,),
+            ).fetchone()
+            if row is None:
+                return
+            self._conn.execute(
+                "update memory_entry set status = 'deleted', content = null, deleted_at = now()"
+                " where id = %s",
+                (row[0],),
+            )
+            self._conn.execute(
+                "update proposal set status = 'failed' where id = %s and status = 'pending'",
+                (proposal,),
+            )
+            _log(self._conn, row[0], self._member, self._member, "deleted", row[1])
 
     def delete(self, entry: UUID) -> None:
         """Erase the text now. The row and the log stay, without it."""
@@ -426,4 +471,14 @@ def erase_expired(settings: DbSettings, trace_root: Path) -> int:
                     memory_type=name,
                     content_sha256=content_hash(text),
                 )
+            try:
+                conn.commit()  # inside the trace, so that a commit that fails is in it too
+            except psycopg.Error as error:
+                trace.emit(
+                    ErrorEvent,
+                    where="memory retention",
+                    message=f"not erased: {type(error).__name__}",
+                    recoverable=True,
+                )
+                raise
     return len(found)

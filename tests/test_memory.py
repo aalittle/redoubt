@@ -5,6 +5,7 @@ Real database, real roles, the finance pack's own types and agents. Only the mod
 
 import json
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -18,6 +19,7 @@ from household_finance.kinds import KINDS, MEMORY_TYPES
 from household_finance.spend import build_pack
 from psycopg.rows import TupleRow
 
+import redoubt.approvals
 from redoubt.agents import AgentSpec, MemoryType, PackSpec, Registry, RegistryError
 from redoubt.approvals import (
     ProposalError,
@@ -44,6 +46,7 @@ from redoubt.memory import (
     notes_for,
 )
 from redoubt.trace import (
+    ApprovalEvent,
     MemoryRead,
     MemoryWrite,
     Notice,
@@ -312,8 +315,19 @@ def test_there_is_a_limit_to_what_is_kept(world: World) -> None:
         " select %s, 'alias', 'live', 'x' from generate_series(1, %s)",
         (world.id("ann"), MAX_LIVE),
     )
+    result, _, _ = world.ask("ann", "note_taker", suggest())
+    suggested = result.proposals[0].id
+    assert suggested is not None
     outcome = world.memory("ann").add(KINDS, "alias", "one more", None)
     assert outcome.status == "failed" and "delete one first" in outcome.message
+    assert "pending" not in outcome.message
+    # What they typed is not left behind, and what an agent suggested is not lost.
+    assert world.one("select count(*) from memory_entry where content = 'one more'") == 0
+    assert [p.id for p in list_pending(world.conn, KINDS, world.id("ann"))] == [suggested]
+    outcome = approve(world.conn, KINDS, suggested, world.id("ann"), world.root)
+    assert outcome.status == "failed" and "still pending" in outcome.message
+    world.memory("ann").delete(world.one("select id from memory_entry where content = 'x' limit 1"))
+    assert approve(world.conn, KINDS, suggested, world.id("ann"), world.root).status == "done"
     assert world.memory("bo").add(KINDS, "alias", "mine", None).status == "done"
 
 
@@ -355,6 +369,102 @@ def test_an_untraceable_suggestion_is_not_stored(
     with pytest.raises(TraceError):
         world.memory("ann").add(KINDS, "alias", SECRET, None)
     assert world.one("select count(*) from memory_entry") == 0
+
+
+@pytest.mark.parametrize("fails", ["its event", "its file"])
+def test_nothing_is_left_when_the_approval_cannot_be_traced(
+    world: World, monkeypatch: pytest.MonkeyPatch, fails: str
+) -> None:
+    """The person is told that nothing was done."""
+    real = TraceWriter.emit
+
+    def emit(self: TraceWriter, event_type: Any, **fields: Any) -> Any:
+        if event_type is ApprovalEvent:
+            raise TraceError("disk full")
+        return real(self, event_type, **fields)
+
+    def no_file(*_: Any) -> Path:
+        raise TraceError("disk full")
+
+    if fails == "its event":
+        monkeypatch.setattr(TraceWriter, "emit", emit)
+        outcome = world.memory("ann").add(KINDS, "alias", SECRET, None)
+        assert outcome.status == "failed" and "pending" not in outcome.message
+    else:
+        monkeypatch.setattr(redoubt.approvals, "approval_trace_path", no_file)
+        with pytest.raises(TraceError):
+            world.memory("ann").add(KINDS, "alias", SECRET, None)
+    assert world.one("select count(*) from memory_entry where content is not null") == 0
+    assert list_pending(world.conn, KINDS, world.id("ann")) == []
+    assert world.one("select action from memory_change order by id desc limit 1") == "deleted"
+
+
+def test_a_type_removed_from_the_pack_does_not_break_the_list(world: World) -> None:
+    world.ask("ann", "note_taker", suggest())
+    kinds = {**KINDS, "memory_write": memory_kind([MemoryType("other", True, None)])}
+    [listed] = list_pending(world.conn, kinds, world.id("ann"))
+    assert ("Remember", SECRET) in listed.summary and "no longer used" in str(listed.summary)
+
+
+def test_a_waiting_note_lives_a_day_and_an_approval_is_logged(world: World) -> None:
+    result, _, _ = world.ask("ann", "note_taker", suggest())
+    left = world.one("select expires_at - now() from memory_entry")
+    assert timedelta(hours=23) < left <= timedelta(hours=24)
+    proposal = result.proposals[0].id
+    assert proposal is not None
+    approve(world.conn, KINDS, proposal, world.id("ann"), world.root)
+    actions = world.admin.execute("select action from memory_change order by id").fetchall()
+    assert actions == [("proposed",), ("approved",)]
+
+
+def test_a_waiting_note_cannot_be_shared(world: World) -> None:
+    world.ask("ann", "note_taker", suggest())
+    entry = world.one("update memory_entry set agent = 'spend_analyst' returning id")
+    with pytest.raises(MemoryUnavailable):
+        world.memory("ann").share(entry, MEMORY_TYPES)
+
+
+def test_a_note_being_changed_is_waited_for_or_left(world: World) -> None:
+    """Approving waits for whoever holds the row. The retention job skips it."""
+    result, _, _ = world.ask("ann", "note_taker", suggest())
+    proposal = result.proposals[0].id
+    assert proposal is not None
+    entry, ann = world.one("select id from memory_entry"), world.id("ann")
+    with ThreadPoolExecutor(1) as pool:
+        with world.settings.connect(SUPERUSER) as other:
+            other.execute("select 1 from memory_entry where id = %s for update", (entry,))
+            job = pool.submit(approve, world.conn, KINDS, proposal, ann, world.root)
+            with pytest.raises(TimeoutError):
+                job.result(timeout=0.5)
+            other.execute(
+                "update memory_entry set status = 'deleted', content = null,"
+                " deleted_at = now() where id = %s",
+                (entry,),
+            )
+        assert "gone" in job.result(timeout=10).message
+        late = world.add("bo", "has a date")
+        world.admin.execute("update memory_entry set expires_at = now() where id = %s", (late,))
+        with world.settings.connect(SUPERUSER) as other:
+            other.execute("select 1 from memory_entry where id = %s for update", (late,))
+            assert pool.submit(erase_expired, world.settings, world.root).result(timeout=5) == 0
+        assert erase_expired(world.settings, world.root) == 1
+
+
+def test_an_erasure_that_does_not_commit_is_traced(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.add("ann")
+    world.admin.execute("update memory_entry set expires_at = now()")
+
+    def commit(_: Any) -> None:
+        raise psycopg.OperationalError("lost")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(psycopg.Connection, "commit", commit)
+        with pytest.raises(psycopg.OperationalError):
+            erase_expired(world.settings, world.root)
+    assert "not erased" in world.traces()
+    assert world.one("select content from memory_entry") == SECRET
 
 
 def test_a_note_is_stored_as_one_plain_line(world: World) -> None:
