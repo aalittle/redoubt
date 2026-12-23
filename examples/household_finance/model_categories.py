@@ -23,7 +23,7 @@ from redoubt.members import Member
 from redoubt.providers.base import ModelProvider
 from redoubt.trace import Notice, RunEnd, RunStart, TraceWriter, trace_path
 
-BATCH = 20
+BATCH = 10
 MAX_FAILURES = 2  # batches; then the model is not doing the job, and more tries won't help
 AGENT = "categorizer"
 INSTRUCTIONS = """You sort bank transactions into categories for a household.
@@ -58,11 +58,19 @@ class Item:
     descriptions: tuple[str, ...]  # as in the table; the branches of one store differ
 
 
+# What a bank or a card reader writes in front of the store's name.
+_IN_FRONT = re.compile(
+    r"^(POS PURCHASE|PURCHASE|POS|REFUND|SQ ?\*|TST ?\*)\s*(?=\w)", re.IGNORECASE
+)
+_REFERENCE = re.compile(r"[*#]\S*\d\S*")  # an order number, as in STORE*133441
+
+
 def store_of(description: str) -> str:
-    """Without the words that hold a digit, such as a branch number. They make every branch another
-    question, and tell nothing about what the store sells. The first word always stays: 7-ELEVEN."""
-    words = description.split()
-    return " ".join(w for i, w in enumerate(words) if i == 0 or not any(c.isdigit() for c in w))
+    """Only the store's name, so that all its branches and orders are one question. A word with a
+    digit is a branch number. The first word always stays: 7-ELEVEN."""
+    name = _REFERENCE.sub(" ", _IN_FRONT.sub("", description))
+    words = [w for i, w in enumerate(name.split()) if i == 0 or not any(c.isdigit() for c in w)]
+    return " ".join(words).upper() or description
 
 
 @dataclass

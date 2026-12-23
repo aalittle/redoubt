@@ -704,9 +704,9 @@ Conditions for Step 3, all required, each checked and traced:
 
 **Built so far** (`examples/household_finance/categorize.py`, `model_categories.py`, `kinds.py`): every step but the classifier. Details the steps below leave out:
 
-- `redoubt categorize --model` asks R7B, after the rules. It is a flag because it takes about a minute for a year of data. The page runs rules only.
+- `redoubt categorize --model` asks R7B, after the rules. It is a flag because it takes about half a minute for a year of data. The page runs rules only.
 - The model gets no tools ([ADR 0023](adr/0023-the-categorizer-has-no-tools.md)). It gets a numbered list as data and replies `number: category`. A line with an unknown category, an unasked number, or a number answered twice is dropped.
-- One store is one question. Words with a digit, such as a branch number, are left out, except the first word.
+- One store is one question. A branch number, an order number, and what a card reader writes in front (`SQ *`) are left out. Ten stores go in a batch: with twenty, the model got fewer right.
 - A model's suggestion has no confidence, so `--approve-above` never takes it.
 - A rejected guess is not suggested for that transaction again. Another category may be.
 - Each batch is a run of its own, traced and counted against the caps. Two failed batches, or no model left, stop the job. What was suggested stays.

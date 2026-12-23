@@ -434,7 +434,7 @@ def test_loop_builds_tool_and_user_messages_only_through_the_guarded_paths() -> 
         "Document": {"document"},
         "SystemMessage": {"loop"},
         "UserMessage": {"question"},
-        "AssistantMessage": {"memory_turn"},
+        "AssistantMessage": {"memory_turn", "data_turn"},
     }
     assert constant_users  # the repair prompts are fixed text, with nothing from outside in them
     source = ast.get_source_segment(
