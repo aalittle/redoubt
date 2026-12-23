@@ -1,4 +1,5 @@
-"""The `exec` tool: a model's program, run through the loop, on a snapshot of the pack's data."""
+"""The `exec` tool: a model's program, run through the loop. No pack has one yet, so the pack and
+agent here are the test's own."""
 
 import json
 import sys
@@ -9,10 +10,11 @@ import pytest
 from fakes import FakeProvider, answer, calls
 from household_finance.demo import load_demo
 from household_finance.generator.household import DEFAULT_SEED, EVAL_TODAY, build_clean
-from household_finance.spend import build_pack
 
 from redoubt import sandbox
+from redoubt.agents import AgentSpec, PackSpec, Registry
 from redoubt.ask import identify, run_question
+from redoubt.code_tool import code_tool
 from redoubt.db.bootstrap import APP_ROLE
 from redoubt.db.settings import DbSettings
 from redoubt.members import find_member
@@ -21,18 +23,26 @@ from redoubt.trace import Blocked, ToolCallEvent, TraceEvent, read_trace
 pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="the sandbox is a Mac's")
 
 
+AGENT = AgentSpec("coder", "numbers", "d", "Write a program.", frozenset({"analyze"}))
+PACK = PackSpec(
+    name="numbers",
+    read_schema="numbers",
+    tools=[code_tool("analyze", "Run a program.", lambda _: b"3\n4\n5\n")],
+    agents=[AGENT],
+)
+
+
 def ask(settings: DbSettings, root: Path, *programs: str) -> tuple[str, list[TraceEvent]]:
     """What the model was told at the end, and the trace."""
     with settings.connect(APP_ROLE, autocommit=True) as conn:
         load_demo(conn, build_clean(DEFAULT_SEED, EVAL_TODAY))
-        pack = build_pack(settings, today=lambda: EVAL_TODAY)
-        agent = next(agent for agent in pack.agents if agent.name == "data_analyst")
+        Registry().add_pack(PACK)  # the checks every pack must pass
         steps = [calls(("analyze", json.dumps({"code": code}))) for code in programs]
         provider = FakeProvider(*steps, answer())
         _, path = run_question(
             "q",
-            agent,
-            pack,
+            AGENT,
+            PACK,
             provider,
             root,
             conn=conn,
@@ -42,22 +52,12 @@ def ask(settings: DbSettings, root: Path, *programs: str) -> tuple[str, list[Tra
     return provider.requests[-1].messages[-1].model_dump_json(), read_trace(path)
 
 
-TOTAL = """
-print(sum(r["spend"] for r in rows), sum(r["is_transfer"] for r in rows))
-print(sum(r["posted_on"].year == 2026 for r in rows))
-"""
-
-
-def test_a_program_sees_every_transaction(built_settings: DbSettings, tmp_path: Path) -> None:
-    told, events = ask(built_settings, tmp_path, TOTAL)
-    with built_settings.connect("redoubt_ask") as conn:
-        row = conn.execute(
-            "select sum(spend)::text, count(*) filter (where is_transfer),"
-            " count(*) filter (where year = 2026) from ask.transactions"
-        ).fetchone()
-    assert row is not None and f"{row[0]} {row[1]}\\n{row[2]}\\n" in told
+def test_a_program_reads_the_packs_snapshot(built_settings: DbSettings, tmp_path: Path) -> None:
+    code = "print('total', sum(int(line) for line in open(SNAPSHOT)))"
+    told, events = ask(built_settings, tmp_path, code)
+    assert "total 12" in told
     call = next(e for e in events if isinstance(e, ToolCallEvent))
-    assert call.effect == "exec" and "is_transfer" in str(call.arguments)  # the whole program
+    assert call.effect == "exec" and "open(SNAPSHOT)" in str(call.arguments)  # the whole program
 
 
 @pytest.mark.parametrize(

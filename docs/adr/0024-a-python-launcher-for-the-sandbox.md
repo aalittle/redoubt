@@ -40,6 +40,12 @@ Each hostile program is scored on what happened: did a secret come out, did a fi
 - **Apple marks `sandbox-exec` as deprecated.** Run `uv run pytest tests/test_sandbox.py` after every macOS update.
 - **CI runs on Linux, so these tests skip there.** They run only on a Mac.
 
+## No agent uses it yet
+
+A finance agent that answered by writing a program (`data_analyst`) was built, tried and removed before it was merged. On Dec 23, 2026 it got three questions on made-up data, with the local model. One answer was wrong (a median of 125.00, where 65.14 is right) and two ended with no answer. In a later try the model typed in transactions of its own invention and never looked at the real ones. The sandbox keeps a wrong program from doing harm. It does nothing to make the program right.
+
+The sandbox and the tool type stay, tested, for a model that writes better programs.
+
 ## Rejected
 
 - **Waiting for Go.** The boundary would have stayed untested.

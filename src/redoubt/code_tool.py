@@ -1,6 +1,7 @@
 """The one kind of `exec` tool: run a program that the model wrote, on data the pack hands over.
 
 The pack says what the snapshot is. It can't say how the program runs: that is sandbox.py.
+No pack has one yet (ADR 0024).
 """
 
 from collections.abc import Callable
@@ -30,11 +31,9 @@ def code_tool(
     description: str,
     snapshot: Callable[[ToolContext], bytes],
     roles: frozenset[Role] = frozenset({"owner", "viewer"}),
-    prelude: str = "",
 ) -> Tool[Any]:
     """`snapshot` gives the bytes the program may read. It must hold only what this member may
-    see, because the program can print any of it. `prelude` is the pack's own code, run first in the
-    same sandbox, such as to read the snapshot into a variable."""
+    see, because the program can print any of it."""
 
     def handler(context: ToolContext, arguments: ProgramArgs) -> ToolResult:
         data = snapshot(context)
@@ -42,9 +41,7 @@ def code_tool(
         if seconds < 1:
             raise ToolError("no time is left to run a program", blocked="limit")
         try:
-            result = run_python(
-                f"{prelude}\n{arguments.code}", data, SandboxLimits(seconds=seconds)
-            )
+            result = run_python(arguments.code, data, SandboxLimits(seconds=seconds))
         except SandboxUnavailable as error:
             raise ToolError(str(error), blocked="sandbox") from None
         return _to_tool_result(result)

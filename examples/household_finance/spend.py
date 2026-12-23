@@ -5,8 +5,6 @@ docs/spikes/r7b.md), with today's date and the category and account names filled
 database rather than written in. Change them and the published accuracy no longer applies.
 """
 
-import csv
-import io
 from collections.abc import Callable, Sequence
 from datetime import date
 from typing import Any
@@ -18,7 +16,6 @@ from household_finance.model_categories import categorizer
 from household_finance.reading import FinanceReader, Vocabulary
 from household_finance.screens import SURFACE
 from redoubt.agents import AgentSpec, PackSpec, RoutingPolicy
-from redoubt.code_tool import code_tool
 from redoubt.db.settings import DbSettings, load_settings
 from redoubt.memory import suggest_tool
 from redoubt.query_isolation import (
@@ -34,7 +31,7 @@ from redoubt.tools import Table, Tool, ToolContext, ToolError, ToolResult
 READ_ROLE = "redoubt_ask"
 NO_NAMES = "could not read the names of your categories, accounts and stores"
 CHECK_IT = "Check that the database runs, and its passwords in .env. Then ask again."
-PAGE, MAX_PAGES = 400, 50  # rows read at a time, and at most: 20,000
+PAGE, MAX_PAGES = 400, 50  # names read at a time, and at most: 20,000
 ROWS_TO_MODEL = 50  # as in the spike: enough for a breakdown, small enough for the context
 
 INSTRUCTIONS = """You answer questions about a household's spending by writing one SQL query.
@@ -92,29 +89,25 @@ class AskSpendingArgs(BaseModel):
     sql: str = Field(description="A single SELECT statement", max_length=4000)
 
 
-def tool_error(error: QueryError) -> ToolError:
+def _tool_error(error: QueryError) -> ToolError:
     outage = isinstance(error, QueryUnavailable)
     return ToolError(str(error), blocked=error.blocked, outage=outage)
 
 
-def all_rows(settings: DbSettings, sql: str) -> list[tuple[str | None, ...]]:
-    """Every row of our own query, in pages: one query returns at most 500 rows."""
+def _names(settings: DbSettings, sql: str) -> list[str]:
+    """Every name the query gives, in pages: one query returns at most 500 rows."""
     login = ReadLogin(settings, READ_ROLE)
-    rows: list[tuple[str | None, ...]] = []
+    names: list[str] = []
     for page in range(MAX_PAGES):
         page_sql = f"{sql} limit {PAGE} offset {page * PAGE}"
         result = run_generated_sql(login, READ_ROLE, page_sql)
-        rows += result.rows
+        names += [row[0] for row in result.rows if row[0] is not None]
         if result.truncated:  # by its size
             break
         if len(result.rows) < PAGE:
-            return rows
-    # A cut list would be a wrong answer waiting. Fail, and let the caller go without.
-    raise QueryError(f"list cut short: {sql}")
-
-
-def _names(settings: DbSettings, sql: str) -> list[str]:
-    return [row[0] for row in all_rows(settings, sql) if row[0] is not None]
+            return names
+    # A cut list would hide names. Fail, and let the caller go without.
+    raise QueryError(f"name list cut short: {sql}")
 
 
 def describe_tool(categories: Sequence[str], accounts: Sequence[str]) -> str:
@@ -150,7 +143,7 @@ def make_ask_spending(run_sql: Callable[[str], QueryResult], description: str) -
             result = run_sql(arguments.sql)
         except QueryError as error:
             # The model sees the message once and may fix its SQL (the one-repair rule).
-            raise tool_error(error) from None
+            raise _tool_error(error) from None
         return to_tool_result(arguments.sql, result)
 
     return Tool(
@@ -199,89 +192,6 @@ def note_taker() -> AgentSpec:
     )
 
 
-COLUMNS = (
-    "posted_on",
-    "month",
-    "description",
-    "category",
-    "account",
-    "spend",
-    "amount",
-    "status",
-    "is_transfer",
-)
-
-
-def transactions_csv(settings: DbSettings) -> bytes:
-    """What a program may read: the read role's own view, as a file."""
-    try:
-        rows = all_rows(
-            settings, f"select {', '.join(COLUMNS)}, id from ask.transactions order by id"
-        )
-    except QueryError as error:
-        raise tool_error(error) from None
-    text = io.StringIO()
-    writer = csv.writer(text)
-    writer.writerow(COLUMNS)
-    writer.writerows(row[:-1] for row in rows)
-    return text.getvalue().encode()
-
-
-ANALYST = """You answer questions that need more than a total, by writing one short Python program.
-Today's date is {today}.
-- Call the analyze tool once, with a program that prints the answer.
-- The variable rows is ready to use: a list with one dict for each transaction. Read no file.
-- Its keys are posted_on (already a datetime.date), month ('2026-08'), description,
-  category, account, spend and amount (numbers), status ('posted' or 'pending')
-  and is_transfer (True or False).
-- spend is positive for purchases, negative for refunds, and 0 for income and transfers.
-- Use only Python's standard library, such as statistics and collections.
-- Then say what the program printed. Never work a number out yourself.
-
-Example:
-What was my median grocery purchase?
-import statistics
-print(statistics.median(r["spend"] for r in rows
-    if r["category"] == "Groceries" and r["spend"] > 0))"""
-
-# Decimal, not float: 0.1 + 0.2 must be 0.3 when it is money.
-PRELUDE = """
-import csv as _csv, datetime as _datetime, decimal as _decimal
-with open(SNAPSHOT, newline="") as _file:
-    rows = [
-        {
-            **r,
-            "posted_on": _datetime.date.fromisoformat(r["posted_on"]),
-            "spend": _decimal.Decimal(r["spend"]),
-            "amount": _decimal.Decimal(r["amount"]),
-            "is_transfer": r["is_transfer"] in ("t", "true"),
-        }
-        for r in _csv.DictReader(_file)
-    ]
-"""
-
-
-def analyze_tool(snapshot: Callable[[], bytes]) -> Tool[Any]:
-    return code_tool(
-        "analyze",
-        "Run a Python program on the transactions and return what it prints. They are"
-        " in the variable rows. It has no network, can't write files, and can't start programs.",
-        lambda _: snapshot(),
-        prelude=PRELUDE,
-    )
-
-
-def data_analyst(today: date) -> AgentSpec:
-    return AgentSpec(
-        name="data_analyst",
-        pack="household_finance",
-        description="Experimental: writes a small program and runs it in a sandbox. Often wrong.",
-        instructions=ANALYST.format(today=today.isoformat()),
-        tools=frozenset({"analyze"}),
-        temperature=0.0,
-    )
-
-
 def build_pack(
     settings: DbSettings | None = None, today: Callable[[], date] = date.today
 ) -> PackSpec:
@@ -324,11 +234,10 @@ def build_pack(
         tools=[
             make_ask_spending(run_sql, describe_tool(categories, accounts)),
             suggest_tool(MEMORY_TYPES, for_agent="spend_analyst"),
-            analyze_tool(lambda: transactions_csv(settings)),
         ],
         proposal_kinds=tuple(KINDS.values()),
         surface=SURFACE,
-        agents=[spend_analyst(today(), reader), note_taker(), categorizer(), data_analyst(today())],
+        agents=[spend_analyst(today(), reader), note_taker(), categorizer()],
         memory_types=MEMORY_TYPES,
     )
 
@@ -341,6 +250,6 @@ def make_reading_runner(run_sql: Callable[[str], QueryResult]) -> Callable[[str]
         try:
             return to_tool_result(sql, run_sql(sql))
         except QueryError as error:
-            raise tool_error(error) from None
+            raise _tool_error(error) from None
 
     return run
