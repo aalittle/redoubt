@@ -50,6 +50,7 @@ from redoubt.cli import main
 from redoubt.db.bootstrap import APP_ROLE, OWNER_ROLE
 from redoubt.db.settings import SUPERUSER, DbSettings
 from redoubt.members import list_members
+from redoubt.memory import memory_setup
 from redoubt.query_isolation import QueryResult, QueryTimedOut, _fetch_capped  # pyright: ignore[reportPrivateUsage]
 from redoubt.reading import Reader, Reading, ReadingField
 from redoubt.signing import derive_key
@@ -134,6 +135,7 @@ class World:
             trace_root=self.traces,
             master_key=KEY,
             port=PORT,
+            memory=memory_setup(build_pack(settings)),
             static={"/": StaticFile(b"<p>hi</p>", "text/html", ("sha256-abc",))},
         )
         self.app = create_app(self.services)
@@ -1894,3 +1896,40 @@ def test_an_outage_does_not_count_as_a_refusal(
 
 def broken_connection(*_: object) -> None:
     raise psycopg.OperationalError("the connection was lost")
+
+
+# --- memory ---
+
+
+def test_a_members_notes_are_theirs_in_the_browser_too(world: World, owner: Browser) -> None:
+    note = {"type": "preference", "text": "Marigold Clinic is expected"}
+    assert owner.post("/api/memory", note).status_code == 200
+    (entry,) = owner.http.get("/api/memory").json()["entries"]
+    assert entry["text"] == note["text"] and entry["agent"] is None
+    assert owner.post(f"/api/memory/{entry['id']}/unshare").status_code == 200
+    assert owner.http.get("/api/memory").json()["entries"][0]["agent"] == "spend_analyst"
+
+    viewer = world.add_viewer()
+    owner.become(viewer)
+    assert owner.http.get("/api/memory").json()["entries"] == []
+    for action in ("delete", "share", "unshare"):
+        reply = owner.post(f"/api/memory/{entry['id']}/{action}")
+        assert reply.status_code == 400 and "no such memory" in reply.json()["error"]
+    for path in ("/api/proposals", "/api/runs", "/api/promises"):
+        assert "Marigold" not in owner.http.get(path).text
+    assert owner.post("/api/memory", note).status_code == 200  # a viewer keeps their own
+
+    owner.become(str(world.owner()))
+    assert owner.post(f"/api/memory/{entry['id']}/delete").status_code == 200
+    assert owner.http.get("/api/memory").json()["entries"] == []
+    traces = "".join(p.read_text() for p in world.traces.glob("*/*.jsonl"))
+    assert "Marigold" not in traces
+
+
+def test_memory_needs_a_chosen_member_and_a_known_type(world: World, owner: Browser) -> None:
+    assert owner.post("/api/memory", {"type": "nonsense", "text": "x"}).status_code == 400
+    assert owner.post("/api/memory", {"type": "alias", "text": "x" * 301}).status_code == 422
+    world.add_viewer()
+    stranger = Browser(world.app)
+    assert stranger.http.get("/api/memory").status_code == 401
+    assert stranger.post("/api/memory", {"type": "alias", "text": "x"}).status_code == 401

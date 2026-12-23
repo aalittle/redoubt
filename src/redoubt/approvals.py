@@ -24,6 +24,7 @@ from pydantic import BaseModel, ValidationError
 
 from redoubt.capabilities import check
 from redoubt.injection import content_hash, strip_controls, strip_controls_value
+from redoubt.members import THE_MEMBER, as_member
 from redoubt.tools import Scope, Tool, ToolContext
 from redoubt.trace import (
     ApprovalEvent,
@@ -84,6 +85,15 @@ class Change:
 
 
 @dataclass(frozen=True)
+class PrepareContext:
+    """Who proposes, for a kind that stores something of its own next to the proposal."""
+
+    proposed_by: UUID
+    run_id: UUID | None
+    trace: TraceWriter
+
+
+@dataclass(frozen=True)
 class ApplyContext:
     """Facts from the database, not from the payload. An apply function that writes one member's
     own data must aim it at `proposed_by`, never at an id the payload supplies."""
@@ -91,6 +101,7 @@ class ApplyContext:
     proposal_id: UUID
     proposed_by: UUID
     decided_by: UUID
+    trace: TraceWriter
 
 
 @dataclass(frozen=True)
@@ -105,6 +116,11 @@ class ProposalKind[PayloadT: BaseModel]:
     # Plain (label, value) lines for the card, worked out from the payload and the data as it is
     # now. For a payload that is only ids, such as 400 transactions. Reads only.
     describe: Callable[[Connection, PayloadT], Sequence[tuple[str, str]]] | None = None
+    # For a member's own data, which must not be in the proposal. `prepare` puts what was asked for
+    # somewhere private and returns the payload to store, such as an id. It runs in the transaction
+    # that stores the proposal. `rejected` cleans up after a no.
+    prepare: Callable[[Connection, PrepareContext, Mapping[str, Any]], dict[str, Any]] | None = None
+    rejected: Callable[[Connection, ApplyContext, PayloadT], None] | None = None
 
     def __post_init__(self) -> None:
         # Type hints are not checked at run time. An unknown scope must not fall through a rule.
@@ -118,6 +134,8 @@ class ProposalKind[PayloadT: BaseModel]:
         hidden = [name for name, info in self.payload_model.model_fields.items() if info.exclude]
         if hidden:
             raise ValueError(f"proposal kind {self.name}: payload fields can't be hidden: {hidden}")
+        if (self.prepare or self.rejected) and self.scope != "membership":
+            raise ValueError(f"proposal kind {self.name}: only a member's own data is set aside")
 
 
 Kinds = Mapping[str, ProposalKind[Any]]
@@ -136,6 +154,7 @@ class PendingProposal:
     created_at: datetime
     expires_at: datetime
     summary: tuple[tuple[str, str], ...] = ()
+    personal: bool = False  # the member's own, so they decide it whatever their role
 
 
 @dataclass(frozen=True)
@@ -239,18 +258,26 @@ def create_proposal(
         raise refuse(f"a tool for {run.tool.scope} data may not propose a {known.scope} change")
     if not _may_decide(known, _role(conn, proposed_by), proposed_by, proposed_by):
         raise refuse("only an owner may propose a change to household data")
-    # Strip before storing, so the text a person approves is the text that is applied.
-    try:
-        checked = known.payload_model.model_validate(strip_controls_value(dict(payload)))
-        stored = checked.model_dump(mode="json")
-        # Applying reads the stored form back. If that gives anything else, such as a validator
-        # that converts dollars to cents a second time, the card would not match the write.
-        if known.payload_model.model_validate(stored) != checked:
-            raise ValueError("it changes when stored and read back")
-    except ValueError as error:  # pydantic's ValidationError is a ValueError
+
+    def checked(submitted: Mapping[str, Any]) -> dict[str, Any]:
+        """Stripped before storing, so the text a person approves is the text that is applied."""
+        try:
+            valid = known.payload_model.model_validate(strip_controls_value(dict(submitted)))
+            as_stored = valid.model_dump(mode="json")
+            # Applying reads the stored form back. If that gives anything else, such as a validator
+            # that converts dollars to cents a second time, the card would not match the write.
+            if known.payload_model.model_validate(as_stored) != valid:
+                raise ValueError("it changes when stored and read back")
+        except ValueError as error:  # pydantic's ValidationError is a ValueError
+            raise invalid(error) from None
+        return as_stored
+
+    def invalid(error: ValueError) -> ProposalError:
         # The error quotes the payload, which for a member's own data stays out of the trace.
         why = f"the payload is not a valid {kind}: {_problems(error)}"
-        raise refuse(why, traced="invalid payload" if private else None) from None
+        return refuse(why, traced="invalid payload" if private else None)
+
+    stored = checked(payload) if known.prepare is None else {}
     clean_reason = strip_controls(reason)
 
     proposal_id = uuid4()
@@ -260,6 +287,16 @@ def create_proposal(
             jti, why = _check_run(conn, trace, run)
             if why is not None:
                 raise refuse(why)
+        if known.prepare is not None:
+            as_member(conn, proposed_by, THE_MEMBER)
+            context = PrepareContext(
+                proposed_by, None if run is None else run.context.run_id, trace
+            )
+            try:
+                prepared = known.prepare(conn, context, strip_controls_value(dict(payload)))
+            except ValueError as error:
+                raise invalid(error) from None
+            stored = checked(prepared)
         conn.execute(
             "insert into proposal"
             " (id, run_id, capability_jti, tool, proposed_by, agent, kind, payload, reason,"
@@ -343,8 +380,12 @@ def list_pending(conn: Connection, kinds: Kinds, member: UUID) -> list[PendingPr
     for row in rows:
         kind = kinds.get(row[1])
         if row[10] == member or (kind is not None and kind.scope == "household"):
-            summary = _summary(conn, kind, row[2])
-            visible.append(PendingProposal(*row[:10], summary=summary))
+            personal = kind is not None and kind.scope == "membership"
+            with conn.transaction():
+                if personal:
+                    as_member(conn, member, THE_MEMBER)
+                summary = _summary(conn, kind, row[2])
+            visible.append(PendingProposal(*row[:10], summary=summary, personal=personal))
     return visible
 
 
@@ -508,12 +549,16 @@ def _decide_locked(
     ).fetchone()
     assert approval is not None
     changed = 0
+    context = ApplyContext(proposal_id, row.proposed_by, decided_by, trace)
+    if kind.scope == "membership":  # who that is comes from the proposal's row, checked above
+        as_member(conn, row.proposed_by, THE_MEMBER)
     if decision == "approved":
-        context = ApplyContext(proposal_id, row.proposed_by, decided_by)
         try:
             changed = _apply(conn, kind, context, row, approval[0])
         except Exception as exc:
             raise _ApplyFailed(kind.scope) from exc
+    elif kind.rejected is not None:
+        kind.rejected(conn, context, kind.payload_model.model_validate(row.payload))
     _set_status(conn, proposal_id, finished_as)
     # Last, and still inside the transaction: a decision that can't be traced is undone.
     trace.emit(

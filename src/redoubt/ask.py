@@ -25,6 +25,7 @@ from redoubt.db.packs import PackDb
 from redoubt.injection import strip_controls
 from redoubt.loop import RunResult, run_agent
 from redoubt.members import Member
+from redoubt.memory import notes_for
 from redoubt.providers.base import ModelProvider
 from redoubt.reading import (
     CorrectionError,
@@ -123,6 +124,8 @@ def run_question(
         pack=agent.pack,
     )
     kinds = {kind.name: kind for kind in pack.proposal_kinds}
+    # Before the trace starts: a run that can't read its notes says so, and doesn't guess.
+    memory = notes_for(conn, caller.membership_id, agent)
     with TraceWriter(path, run_id) as trace:
         access = RunAccess(conn, master_key, kinds, context, tools, trace)
         result = run_agent(
@@ -134,6 +137,7 @@ def run_question(
             trace,
             access.authorize,
             surface=caller.surface,
+            memory=memory,
             begin=lambda: access.begin(path),
             store=access.store,
             end=access.end,

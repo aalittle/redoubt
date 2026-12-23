@@ -46,6 +46,7 @@ MEMBER_MATCH = (
 )
 AGENT_MATCH = (
     "(agent IS NULL) OR (agent = NULLIF(current_setting('app.agent'::text, true), ''::text))"
+    " OR (current_setting('app.agent'::text, true) = '*'::text)"
 )
 EXPECTED_POLICIES = {
     ("memory_entry", "own_memory", f"(({MEMBER_MATCH}) AND ({AGENT_MATCH}))"),

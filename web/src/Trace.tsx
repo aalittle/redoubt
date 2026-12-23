@@ -19,7 +19,7 @@ const TITLES: Record<string, string> = {
   injection_check: "Data scanned",
   blocked: "Blocked",
   memory_read: "Notes read",
-  memory_write: "Note saved",
+  memory_write: "Note changed",
   proposal: "Change proposed",
   approval: "Change decided",
   budget: "Model use counted",

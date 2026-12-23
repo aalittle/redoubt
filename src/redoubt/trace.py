@@ -175,7 +175,9 @@ class MemoryRead(_Event):
 
 class MemoryWrite(_Event):
     type: Literal["memory_write"] = "memory_write"
-    proposal_id: UUID
+    action: str = "approved"  # or rejected, deleted, expired, shared, unshared
+    entry_id: UUID | None = None
+    proposal_id: UUID | None = None  # none when the member changed it directly
     memory_type: str
     content_sha256: str  # never the text itself: deleted memory must leave no copy
 
@@ -270,7 +272,16 @@ _EVENT = TypeAdapter[TraceEvent](TraceEvent)
 # Fields the harness fills with its own words, and the question, which is kept as the member typed
 # it. Every other string is checked for quotes of private text, a new field included.
 _NOT_CHECKED = frozenset(
-    {"agent", "harness_version", "pack", "provider", "stop_reason", "surface", "user_input"}
+    {
+        "action",
+        "agent",
+        "harness_version",
+        "pack",
+        "provider",
+        "stop_reason",
+        "surface",
+        "user_input",
+    }
 )
 
 

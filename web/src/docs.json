@@ -15,6 +15,7 @@
   "tool_result": { "text": "Whether the tool worked, how many rows came back, and how long it took.", "doc": "docs/technical-design.md#tool-definition" },
   "injection_check": { "text": "Data from the bank can contain text that looks like instructions. This counts what was found and made harmless.", "doc": "docs/technical-design.md#7-injection-defense" },
   "blocked": { "text": "Something was refused, and why.", "doc": "docs/technical-design.md#11-failure-behaviour" },
+  "memory": { "text": "Short notes about you. Each is saved only after you approve it, and only you can see it. Erasing one removes its text for good. A log keeps that it existed, without the text.", "doc": "docs/technical-design.md#8-memory" },
   "memory_read": { "text": "Which saved notes were used, by id. Their text is never put in a trace.", "doc": "docs/technical-design.md#8-memory" },
   "memory_write": { "text": "A note that was saved after approval, by id.", "doc": "docs/technical-design.md#8-memory" },
   "approval": { "text": "Who decided, what they decided, and whether the change was written.", "doc": "docs/technical-design.md#approval-flow-end-to-end" },
