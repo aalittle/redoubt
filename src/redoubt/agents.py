@@ -42,12 +42,6 @@ class RoutingPolicy:
 
 
 @dataclass(frozen=True)
-class BudgetCaps:
-    session_tokens: int | None = None
-    month_tokens: int | None = None
-
-
-@dataclass(frozen=True)
 class AgentSpec:
     name: str
     pack: str
@@ -58,7 +52,6 @@ class AgentSpec:
     routing: RoutingPolicy = field(default_factory=RoutingPolicy)
     memory_reads: frozenset[str] = frozenset()
     memory_writes: frozenset[str] = frozenset()
-    budget: BudgetCaps = field(default_factory=BudgetCaps)
     evals: str | None = None
     temperature: float = 0.3  # the spike measured spend questions at 0
     # Reads the question in code before any model, and builds the SQL from that reading. When

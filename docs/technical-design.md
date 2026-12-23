@@ -62,7 +62,6 @@ class AgentSpec:
     routing: RoutingPolicy             # rules first? local? API allowed? per task
     memory_reads: frozenset[str]       # memory types it may read
     memory_writes: frozenset[str]      # memory types it may suggest
-    budget: BudgetCaps                 # defaults; a member's caps can lower them
     evals: str                         # path to its eval suite
 
 @dataclass(frozen=True)
@@ -261,6 +260,14 @@ create table budget_ledger (
   at            timestamptz not null default now()
 );
 create index on budget_ledger (membership_id, at);
+
+create table budget_cap (                      -- 0005. No row or a null: the default in routing.py
+  membership_id  uuid not null references membership(id),
+  route          text not null check (route in ('local','api')),
+  session_tokens bigint,
+  month_tokens   bigint,
+  primary key (membership_id, route)
+);
 ```
 
 Two deliberate departures from the data model notes:
@@ -617,10 +624,9 @@ The run stops when, in this order of checking:
 ```python
 class ModelProvider(Protocol):
     name: str  # "rules" | "mlx:command-r7b-4bit" | "cohere:command-a"
-    route: Literal["rules", "local", "api"]
+    route: Literal["rules", "classifier", "local", "api"]
 
     def chat(self, req: ChatRequest) -> ChatResponse: ...
-    def count_tokens(self, req: ChatRequest) -> int: ...
 
 
 class ChatRequest(BaseModel):
@@ -629,18 +635,17 @@ class ChatRequest(BaseModel):
     temperature: float = 0.3
     seed: int | None = None
     max_tokens: int = 1024
-    response_format: dict | None = None  # JSON schema, used for constrained decoding fallback
+    timeout_seconds: float | None = None  # how long the run has left
 
 
 class ChatResponse(BaseModel):
     message: AssistantMessage
-    finish_reason: Literal["complete", "tool_call", "max_tokens", "error"]
     usage: Usage  # tokens_in, tokens_out
     latency_ms: int
     raw: str | None = None  # raw text from the local model, kept for the trace
 ```
 
-`Protocol` is Python's way of saying "anything with these methods counts", without inheritance. The `rules` provider implements it too, so the loop never special-cases "no model".
+`Protocol` is Python's way of saying "anything with these methods counts", without inheritance. No model at all is not a provider: the router then returns none, the run ends, and `redoubt ask` answers with the reader.
 
 ### Local path: the chat template **[spike]**
 
@@ -671,7 +676,13 @@ If tool calls are unreliable, the fallback is constrained decoding: mlx-lm accep
 
 Context: the model config says 8,192 positions with a 4,096-token sliding window, though Cohere advertises 128k. The spike measures accuracy with production-sized prompts (preamble + tool JSON + schema + memory + rows) to find the real usable size.
 
+### API path
+
+`src/redoubt/providers/cohere_api.py` is the only code that sends data off the computer, and it decides nothing. One HTTPS request for each call, to one fixed address. It follows no redirect, ignores proxies named in the environment, reads at most 1 MB, keeps to the run's time, and never retries. The key is `COHERE_API_KEY`, from `.env` or the environment. No error text, trace or message repeats the key or the reply. **It has only been tested against a fake server.**
+
 ### Routing policy table
+
+The router is `src/redoubt/routing.py` ([ADR 0022](adr/0022-the-router-only-steps-down.md)). It is asked before every model call, and a run only moves down: cloud, local, rules.
 
 | Task | Step 1 | Step 2 | Step 3 (only if all conditions hold) |
 |---|---|---|---|
@@ -682,11 +693,12 @@ Context: the model config says 8,192 positions with a 4,096-token sliding window
 
 Conditions for Step 3, all required, each checked and traced:
 
-- `membership.api_opt_in = true`
+- `membership.api_opt_in = true` (`redoubt cloud on`, each member for themselves)
 - `household.data_origin = 'synthetic'`. This fails closed: a new household starts as `real`; only `redoubt generate` sets `synthetic`, and an import flips it back to `real` unless the file carries the generator's signed marker line. (Today `redoubt generate` only writes files; see prd-questions #26.) A database trigger forbids changing `real` to `synthetic`, and `redoubt_app` cannot delete the row, which would otherwise get around the trigger. This is how PRD constraint 7 ("trial key with synthetic data only") becomes code rather than a promise. Note that the member's question and memory still go to the API on a synthetic household; the opt-in screen says so.
 - The API budget has room.
 - A `COHERE_API_KEY` is set.
-- The member asked for it on this question (`--route api` in the CLI, a toggle in the UI). Command A is never an automatic escalation.
+- The agent allows it, and its pack has synthetic data. `note_taker` does not.
+- The member asked for it on this question (`--route api` in the CLI). The web UI has no such switch, because it runs no model. Command A is never an automatic escalation.
 
 ### Categorization is a batch job, not an agent run
 
@@ -718,7 +730,7 @@ class Classifier(Protocol):
     def predict(self, texts: list[str]) -> list[tuple[str, float]]: ...  # (label, confidence)
 ```
 
-The classifier is a route like any other: it writes a `route` trace event (`route=classifier`) and a budget ledger row with zero tokens.
+The classifier is a route like any other: it writes a `route` trace event (`route=classifier`). It uses no tokens, so it has no ledger row.
 
 The job writes a trace like any run, and uses the same route and budget logic.
 
@@ -931,10 +943,12 @@ Retention: a startup sweep deletes trace directories older than 30 days (configu
 
 - Caps per membership: `session_tokens` and `month_tokens`, separately for `api` and `local`. Defaults: API 20k per session / 200k per month; local 100k per session / no monthly cap.
 - **What a session is.** Each CLI command would otherwise open a new session and reset the session cap. So a session is per membership and per surface, and ends after 30 minutes idle or on `redoubt session end`. A new `redoubt ask` within 30 minutes joins the open session (`src/redoubt/sessions.py`; `session.last_used_at` says when it was last used). Ending a session revokes its tokens. Eval mode uses its own caps so the suite never trips them.
-- Every model call writes a `budget_ledger` row. Before each call, the router checks the cap for that route.
-- At 80%: `budget` event with `action=warn` and a visible notice.
-- At 100% of API: degrade to local. At 100% of local: degrade to rules only. Each degrade is a `route` event with reason `degraded:...` and a notice.
-- Rules-only still answers some things (categorization by rule, canned questions). For a free-form question it says "Session budget reached. It resets after 30 minutes idle, or an owner can raise the cap." instead of guessing.
+- Every model call whose token count is known writes a `budget_ledger` row, a reply that could not be read included. `redoubt_app` can add rows and can't change or delete them. A call that can't be counted ends the run. **Known limit:** a cloud request that fails or times out reports no count, so it is not in the ledger.
+- Before each call, the router adds up the ledger for that route. It can't know what the next call will cost, so a run can pass a cap by one call, and two commands at once by one call each.
+- At 80%: `budget` event with `action=warn` and a visible notice, once a run.
+- At 100% of API: degrade to local. At 100% of local: degrade to rules only. Each degrade is a `route` event with reason `degraded:...` and a notice. The same happens when a cloud request fails, or the local model can't run.
+- Rules only means the reader answers (ADR 0012), in a run of its own. An agent with no reader says that the budget is used up, when it starts again, and how to raise it.
+- `redoubt budget` shows what is used. An owner sets a cap with `redoubt budget --set ROUTE --session N --month N [--for MEMBER]`; `default` clears one. A month is a calendar month in UTC.
 
 Why budget a local model at all? It costs nothing in money but it does cost time and battery, and the PRD's audience wants to see degradation working. Say this in the UI disclosure, or a reviewer will ask.
 

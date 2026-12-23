@@ -351,6 +351,7 @@ const REFUSED: Record<string, string> = {
   injection: "Text that looked like an instruction was taken out",
   sandbox: "Code was stopped",
   budget: "A model was stopped at its budget",
+  cloud: "A question was kept from the cloud model",
   web: "A request to this page’s server was refused",
 };
 

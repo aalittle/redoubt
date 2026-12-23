@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import psycopg
 
-from redoubt.agents import RegistryError
+from redoubt.agents import AgentSpec, RegistryError
 from redoubt.api.command import configure as configure_web
 from redoubt.ask import (
     Caller,
@@ -24,6 +24,7 @@ from redoubt.ask import (
     show_trace,
     trace_dir,
 )
+from redoubt.budget_command import add_budget_commands
 from redoubt.db.audit import AuditError, audit_database
 from redoubt.db.bootstrap import BootstrapError, bootstrap
 from redoubt.db.command import command_connection
@@ -32,6 +33,7 @@ from redoubt.db.packs import discover_packs
 from redoubt.db.settings import SettingsError, load_settings
 from redoubt.members import MemberError, find_member
 from redoubt.memory_command import add_memory_commands
+from redoubt.reading import Reader
 from redoubt.review import add_member_option, add_review_commands
 from redoubt.sessions import Connection, SessionError, end_sessions
 from redoubt.signing import load_or_create_key
@@ -67,6 +69,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="let the model write the SQL instead of reading the question (unchecked)",
     )
+    ask.add_argument(
+        "--route",
+        choices=("local", "api"),
+        help="which model writes the SQL. `api` sends the question to a cloud model: only for"
+        " made-up data, and only after `redoubt cloud on`",
+    )
     add_member_option(ask)
     session = commands.add_parser("session", help="end your session")
     session_commands = session.add_subparsers(dest="session_command", required=True)
@@ -80,6 +88,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     add_review_commands(commands)
     add_memory_commands(commands)
+    add_budget_commands(commands)
     configure_web(commands.add_parser("web", help="open the web UI, on this machine only"))
 
     # The harness may not import a pack, so packs add commands through installed entry points.
@@ -114,6 +123,7 @@ def run_ask_command(
     pairs: list[str],
     model_sql: bool = False,
     member_name: str | None = None,
+    use_api: bool = False,
 ) -> int:
     # The pool logs every failed reconnect. One clear error at the end says more than twelve.
     logging.getLogger("psycopg.pool").setLevel(logging.CRITICAL)
@@ -121,7 +131,7 @@ def run_ask_command(
         # First of all, so that a database that is down is said once, and at once.
         with command_connection("ask", trace_dir(), saves=False) as conn:
             caller = identify(conn, find_member(conn, member_name), "cli")
-            return _ask(conn, caller, question, agent_name, pairs, model_sql)
+            return _ask(conn, caller, question, agent_name, pairs, model_sql or use_api, use_api)
     except (MemberError, RegistryError, SessionError, SettingsError, psycopg.Error) as error:
         print(f"error: {one_line(str(error))}", file=sys.stderr)
         return 1
@@ -134,23 +144,14 @@ def _ask(
     agent_name: str | None,
     pairs: list[str],
     model_sql: bool,
+    use_api: bool,
 ) -> int:
     agent, pack = choose_agent(discover_packs(), agent_name)
     if model_sql and pairs:
         print("error: --set corrects the reading; --model-sql skips it. Use one.", file=sys.stderr)
         return 1
     if agent.reader is not None and not model_sql:
-        try:
-            outcome, path = run_reading(
-                question, agent, agent.reader, pairs, trace_dir(), caller=caller
-            )
-        except OSError as error:
-            print(
-                f"error: cannot write the trace under {trace_dir()}: {error.strerror}",
-                file=sys.stderr,
-            )
-            return 1
-        return report_reading(outcome, path, agent.reader.fields(), sys.stdout, sys.stderr)
+        return _read(caller, question, agent, agent.reader, pairs)
     if pairs:
         print(f"error: agent {agent.name} has no reader to correct", file=sys.stderr)
         return 1
@@ -164,6 +165,7 @@ def _ask(
         return 1
 
     # Imported here: the model provider pulls in a lot, and `redoubt db` should stay quick.
+    from redoubt.providers.cohere_api import api_provider
     from redoubt.providers.mlx_local import MlxProvider
 
     try:
@@ -173,6 +175,8 @@ def _ask(
             pack,
             MlxProvider(),
             trace_dir(),
+            api=api_provider(load_settings().secrets) if use_api else None,
+            use_api=use_api,
             conn=conn,
             caller=caller,
             master_key=master_key,
@@ -182,7 +186,22 @@ def _ask(
             f"error: cannot write the trace under {trace_dir()}: {error.strerror}", file=sys.stderr
         )
         return 1
-    return report(result, path, sys.stdout, sys.stderr)
+    code = report(result, path, sys.stdout, sys.stderr)
+    if result.rules_only and agent.reader is not None:  # the last step down: no model at all
+        print("Notice: No model can be used, so this answer is from fixed rules.\n")
+        return _read(caller, question, agent, agent.reader, [])
+    return code
+
+
+def _read(caller: Caller, question: str, agent: AgentSpec, reader: Reader, pairs: list[str]) -> int:
+    try:
+        outcome, path = run_reading(question, agent, reader, pairs, trace_dir(), caller=caller)
+    except OSError as error:
+        print(
+            f"error: cannot write the trace under {trace_dir()}: {error.strerror}", file=sys.stderr
+        )
+        return 1
+    return report_reading(outcome, path, reader.fields(), sys.stdout, sys.stderr)
 
 
 def run_session_end(args: argparse.Namespace) -> int:
@@ -210,7 +229,12 @@ def main(argv: list[str] | None = None) -> int:
         return run_db_command(args.db_command)
     if args.command == "ask":
         return run_ask_command(
-            args.question, args.agent, args.corrections, args.model_sql, args.member
+            args.question,
+            args.agent,
+            args.corrections,
+            args.model_sql or args.route is not None,
+            args.member,
+            args.route == "api",
         )
     if args.command == "trace":
         return show_trace(trace_dir(), args.run_id, sys.stdout, sys.stderr)
