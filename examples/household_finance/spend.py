@@ -23,7 +23,7 @@ from redoubt.query_isolation import (
     QueryResult,
     QueryTimedOut,
     QueryUnavailable,
-    open_read_pool,
+    ReadLogin,
     run_generated_sql,
 )
 from redoubt.tools import Table, Tool, ToolContext, ToolError, ToolResult
@@ -96,19 +96,16 @@ def _tool_error(error: QueryError) -> ToolError:
 
 def _names(settings: DbSettings, sql: str) -> list[str]:
     """Every name the query gives, in pages: one query returns at most 500 rows."""
-    pool = open_read_pool(settings, READ_ROLE)
+    login = ReadLogin(settings, READ_ROLE)
     names: list[str] = []
-    try:
-        for page in range(MAX_PAGES):
-            page_sql = f"{sql} limit {PAGE} offset {page * PAGE}"
-            result = run_generated_sql(pool, READ_ROLE, page_sql)
-            names += [row[0] for row in result.rows if row[0] is not None]
-            if result.truncated:  # by its size
-                break
-            if len(result.rows) < PAGE:
-                return names
-    finally:
-        pool.close()
+    for page in range(MAX_PAGES):
+        page_sql = f"{sql} limit {PAGE} offset {page * PAGE}"
+        result = run_generated_sql(login, READ_ROLE, page_sql)
+        names += [row[0] for row in result.rows if row[0] is not None]
+        if result.truncated:  # by its size
+            break
+        if len(result.rows) < PAGE:
+            return names
     # A cut list would hide names. Fail, and let the caller go without.
     raise QueryError(f"name list cut short: {sql}")
 
@@ -226,11 +223,7 @@ def build_pack(
         pass  # e.g. `redoubt db setup` not run since an update; the reading says so
 
     def run_sql(sql: str) -> QueryResult:
-        pool = open_read_pool(settings, READ_ROLE)
-        try:
-            return run_generated_sql(pool, READ_ROLE, sql)
-        finally:
-            pool.close()
+        return run_generated_sql(ReadLogin(settings, READ_ROLE), READ_ROLE, sql)
 
     vocab = Vocabulary.from_names(descriptions, categories, accounts, left_out)
     reader = FinanceReader(vocab, today(), make_reading_runner(run_sql), unavailable)
