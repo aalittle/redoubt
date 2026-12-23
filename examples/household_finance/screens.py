@@ -211,6 +211,8 @@ class CsvImporter:
             f"{summary.rows_superseded} pending rows replaced by their posted version",
             f"{summary.transfers_paired} transfers paired",
             *(f"Left unpaired: {line}" for line in summary.ambiguous_transfers),
+            *(f"Replaced at another amount: {line}" for line in summary.amounts_changed),
+            *(f"Still pending, but not in this file: {line}" for line in summary.dropped_pending),
             f"Data origin: {summary.origin}",
             *(f"Note: {note}" for note in notes + summary.notes),
         ]
