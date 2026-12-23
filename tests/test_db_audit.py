@@ -15,6 +15,7 @@ from conftest import ASK_ROLE
 from psycopg import sql
 
 from redoubt.cli import main
+from redoubt.db import command as command_module
 from redoubt.db.audit import AuditError, audit_database
 from redoubt.db.bootstrap import APP_ROLE, OWNER_ROLE, bootstrap
 from redoubt.db.migrate import run_migrations
@@ -207,6 +208,16 @@ def test_a_clean_database_passes(built_settings: DbSettings, packs: list[PackDb]
             "grant execute on function pg_terminate_backend(integer, bigint) to public",
             "can run pg_terminate_backend",
         ),
+        (
+            SUPERUSER,
+            "grant execute on function pg_read_file(text) to redoubt_ask",
+            "redoubt_ask was given pg_read_file(text)",
+        ),
+        (
+            OWNER_ROLE,
+            "alter view ask.transactions reset (security_barrier)",
+            "ask.transactions has no security_barrier",
+        ),
     ],
 )
 def test_audit_refuses_stray_state(
@@ -370,6 +381,26 @@ def test_a_changed_database_stops_ask_and_web_before_they_start(
         assert stray in printed and "redoubt db setup" in printed
     traces = [path.read_text() for path in tmp_path.glob("*/*.jsonl")]
     assert len(traces) == 2 and all(stray in trace for trace in traces)
+
+
+def test_a_check_that_cannot_run_stops_them_too(
+    built_settings: DbSettings,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("REDOUBT_DATABASE", built_settings.database)
+    monkeypatch.setenv("REDOUBT_TRACE_DIR", str(tmp_path))
+
+    def no_login(*_: object) -> None:
+        raise psycopg.OperationalError("password authentication failed\nfor redoubt_owner")
+
+    monkeypatch.setattr(command_module, "audit_database", no_login)
+    for command in (["ask", "groceries in October"], ["web", "--port", "9000"]):
+        assert main(command) == 1
+        assert "password authentication failed for redoubt_owner" in capsys.readouterr().err
+    traces = [path.read_text() for path in tmp_path.glob("*/*.jsonl")]
+    assert len(traces) == 2 and all("could not check the database" in trace for trace in traces)
 
 
 def test_a_second_test_run_on_the_same_server_stops(base_settings: DbSettings) -> None:
