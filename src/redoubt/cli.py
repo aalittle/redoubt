@@ -31,6 +31,7 @@ from redoubt.db.command import command_connection
 from redoubt.db.migrate import MigrationError, run_migrations
 from redoubt.db.packs import discover_packs
 from redoubt.db.settings import SettingsError, load_settings
+from redoubt.evals import configure_evals
 from redoubt.members import MemberError, find_member
 from redoubt.memory_command import add_memory_commands
 from redoubt.reading import Reader
@@ -90,6 +91,8 @@ def build_parser() -> argparse.ArgumentParser:
     add_memory_commands(commands)
     add_budget_commands(commands)
     configure_web(commands.add_parser("web", help="open the web UI, on this machine only"))
+
+    configure_evals(commands.add_parser("evals", help="measure the agents on made-up data"))
 
     # The harness may not import a pack, so packs add commands through installed entry points.
     # A pack command named like a built-in one makes argparse raise, rather than silently win.

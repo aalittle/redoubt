@@ -97,8 +97,12 @@ def test_no_source_file_names_a_heldout_merchant() -> None:
 
 def test_only_the_writer_refers_to_the_heldout_list() -> None:
     # Text search, not imports: it also catches importlib, a re-export through the writer, and
-    # code reading the written CSV. The eval will be the one legitimate addition to this list.
-    allowed = {HELDOUT_SOURCE, HELDOUT_SOURCE.with_name("writer.py")}
+    # code reading the written CSV. The eval is the only other one that may.
+    allowed = {
+        HELDOUT_SOURCE,
+        HELDOUT_SOURCE.with_name("writer.py"),
+        HELDOUT_SOURCE.parents[1] / "evals" / "suites.py",
+    }
     found = [
         str(path.relative_to(REPO_ROOT))
         for root in ("src", "examples")
