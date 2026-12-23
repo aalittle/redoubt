@@ -436,8 +436,7 @@ def match_dropped(
             q
             for q in rows
             if q.status == "posted"
-            and q.id in in_file
-            and q.account_id == account
+            and q.id in in_file  # and so in this account
             and q.id not in replaced.values()
             and (q.amount_cents < 0) == (p.amount_cents < 0)
             and 0 <= (q.posted_on - p.posted_on).days <= PENDING_WINDOW_DAYS
