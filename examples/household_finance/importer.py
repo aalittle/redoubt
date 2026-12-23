@@ -53,6 +53,7 @@ from redoubt.db.settings import SettingsError
 from redoubt.signing import load_or_create_key
 from redoubt.trace import (
     Blocked,
+    ErrorEvent,
     Notice,
     RunEnd,
     RunStart,
@@ -777,6 +778,13 @@ def import_data(
             which = "a file over the size limit" if too_large else f"file {digest}"
             trace.emit(Blocked, what="import", detail=f"import refused, {which}", by=by)
             ended("refused", "the file was refused")
+            raise
+        except Exception as error:  # a bug, or a key file with the wrong mode: end with a record
+            # Its type only. Its words could quote the file.
+            what = f"unexpected {type(error).__name__}"
+            with suppress(TraceError):
+                trace.emit(ErrorEvent, where="import", message=what, recoverable=False)
+                ended("error", what)
             raise
         who = imported_by or "the household's first owner"
         added = f"{summary.rows_added} of {summary.rows_seen} rows"

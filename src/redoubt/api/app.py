@@ -28,7 +28,7 @@ from starlette.exceptions import HTTPException
 from redoubt.agents import AgentSpec
 from redoubt.api.guard import COOKIE, Guard, csrf_token, policy, read_cookies
 from redoubt.api.promises import NO_MORE, report, start_of_today
-from redoubt.api.runs import list_runs, may_open, show_run
+from redoubt.api.runs import list_runs, may_correct, show_run
 from redoubt.api.session import LIFETIME, Session, new_cookie, read_session
 from redoubt.api.static import StaticFile
 from redoubt.approvals import (
@@ -430,7 +430,9 @@ def create_app(services: Services) -> Guard:
         with database() as conn:
             member = member_of(conn, request)
         # The same words for "no such run" and "not yours", as when opening one.
-        if body.corrects is not None and not may_open(services.trace_root, member, body.corrects):
+        if body.corrects is not None and not may_correct(
+            services.trace_root, member, body.corrects
+        ):
             raise HTTPException(404, "the question you are correcting has no trace; ask it again")
         agent, reader = services.asker()
         caller = Caller(membership_id=member.id, role=member.role, surface="web")

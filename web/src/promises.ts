@@ -75,7 +75,7 @@ export function judge(facts: Facts | null, unknown = CANT): Record<Name, Verdict
   if (facts.not_checked > 0) {
     why.push(`${many(facts.not_checked, "record", "records")} from today could not be checked. A question that is still running counts as one.`);
   }
-  if (unclear > 0) why.push(`${many(unclear, "run does", "runs do")} not show how the question was answered.`);
+  if (unclear > 0) why.push(`${many(unclear, "question does", "questions do")} not show how it was answered.`);
   const sure = why.length === 0;
   const verdict = (state: State, count: number, text: string, short: string): Verdict =>
     state === "fine" && !sure
@@ -92,13 +92,13 @@ export function judge(facts: Facts | null, unknown = CANT): Record<Name, Verdict
           "0 waiting",
         );
   // "You can see", because an owner also sees runs from the terminal, and nobody sees everyone's.
-  const ran = `of the ${many(runs.total, "run", "runs")} you can see today did`;
+  const ran = `of the ${many(runs.total, "question", "questions")} you can see today did`;
   const answered =
     cloud > 0
       ? verdict("broken", cloud, `${cloud} ${ran}`, `${cloud} of ${runs.total} did`)
       : runs.total > 0
         ? verdict("fine", 0, `0 ${ran}`, `0 of ${runs.total} did`)
-        : verdict("fine", 0, "No runs you can see today", "No runs");
+        : verdict("fine", 0, "No questions you can see today", "No questions");
   let blocked: Verdict;
   if (blocks.total > 0) {
     const least = blocks.more || !sure ? "At least " : "";

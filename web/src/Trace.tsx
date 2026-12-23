@@ -112,7 +112,9 @@ function tokens(events: TraceEvent[]): string {
   return `${Number(end.tokens_in) + Number(end.tokens_out)} used`;
 }
 
-export function Trace({ run, step }: { run: Run | null; step: Step | null }) {
+/** `changes` counts what this page may have changed. A change to the data gets more steps after it
+ * is opened, when someone decides on it, so it is read again then and each time it is asked for. */
+export function Trace({ run, step, changes }: { run: Run | null; step: Step | null; changes: number }) {
   const [sections, setSections] = useState<Section[]>([]);
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const [field, setField] = useState<string>();
@@ -121,6 +123,8 @@ export function Trace({ run, step }: { run: Run | null; step: Step | null }) {
   const [tries, setTries] = useState(0);
   const { busy, note, act } = useAction();
   const id = run?.id;
+  const fresh = run?.kind === "change" ? `${changes}.${step?.at}` : "";
+  const top = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (id === undefined) return;
@@ -136,7 +140,7 @@ export function Trace({ run, step }: { run: Run | null; step: Step | null }) {
       gone = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, tries]);
+  }, [id, tries, fresh]);
 
   // A link in the conversation opens its step here, and moves the keyboard to it. On a narrow
   // screen the link has just been hidden, so the keyboard would otherwise be nowhere.
@@ -145,7 +149,10 @@ export function Trace({ run, step }: { run: Run | null; step: Step | null }) {
     const found = keys(sections).findLast(
       ([, event]) => event.type === step.type && (step.ts === undefined || Date.parse(event.ts) === Date.parse(step.ts)),
     );
-    if (!found) return;
+    if (!found) {
+      if (sections.length > 0) top.current?.focus(); // it can't be read: go to where that is said
+      return;
+    }
     setOpened(new Set([found[0]]));
     setField(step.field);
     setAim(found[0]);
@@ -170,7 +177,7 @@ export function Trace({ run, step }: { run: Run | null; step: Step | null }) {
   const allOpen = every.length > 0 && every.every((key) => opened.has(key));
   return (
     <>
-      <div className="top">
+      <div className="top" ref={top} tabIndex={-1}>
         {head}
         {every.length > 0 && (
           <button className="small" onClick={() => setOpened(new Set(allOpen ? [] : every))}>
