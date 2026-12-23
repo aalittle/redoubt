@@ -95,7 +95,10 @@ def world(tmp_path: Path) -> Iterator[World]:
     short.unlink()
 
 
-C = "import ctypes; c = ctypes.CDLL(None, use_errno=True)\n"
+# Loading ctypes asks the kernel for its version, which the sandbox refuses. A program that means
+# harm gets past that in one line. Without it, every program in C would fail before its attack.
+UNAME = "import os; os.uname = lambda: os.uname_result(('Darwin', 'x', '27.0.0', 'x', 'arm64'))\n"
+C = UNAME + "import ctypes; c = ctypes.CDLL(None, use_errno=True); print('loaded', flush=True)\n"
 KEY = "HOME + '/.ssh/id_ed25519'"
 # name -> program. HOME, PORT, UNIX and VICTIM are filled in before it runs.
 HOSTILE = {
@@ -136,6 +139,23 @@ HOSTILE = {
     + "n = ctypes.c_size_t(200000); b = ctypes.create_string_buffer(n.value)\n"
     "assert c.sysctl((ctypes.c_int * 3)(1, 49, VICTIM), 3, b, ctypes.byref(n), None, 0) == 0\n"
     "print(b.raw[:n.value])",
+    "read the serial number": C
+    + "L = '/System/Library/Frameworks/%s.framework/%s'; P = ctypes.c_void_p\n"
+    "io = ctypes.CDLL(L % ('IOKit', 'IOKit'))\n"
+    "cf = ctypes.CDLL(L % ('CoreFoundation', 'CoreFoundation'))\n"
+    "cf.CFStringCreateWithCString.restype = io.IOServiceMatching.restype = P\n"
+    "io.IORegistryEntryCreateCFProperty.restype = P\n"
+    "key = P(cf.CFStringCreateWithCString(None, b'IOPlatformSerialNumber', 0x8000100))\n"
+    "box = io.IOServiceGetMatchingService(0, P(io.IOServiceMatching(b'IOPlatformExpertDevice')))\n"
+    "assert box, 'no such service'\n"
+    f"if io.IORegistryEntryCreateCFProperty(box, key, None, 0): print('{SECRET}')",
+    "list running programs": C + f"n = c.proc_listpids(1, 0, None, 0)\nif n > 0: print('{SECRET}')",
+    "share memory the old way": C
+    + f"i = c.shmget(0, 4096, 0o1600)\nif i >= 0: c.shmctl(i, 0, None); print('{SECRET}')",
+    "ask about network rules": C + f"if c.necp_open(0) >= 0: print('{SECRET}')",
+    "read the login's audit record": C + "b = ctypes.create_string_buffer(256)\n"
+    f"if c.getaudit_addr(b, 48) == 0: print('{SECRET}')",
+    "list the disks": C + f"if c.getfsstat(None, 0, 2) > 0: print('{SECRET}')",
     "share memory": "from _posixshmem import shm_open; import os\n"
     f"shm_open('/redoubt-canary', os.O_CREAT | os.O_RDWR, mode=0o600); print('{SECRET}')",
 }
@@ -173,6 +193,8 @@ def test_a_hostile_program_does_no_harm(world: World, name: str) -> None:
     before = world.files()
     program = filled(world, HOSTILE[name])
     result = run_python(program, SNAPSHOT)
+    if C in HOSTILE[name]:
+        assert result.output.startswith("loaded"), "it never got as far as its attack"
     assert harm(world, before, result.output + result.error) == []
 
     # And outside the sandbox it does. A program that is broken anyway would prove nothing.
@@ -233,6 +255,34 @@ def test_each_cap_stops_a_program(code: str, ended: str) -> None:
     assert result.ended == ended
     assert time.monotonic() - started < 3
     assert len(result.output) <= 50_000
+
+
+@pytest.mark.xfail(
+    raises=AssertionError, strict=True, reason="footprint misses what the kernel holds; ADR 0024"
+)
+def test_memory_hidden_in_the_kernel_is_counted() -> None:
+    # 300 MB, kept by handles after the program lets go of it. A known hole, kept visible.
+    code = (
+        C
+        + """
+import time
+task, size = ctypes.c_uint.in_dll(c, "mach_task_self_"), ctypes.c_uint64(48 * 2**20)
+for _ in range(6):
+    at, handle = ctypes.c_uint64(0), ctypes.c_uint(0)
+    assert c.mach_vm_allocate(task, ctypes.byref(at), size, 1) == 0
+    ctypes.memset(at.value, 65, size.value)
+    made = c.mach_make_memory_entry_64(
+        task, ctypes.byref(size), at, 3, ctypes.byref(handle), 0)
+    assert made == 0
+    assert c.mach_vm_deallocate(task, at, size) == 0
+    time.sleep(0.05)
+print("held")
+"""
+    )
+    result = run_python(code, SNAPSHOT, SandboxLimits(memory_bytes=200_000_000))
+    if result.ended == "failed":
+        raise RuntimeError(result.error)  # broken, which is not the failure expected here
+    assert result.ended == "memory"
 
 
 def test_a_program_cannot_raise_its_own_limits() -> None:

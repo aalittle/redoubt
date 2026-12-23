@@ -157,6 +157,8 @@ class ImportSummary:
     rows_added: int = 0
     rows_superseded: int = 0
     transfers_paired: int = 0
+    # Pending rows replaced at another amount. A guess, so the person sees each one.
+    amounts_changed: list[str] = field(default_factory=lambda: [])
     # Pending rows the bank no longer lists, with nothing posted in their place. Still counted.
     dropped_pending: list[str] = field(default_factory=lambda: [])
     ambiguous_transfers: list[str] = field(default_factory=lambda: [])
@@ -415,7 +417,8 @@ def match_dropped(
 
     A tip, a fuel pre-authorization or a cancelled hold posts at another amount, or not at all, so
     match_pending never finds it. The bank has dropped the pending row all the same. It is
-    replaced by a new posted row at the same store up to five days later, the nearest in amount.
+    replaced by a posted row in this file, at the same store and up to five days later, the nearest
+    in amount. That row may have come in an earlier file that did not cover the pending date.
     With none, there is no row to point at, so it stays and the person is told (#71).
     """
     replaced: dict[str, str] = {}
@@ -433,7 +436,7 @@ def match_dropped(
             q
             for q in rows
             if q.status == "posted"
-            and q.is_new
+            and q.id in in_file
             and q.account_id == account
             and q.id not in replaced.values()
             and (q.amount_cents < 0) == (p.amount_cents < 0)
@@ -554,18 +557,22 @@ def import_rows(
                 new_ids.add(str(inserted[0]))
         summary.rows_added = len(new_ids)
 
-        if new_ids:
-            stored = _rows_near(conn, new_ids)
+        if rows:
+            days = [row.posted_on for row in rows]
+            stored = _rows_near(conn, new_ids, days=(min(days), max(days)))
             changes = _supersede(conn, match_pending(stored))
             gone = {change[0] for change in changes}
             taken = {change[2] for change in changes}
             rest = [row for row in stored if row.id not in gone | taken]
-            days = [row.posted_on for row in rows]
             in_file = _ids_of(conn, account, [row.dedupe_key for row in rows])
             replaced, left = match_dropped(rest, in_file, min(days), max(days), account)
             changes += _supersede(conn, replaced)
             summary.rows_superseded = len(changes)
             summary.dropped_pending = [_line(row) for row in left]
+            by_id = {row.id: row for row in stored}
+            summary.amounts_changed = [
+                f"{_line(by_id[old])} -> {_line(by_id[new])}" for old, new in replaced.items()
+            ]
             # Pair only rows still shown, so a superseded pending row never becomes a transfer.
             hidden = {change[0] for change in changes}
             still_shown = [
@@ -699,9 +706,14 @@ def _account(conn: psycopg.Connection[TupleRow], name: str, kind: str | None, pr
 
 
 def _rows_near(
-    conn: psycopg.Connection[TupleRow], new_ids: set[str], *, for_pairing: bool = False
+    conn: psycopg.Connection[TupleRow],
+    new_ids: set[str],
+    *,
+    days: tuple[date | None, date | None] = (None, None),
+    for_pairing: bool = False,
 ) -> list[StoredRow]:
-    """Shown rows within the matching windows of this import's new rows, in any account.
+    """Shown rows within the matching windows of this import's new rows, in any account. `days`
+    widens that to the whole file, for what it no longer lists.
 
     For pending matching, rows already in a transfer pair, and posted rows that already replaced
     a pending row, are left out. For pairing, paired rows are kept (marked) so that a new row
@@ -709,7 +721,8 @@ def _rows_near(
     """
     window = max(PENDING_WINDOW_DAYS, TRANSFER_WINDOW_DAYS)
     query = (
-        b"with span as (select min(posted_on) as lo, max(posted_on) as hi from txn"
+        b"with span as (select least(min(posted_on), %s::date) as lo,"  # least() skips a null
+        b" greatest(max(posted_on), %s::date) as hi from txn"
         b"  where id = any(%s::uuid[]))"
         b" select t.id, t.account_id, t.posted_on, t.amount_cents, t.status, t.norm_description,"
         b" t.transfer_pair_id is not null"
@@ -722,7 +735,7 @@ def _rows_near(
             b" and t.transfer_pair_id is null"
             b" and not exists (select 1 from txn s where s.superseded_by = t.id)"
         )
-    found = conn.execute(query, (list(new_ids), window, window)).fetchall()
+    found = conn.execute(query, (*days, list(new_ids), window, window)).fetchall()
     return [
         StoredRow(
             str(r[0]), str(r[1]), r[2], int(r[3]), str(r[4]), str(r[5]), str(r[0]) in new_ids, r[6]
@@ -933,6 +946,10 @@ def print_summary(summary: ImportSummary, notes: list[str], out: TextIO) -> None
     write(f"{summary.rows_seen} rows read; {summary.rows_added} added")
     write(f", {summary.duplicates} already imported\n")
     write(f"{summary.rows_superseded} pending rows replaced by their posted version\n")
+    if summary.amounts_changed:
+        write("Of those, posted at another amount. Check that each is the same purchase:\n")
+        for line in summary.amounts_changed:
+            write(f"  {normalize(line)}\n")
     if summary.dropped_pending:
         write("Pending, no longer in the bank's file, and nothing posted instead. Still counted:\n")
         for line in summary.dropped_pending:

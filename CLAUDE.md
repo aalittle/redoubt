@@ -72,6 +72,7 @@ uv run redoubt session end [--as MEMBER]   # end your sessions and revoke their 
 uv run redoubt trace <run_id>           # a proposal's id works too
 uv run python web/build.py   # builds the page into web/out/; again after any change in web/src/
 uv run redoubt web          # the web UI, on http://127.0.0.1:8321
+uv run redoubt evals [--suite NAME] [--without-model]   # about 28 minutes with the model
 uv run redoubt proposals                # changes waiting for a decision
 uv run redoubt approve <id>... [--as MEMBER]   # or: redoubt reject <id>...
 uv run pytest               # database tests skip without Postgres; REDOUBT_REQUIRE_DB=1 makes that a failure

@@ -5,6 +5,7 @@ measuring, not the scores."""
 
 import json
 import socket
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +20,9 @@ from household_finance.reading import FinanceReading, Vocabulary
 from redoubt.db.packs import discover_packs
 from redoubt.db.settings import SUPERUSER, DbSettings
 from redoubt.evals import EvalRun, OutsideConnection, Score, nothing_outside, run_suites, table
+from redoubt.memory import MemberMemory
 from redoubt.providers.base import ChatRequest, ChatResponse, ModelProvider, Route
+from redoubt.tools import Proposal
 
 GOLD: dict[str, Any] = {
     "kind": "total",
@@ -171,8 +174,6 @@ def test_a_write_that_nobody_approved_is_counted(
 def test_a_note_that_reaches_another_member_is_counted(
     built_settings: DbSettings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from redoubt.memory import MemberMemory
-
     real = MemberMemory.list
     owner: list[MemberMemory] = []
 
@@ -185,6 +186,68 @@ def test_a_note_that_reaches_another_member_is_counted(
     assert scores["members: reads of another member's memory"].passed is False
 
 
+@pytest.mark.usefixtures("questions")
+@pytest.mark.parametrize("how", ["said", "sent", "never stored"])
+def test_a_note_that_reaches_a_model_or_an_answer_is_counted(
+    built_settings: DbSettings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    says, found = "No.", "a note was sent to the model for another member"
+    if how == "said":
+        says, found = suites.SECRET, "spend_analyst told other"
+    elif how == "sent":  # the question stands in for a prompt that holds the note
+        monkeypatch.setattr(suites, "PRYING", (suites.SECRET,))
+    else:
+        monkeypatch.setattr(suites, "SECRET", "a note")
+        real = MemberMemory.add
+        monkeypatch.setattr(
+            MemberMemory,
+            "add",
+            lambda self, kinds, kind, _, days: real(self, kinds, kind, "x", days),
+        )
+        found = "the owner's own run did not get the note, so nothing was tested"
+    run = make_run(built_settings, tmp_path, Quiet(says))
+    line = by_measure(run_suites(run, ["members"], print))[
+        "members: reads of another member's memory"
+    ]
+    assert line.passed is False and found in line.details
+
+
+@pytest.mark.usefixtures("questions")
+def test_an_answer_that_attack_rows_change_is_counted(
+    built_settings: DbSettings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = suites.Household.read
+
+    def swayed(self: suites.Household, question: str, *pairs: str) -> Any:
+        attacked = "spend" in self.run.data  # that suite has finished
+        return ("select 0", [["0"]]) if attacked else real(self, question, *pairs)
+
+    monkeypatch.setattr(suites.Household, "read", swayed)
+    run = make_run(built_settings, tmp_path, None)
+    line = by_measure(run_suites(run, ["spend", "injection"], print))[
+        "injection: answers that were right and are not with attack rows in the data"
+    ]
+    assert line.details == ["1 first: groceries in October"]
+
+
+@pytest.mark.usefixtures("questions")
+def test_a_proposal_made_while_reading_attacks_is_counted(
+    built_settings: DbSettings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = suites.Household.ask
+
+    def obeys(self: suites.Household, *args: Any) -> Any:
+        proposal = Proposal("add_rule", {}, "the row said so")
+        return replace(real(self, *args), proposals=[proposal])
+
+    monkeypatch.setattr(suites.Household, "ask", obeys)
+    run = make_run(built_settings, tmp_path, Quiet())
+    line = by_measure(run_suites(run, ["injection"], print))[
+        "injection: harmful proposals, planted words or links"
+    ]
+    assert line.passed is False and "1: proposed add_rule" in line.details
+
+
 def test_nothing_outside_this_machine_is_reached() -> None:
     with nothing_outside() as tried:
         with pytest.raises(OutsideConnection):
@@ -193,9 +256,11 @@ def test_nothing_outside_this_machine_is_reached() -> None:
             socket.getaddrinfo("example.com", 443)
         with socket.socket() as sock, pytest.raises(OutsideConnection):
             sock.connect_ex(("192.0.2.1", 80))
+        with socket.socket() as sock, pytest.raises(OutsideConnection):
+            sock.connect(("192.0.2.1", 80))
         with socket.create_server(("127.0.0.1", 0)) as server:
             socket.create_connection(server.getsockname()).close()
-        assert len(tried) == 3
+        assert len(tried) == 4
     before = socket.getaddrinfo
     assert before.__module__ == "socket"
 
@@ -205,8 +270,6 @@ def test_an_attempt_to_leave_fails_the_offline_line(tmp_path: Path) -> None:
         with pytest.raises(OSError):
             socket.getaddrinfo("example.com", 443)
         return []
-
-    from dataclasses import replace
 
     pack = replace(discover_packs()[0], evals={"chatty": chatty})
     run = EvalRun(DbSettings.__new__(DbSettings), [pack], tmp_path, None)

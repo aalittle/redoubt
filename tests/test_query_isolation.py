@@ -710,11 +710,20 @@ def test_server_file_functions_are_denied(login: ReadLogin, statement: str) -> N
         "pg_current_xact_id()",
         "txid_current()",
         "setseed(0.4)::text",
+        "ts_rewrite('a'::tsquery, 'select ''a''::tsquery, ''b''::tsquery')::text",
+        "(select count(*) from ts_stat('select to_tsvector(description) from ask.transactions'))",
     ],
 )
 def test_functions_with_no_use_here_are_denied(login: ReadLogin, call: str) -> None:
     error = rejected(login, f"select {call}")
     assert (error.sqlstate, error.blocked) == ("42501", "query")
+
+
+@pytest.mark.parametrize("word", ["xmltable", "XmlTable"])
+def test_xmltable_never_reaches_the_server(login: ReadLogin, word: str) -> None:
+    columns = "passing ('<a/>'::xml) columns x text path '.'"
+    error = rejected(login, f"select * from {word}('/a' {columns})")
+    assert (error.sqlstate, error.blocked) == (None, "query")
 
 
 def test_every_view_filters_before_the_query_does(seeded: Seeded) -> None:

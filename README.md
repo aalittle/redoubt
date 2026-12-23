@@ -16,7 +16,7 @@ Everything below works on a fictional household. It has not been used on a real 
 | Changes that wait for a person | `redoubt proposals`, `approve`, `reject` |
 | Notes about a member, each one approved by them | `redoubt memory` |
 | Model routing and token budgets. The cloud model is off by default, and never sees real data | `redoubt cloud`, `redoubt budget` |
-| Python that the model writes, run in a sandbox the Mac's kernel enforces | `redoubt ask --agent data_analyst` |
+| Python that the model writes, run in a sandbox the Mac's kernel enforces. How often its answers are right has not been measured | `redoubt ask --agent data_analyst` |
 | The page in your browser. Its profile switcher is not a login ([runbook](docs/runbook.md)) | `redoubt web` |
 | The measurements | `redoubt evals`, and [docs/evals.md](docs/evals.md) |
 
