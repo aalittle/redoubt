@@ -10,6 +10,7 @@
   "route": { "text": "Which way the question was answered: by rules, by the local model, or by a cloud model.", "doc": "docs/technical-design.md#routing-policy-table" },
   "model_call": { "text": "One call to a model: how much text went in and out, and how long it took.", "doc": "docs/technical-design.md#4-model-provider-interface-and-routing" },
   "capability_check": { "text": "Whether this run was allowed to use the tool it asked for.", "doc": "docs/technical-design.md#5-capability-tokens-and-the-approval-flow" },
+  "capability_token": { "text": "A short-lived permission for one tool. One is issued for each tool this member may use, and revoked when the run ends. Withheld means this member may not use the tool.", "doc": "docs/technical-design.md#5-capability-tokens-and-the-approval-flow" },
   "tool_call": { "text": "The tool that was called, and with what.", "doc": "docs/technical-design.md#tool-definition" },
   "tool_result": { "text": "Whether the tool worked, how many rows came back, and how long it took.", "doc": "docs/technical-design.md#tool-definition" },
   "injection_check": { "text": "Data from the bank can contain text that looks like instructions. This counts what was found and made harmless.", "doc": "docs/technical-design.md#7-injection-defense" },

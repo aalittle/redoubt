@@ -123,7 +123,7 @@ def test_from_import_to_a_category_question(
         "FRESH MART #1 TORONTO": ("Groceries", "rule"),
         "FRESH MART #2 TORONTO": ("Groceries", "rule"),
     }
-    out = run("ask", "How much did I spend on Groceries in December 2026?")
+    out = run("ask", "How much did I spend on Groceries in December 2026?", "--as", "owner")
     assert "42.50" in out
 
     out = run("correct", str(world.txn("CORNER BAKERY")), "Eating Out", *me)
@@ -427,20 +427,22 @@ def test_a_left_out_category_changes_totals_but_still_answers_by_name(
     everything = "What was my total spending in December 2026?"
     refunds = "How much did I get in refunds in December 2026?"
     by_name = "How much did I spend on card payments in December 2026?"
-    assert "-49.25" in run("ask", everything)  # 49.75 spent, less the 99.00 payment
-    assert "99.00" in run("ask", refunds)
+    assert "-49.25" in run(
+        "ask", everything, "--as", "owner"
+    )  # 49.75 spent, less the 99.00 payment
+    assert "99.00" in run("ask", refunds, "--as", "owner")
 
     card = decide("leave-out")
     assert "goes up by 99.00" in card and "1, 0.00 out, 99.00 in" in card
-    out = run("ask", everything)
+    out = run("ask", everything, "--as", "owner")
     assert "49.75" in out and "-49.25" not in out
     assert "left out of totals: Card payments" in out
-    assert "99.00" not in run("ask", refunds)
-    out = run("ask", by_name)
+    assert "99.00" not in run("ask", refunds, "--as", "owner")
+    out = run("ask", by_name, "--as", "owner")
     assert "-99.00" in out and "counted here because you named it" in out
 
     assert "goes down by 99.00" in decide("count")
-    out = run("ask", everything)
+    out = run("ask", everything, "--as", "owner")
     assert "-49.25" in out and "left out" not in out
     logged = world.conn.execute(
         "select before, after from write_log where target_table = 'category'"
@@ -556,6 +558,6 @@ def test_questions_about_a_left_out_category(
     world.apply("set_category", {"items": items})
     world.apply("set_category_totals", LEAVE_OUT)
     capsys.readouterr()
-    assert main(["ask", question]) == 0
+    assert main(["ask", question, "--as", "owner"]) == 0
     out = capsys.readouterr().out
     assert re.search(rf"^\s*(?:MYSTERY SHOP\W+)?{re.escape(answer)}\s*$", out, re.MULTILINE), out

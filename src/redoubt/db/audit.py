@@ -28,8 +28,16 @@ from redoubt.db.settings import DbSettings
 PUBLIC = "public"  # the pseudo-role meaning "every role"
 APP_WRITES = {"SELECT", "INSERT", "UPDATE", "DELETE"}
 APP_MAY_NOT_UPDATE = {"write_log", "memory_change", "approval"}
-APP_MAY_NOT_DELETE = {"write_log", "memory_change", "household", "proposal", "approval"}
+APP_MAY_NOT_DELETE = {
+    "write_log",
+    "memory_change",
+    "household",
+    "proposal",
+    "approval",
+    "capability_token",
+}
 APP_PROPOSAL_UPDATE_COLUMNS = {"status"}  # what was shown is what gets applied (ADR 0014)
+APP_TOKEN_UPDATE_COLUMNS = {"revoked_at"}  # a token may be revoked, never widened or extended
 
 # Exactly as Postgres prints them back. A Postgres upgrade could change the printing. That would
 # fail here loudly, which is the safe direction.
@@ -306,6 +314,7 @@ def _column_problems(conn: psycopg.Connection[TupleRow]) -> list[str]:
         (MAINT_ROLE, "memory_entry", "UPDATE", MAINT_UPDATE_COLUMNS),
         (MAINT_ROLE, "memory_change", "INSERT", MAINT_INSERT_COLUMNS),
         (APP_ROLE, "proposal", "UPDATE", APP_PROPOSAL_UPDATE_COLUMNS),
+        (APP_ROLE, "capability_token", "UPDATE", APP_TOKEN_UPDATE_COLUMNS),
     ):
         rows = conn.execute(
             """

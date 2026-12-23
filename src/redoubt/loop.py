@@ -19,6 +19,7 @@ from pydantic import BaseModel, ValidationError
 
 import redoubt
 from redoubt.agents import AgentSpec, AnyTool
+from redoubt.approvals import ProposalError
 from redoubt.injection import (
     check_data,
     content_hash,
@@ -90,9 +91,20 @@ class Decision:
 
 
 class Authorizer(Protocol):
-    """Decides whether this run may call this tool. Capability tokens plug in here (week 2)."""
+    """Decides whether this run may call this tool. In production, `access.RunAccess`."""
 
     def __call__(self, tool: AnyTool, context: ToolContext) -> Decision: ...
+
+
+class AccessError(Exception):
+    """Whether the run may do something could not be found out. Ends the run: a check that failed
+    is not a yes. The message is safe to show."""
+
+
+# Stores a proposal and puts it in the trace. Returns its id, or raises ProposalError.
+StoreProposal = Callable[[AnyTool, Proposal, ToolContext], UUID]
+# Called with the stop reason and the tokens in and out, before the run_end.
+EndRun = Callable[[StopReason, int, int], None]
 
 
 @dataclass(frozen=True)
@@ -226,9 +238,13 @@ class _Run:
         budget_ok: Callable[[], bool],
         clock: Callable[[], float],
         memory: Sequence[MemoryNote],
+        store: StoreProposal | None,
+        end: EndRun | None,
     ) -> None:
         self.agent = agent
         self.memory = memory
+        self.store = store
+        self.end = end
         self.tools = tools
         self.provider = provider
         self.trace = trace
@@ -245,6 +261,7 @@ class _Run:
         # With a private tool or memory around, a near-miss name or a cut-off reply may hold
         # private text.
         self.has_sensitive = bool(memory) or any(tool.sensitive for tool in tools.values())
+        self.stored: list[UUID] = []  # proposals now waiting, whatever happens to the run
         self.tokens_in = 0
         self.tokens_out = 0
 
@@ -348,19 +365,13 @@ class _Run:
         try:
             outcome = tool.run(self.context, arguments)
         except ToolError as exc:
-            self.tool_failures[name] += 1
             message = _short(str(exc))
             recorded = "ToolError" if tool.sensitive else message
             if exc.blocked is not None:
                 self.trace.emit(Blocked, what=exc.blocked, detail=f"{name}: {recorded}")
             if exc.outage:
                 self.trace.emit(ErrorEvent, where=name, message=recorded, recoverable=True)
-            self.trace.emit(ToolResultEvent, call_id=call.id, ok=False, error=recorded)
-            if not tool.sensitive:
-                self.result.outcomes.append(ToolOutcome(name, error=message))
-            if self.tool_failures[name] >= 2:
-                raise _Stop("error", f"tool {name} failed twice: {recorded}") from exc
-            return self.document(call.id, {"error": message}, private=tool.sensitive)
+            return self.tool_failed(call, tool, message, recorded)
         except Exception as exc:
             self.trace.emit(ToolResultEvent, call_id=call.id, ok=False, error=type(exc).__name__)
             if tool.sensitive:  # an exception's text can quote the private arguments
@@ -371,6 +382,18 @@ class _Run:
         if isinstance(outcome, Proposal):
             return self.record_proposal(call, tool, outcome, duration_ms)
         return self.record_result(call, tool, outcome, duration_ms)
+
+    def tool_failed(
+        self, call: ToolCall, tool: AnyTool, message: str, recorded: str
+    ) -> ToolMessage:
+        """The model sees `message` and may try once more. The trace gets `recorded`."""
+        self.tool_failures[tool.name] += 1
+        self.trace.emit(ToolResultEvent, call_id=call.id, ok=False, error=recorded)
+        if not tool.sensitive:
+            self.result.outcomes.append(ToolOutcome(tool.name, error=message))
+        if self.tool_failures[tool.name] >= 2:
+            raise _Stop("error", f"tool {tool.name} failed twice: {recorded}")
+        return self.document(call.id, {"error": message}, private=tool.sensitive)
 
     def record_result(
         self, call: ToolCall, tool: AnyTool, outcome: ToolResult, duration_ms: int
@@ -406,14 +429,29 @@ class _Run:
             payload=strip_controls_value(outcome.payload),
             reason=strip_controls(outcome.reason),
         )
-        payload = json.dumps(proposal.payload, default=str)
-        self.trace.emit(
-            ProposalEvent,
-            proposal_id=proposal.id,
-            kind=proposal.kind,
-            payload={"sha256": content_hash(payload)} if tool.sensitive else proposal.payload,
-            reason=content_hash(proposal.reason) if tool.sensitive else proposal.reason,
-        )
+        if self.store is not None:
+            try:
+                stored = self.store(tool, proposal, self.context)
+            except ProposalError as exc:
+                recorded = "ProposalError" if tool.sensitive else _short(exc.traced)
+                return self.tool_failed(call, tool, _short(str(exc)), recorded)
+            except AccessError:  # in our own words, and safe
+                raise
+            except Exception as exc:
+                if tool.sensitive:  # its text can quote the private payload
+                    raise _Stop("error", f"internal error: {type(exc).__name__}") from None
+                raise
+            self.stored.append(stored)  # before anything else can fail
+            proposal = replace(proposal, id=stored)
+        else:
+            payload = json.dumps(proposal.payload, default=str)
+            self.trace.emit(
+                ProposalEvent,
+                proposal_id=proposal.id,
+                kind=proposal.kind,
+                payload={"sha256": content_hash(payload)} if tool.sensitive else proposal.payload,
+                reason=content_hash(proposal.reason) if tool.sensitive else proposal.reason,
+            )
         self.trace.emit(
             ToolResultEvent,
             call_id=call.id,
@@ -610,8 +648,14 @@ def run_agent(
     budget_ok: Callable[[], bool] = lambda: True,
     clock: Callable[[], float] = time.monotonic,
     memory: Sequence[MemoryNote] = (),
+    begin: Callable[[], None] | None = None,
+    store: StoreProposal | None = None,
+    end: EndRun | None = None,
 ) -> RunResult:
     """Run one agent on one question.
+
+    `begin`, `store` and `end` are the rest of what `authorize` belongs to: they mint the run's
+    tokens, store its proposals and revoke the tokens. Without `store`, a proposal is only returned.
 
     Nothing the model, a tool, or the authorizer does escapes as an exception, and a run_end is
     always attempted. Only a wrong setup (see _check_boundary) or an interrupt such as Ctrl-C is
@@ -629,6 +673,8 @@ def run_agent(
         budget_ok,
         clock,
         memory,
+        store,
+        end,
     )
     result = run.result
     try:
@@ -645,12 +691,18 @@ def run_agent(
             eval_mode=eval_mode,
         )
         trace.emit(RouteEvent, route=provider.route, provider=provider.name, reason=route_reason)
+        if begin is not None:
+            begin()
         run.loop(user_input)
     except _Stop as stop:
         result.stop_reason = stop.reason
         result.error = strip_controls(stop.error) if stop.error else None
         if stop.reason == "error" and result.error:
             _emit_quietly(trace, where="loop", message=result.error)
+    except AccessError as exc:
+        result.stop_reason = "error"
+        result.error = strip_controls(str(exc))
+        _emit_quietly(trace, where="access", message=result.error)
     except Exception as exc:  # a harness or handler bug: end the run cleanly, with a record
         result.stop_reason = "error"
         result.error = f"internal error: {type(exc).__name__}"
@@ -671,14 +723,32 @@ def _describe(exc: Exception) -> str:
         return type(exc).__name__
 
 
+def _describe_safely(exc: Exception) -> str:
+    """Our own words, or only the type: a database's words can quote its data."""
+    return str(exc) if isinstance(exc, AccessError) else type(exc).__name__
+
+
 def _emit_quietly(trace: TraceWriter, where: str, message: str) -> None:
     with contextlib.suppress(Exception):  # if the trace itself failed, _finish reports it
         trace.emit(ErrorEvent, where=where, message=message, recoverable=False)
 
 
+def _waiting(run: _Run) -> str:
+    """A stored proposal has its own trace event and needs a decision, even if the run failed."""
+    return f"A proposed change was saved and is waiting: {', '.join(map(str, run.stored))}"
+
+
 def _finish(run: _Run) -> None:
-    """Write run_end. A proposal only survives a run that ended by proposing."""
+    """End the run's access, then write run_end. A proposal only survives a run that ended by
+    proposing."""
     result = run.result
+    if run.end is not None:
+        try:
+            run.end(result.stop_reason, run.tokens_in, run.tokens_out)
+        except Exception as exc:  # the tokens expire by themselves, so the answer still stands
+            _emit_quietly(run.trace, where="access", message=_describe_safely(exc))
+    if run.stored and result.stop_reason != "awaiting_approval":
+        result.error = f"{result.error or result.stop_reason}. {_waiting(run)}"
     if result.stop_reason != "awaiting_approval":
         result.proposals = []
     try:
@@ -701,6 +771,8 @@ def _finish(run: _Run) -> None:
         # No record means it did not happen, so the caller must not act on this run's outcome.
         result.stop_reason = "error"
         result.error = f"the trace could not be written: {type(exc).__name__}"
+        if run.stored:
+            result.error += f". {_waiting(run)}"
         result.answer = None
         result.proposals = []
         result.outcomes = []

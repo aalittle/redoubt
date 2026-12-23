@@ -133,11 +133,13 @@ create table session (
   membership_id uuid not null references membership(id),
   surface       text not null check (surface in ('cli','web')),
   started_at    timestamptz not null default now(),
-  ended_at      timestamptz
+  ended_at      timestamptz,
+  last_used_at  timestamptz not null default now()   -- added by 0003
 );
 
 create table capability_token (
   jti           uuid primary key,              -- token id, also inside the signed token
+  run_id        uuid not null references run(id),   -- added by 0003: a token is for one run
   membership_id uuid not null references membership(id),
   session_id    uuid not null references session(id),
   agent         text not null,                -- tokens are per (membership, agent, tool, effect)
@@ -398,7 +400,7 @@ Five roles, each with one job:
 |---|---|---|
 | `postgres` (superuser) | `redoubt db bootstrap` only | Create the other roles and the database |
 | `redoubt_owner` | Migration runner | Owns the database and every table and view. Never used at run time. |
-| `redoubt_app` | Harness at run time | Read and write harness and finance tables, subject to memory RLS. Cannot change the schema, touch `schema_migrations`, or update or delete `write_log` and `memory_change`. |
+| `redoubt_app` | Harness at run time | Read and write harness and finance tables, subject to memory RLS. Cannot change the schema, touch `schema_migrations`, or update or delete `write_log` and `memory_change`. Of a capability token, it can change only `revoked_at`. |
 | `redoubt_ask` | Generated SQL only (finance pack) | `SELECT` on `ask.*` views. Nothing else. Each later pack gets its own read role. |
 | `redoubt_maint` | Retention sweep | `BYPASSRLS`. Read `memory_entry`, erase entries past `expires_at`, and log `expired` in `memory_change`. Triggers refuse anything else it tries with those columns. It can still log an expiry against the wrong member or with a wrong hash, set any `deleted_at`, and read all memory text. |
 
@@ -468,6 +470,9 @@ revoke delete on household from redoubt_app;   -- delete and reinsert would get 
 revoke update, delete on proposal from redoubt_app;
 grant update (status) on proposal to redoubt_app;
 revoke update, delete on approval from redoubt_app;
+-- 0003: a token may be revoked, never widened, extended or removed (ADR 0019)
+revoke update, delete on capability_token from redoubt_app;
+grant update (revoked_at) on capability_token to redoubt_app;
 grant select on memory_entry to redoubt_maint;
 grant update (status, content, deleted_at) on memory_entry to redoubt_maint;
 grant insert (memory_id, membership_id, action, content_sha256) on memory_change to redoubt_maint;
@@ -494,7 +499,7 @@ The answer comes from the rows, never from the model's prose. The CLI prints eve
 
 The harness's own labels are the only text at the left margin. Rows, column names (which the model picks with `AS`), SQL, and model text are indented, pass through `strip_controls`, and have line breaks shown as `\n`. So nothing in the data can print a fake answer line. `redoubt trace <run_id>` prints one line per event the same way, and parses the run id as a UUID before it touches a path.
 
-Week 1 has no identity. Every run is an owner with fixed placeholder session and membership ids, and a stand-in authorizer allows read tools only. Capability tokens replace it in week 2.
+Every question belongs to a member and their open session (section 10). With several members, `--as` says which. If the run ends with a proposal, the CLI prints its kind, its id, and the commands to see, approve or reject it, and exits 0.
 
 The pack supplies its tools and agents through `PackDb.build`, called when a command needs them, so `redoubt db setup` never imports tool code. The finance pack fills the measured prompt's category and account names from the database at that moment, as the read role.
 
@@ -598,8 +603,10 @@ The run stops when, in this order of checking:
 - **Handler bug** (any other exception, or a broken effect contract): the run ends with `error`. The result says only the exception type, and the detail goes to the trace.
 - **Tool raised an error** (SQL error, timeout): return the error text to the model once, so it can fix its SQL. Second failure of the same tool in a run stops it.
 - **Repeated tool call id**: counts as malformed, and no call in that reply runs, because results are matched to calls by id.
-- **Trace can't be written**: the run ends with `error`, and the answer and proposals are withheld, because a run with no record did not happen.
+- **Trace can't be written**: the run ends with `error`, and the answer is withheld, because a run with no record did not happen. A proposal already stored, with its own trace event, still waits, and the error names it.
 - **Interrupt** (Ctrl-C): `run_end` is written, then the interrupt continues.
+- **Proposal refused** (not a valid payload, or not permitted): like a tool error. The model may try once more.
+- **Capability check could not be done** (the database is gone): the run ends with `error`. Not a "no" and never a "yes".
 - **Capability check failed**: never retried. Trace `blocked`, tell the model "not permitted for your role", continue. The model may answer without the tool.
 - **Model OOM or unavailable** (`ProviderError`): the loop ends the run with `error` and a clear message. Falling back to `rules` belongs to routing (week 3), which will catch this before the loop stops.
 
@@ -743,11 +750,11 @@ payload = {
 
 ### Minting
 
-When a run starts, for each tool in **that agent's** tool list whose `roles` include the member's role, mint one token for `(agent, tool, effect)`. A tool outside the agent's list gets no token, even if the member's role would allow it. Viewers get read tools plus the membership-scoped memory tools (`suggest_memory`), which is how decision 2 (viewers keep their own memory) works. Viewers get no tool that proposes changes to household data. Tokens are renewed on expiry while the session is active, and each renewal is a trace event.
+When a run starts, for each tool in **that agent's** tool list whose `roles` include the member's role, mint one token for `(run, agent, tool, effect)`. The run is in the token's row, not in the signed payload. A tool outside the agent's list gets no token, even if the member's role would allow it. Viewers get read tools plus the membership-scoped memory tools (`suggest_memory`), which is how decision 2 (viewers keep their own memory) works. Viewers get no tool that proposes changes to household data. The role and the session are read from the database, not taken from the caller. A token that has only expired is renewed. Issuing, withholding, renewing and revoking a token are each a `capability_token` trace event. The run's tokens are revoked when it ends, before `run_end`.
 
 ### Check, on every tool call
 
-Verify signature → not expired → row exists and not revoked → `mid` and `sid` match the current session → `tool` and `eff` match the call. Any failure: trace a `capability_check` event with `allowed=false` and the reason, and the call does not run.
+Verify signature → row exists and not revoked → session and run not ended → the claims match the row → `mid`, `sid`, the agent and the run are the current ones → `tool` and `eff` match the call → the member's role, as it is now, may use the tool → not expired. Expiry comes last, so "expired" in a trace means nothing else was wrong. Any failure: trace a `capability_check` event with `allowed=false` and the reason, and the call does not run.
 
 ### Approval flow, end to end
 
@@ -786,7 +793,7 @@ Approval rules:
 - A stored proposal can't be edited, only given a new status (ADR 0014). It must read back exactly as stored, and change exactly the number of rows the card showed, or it is not applied.
 - Each proposal `kind` is a `ProposalKind` the pack declares: a payload model that forbids unknown fields, a scope (`household`: any owner approves; `membership`: only the proposer), one apply function, and optionally a function that describes the payload in plain words for the card. The harness calls it by kind; it does not know what a category is. A proposal whose kind no installed pack declares can't be approved, and only its proposer sees it.
 
-**Built so far** (`src/redoubt/approvals.py`, `redoubt proposals`, `approve`, `reject`): proposals raised by a person's command or a job, which have no `run_id`. Proposals from an agent run need a capability token and are not stored yet; the loop returns them, and `redoubt ask` refuses tools that propose writes. The memory kinds are not built.
+**Built so far:** proposals from a person's command, a job, or an agent's run (`src/redoubt/approvals.py`, `redoubt proposals`, `approve`, `reject`). Tokens are in `src/redoubt/capabilities.py`, and `src/redoubt/access.py` ties them to a run. A tool that proposes household changes must be for owners only, and one that proposes a member's own data must be `sensitive`; otherwise it can't be declared. `create_proposal` checks a run's token again, in the transaction that stores the proposal (ADR 0019). No installed agent has a tool that proposes yet. The memory kinds are not built.
 
 ## 6. Query isolation
 
@@ -889,6 +896,7 @@ Common fields on every event:
 | `route` | `route` (rules/classifier/local/api), `provider`, `reason` |
 | `model_call` | `step`, `provider`, `tokens_in`, `tokens_out`, `latency_ms`, `temperature`, `seed`, `tool_plan`, `raw_output` (local only, truncated) |
 | `capability_check` | `tool`, `effect`, `jti`, `allowed`, `reason` |
+| `capability_token` | `action` (issued/withheld/renewed/revoked), `tool`, `effect`, `jti` (null when withheld). Never the token itself. |
 | `tool_call` | `call_id`, `tool`, `arguments`, `effect` |
 | `tool_result` | `call_id`, `ok`, `summary`, `row_count`, `truncated`, `duration_ms`, `error` |
 | `injection_check` | `call_id` (a tool call, `member_notes`, `user_input`, or `model_history`), `fields_checked`, `neutralized` (fields `sanitize()` changed), `flagged` (list of `{field, pattern, original}`; `original` is a hash for private data) |
@@ -907,7 +915,7 @@ A run's trace file is written by one process only, and `run_end` is always its l
 
 Memory text never appears in trace events: `proposal` and `memory_write` events carry the memory entry id and a content hash. A tool declared `sensitive=True` has its arguments, proposal payload, and reason hashed, and the model's plan and raw text for that step dropped. Errors from that tool record only fixed text or the exception type. If an agent has any sensitive tool, arguments to an unrecognised tool name, the plan and raw text of that reply, and the raw text of an unparseable reply are also left out, because a near-miss name or a cut-off reply may hold the private text. **Known limit:** if the model repeats private text in a later, separate reply, that reply's raw text and the run's answer reach the trace. The same goes for a memory note read into a run: if the model quotes it, the quote reaches the trace through the plan, a tool's arguments, or the answer (#31). Nothing passes memory into a run until that is settled. Filtering arbitrary model text isn't possible, so memory delete (section 8) must not promise more than the structured fields.
 
-A `proposal` event doesn't by itself mean a proposal is live: if tracing fails after it, the run ends in `error` and returns none. Anything reading the trace must also check `run_end`.
+A `proposal` event doesn't by itself mean a proposal is live. It is written inside the transaction that stores the proposal, so the commit can still fail, and an `error` event then follows. If tracing fails after it was stored, the run ends in `error` and the proposal still waits. The `proposal` table is the record.
 
 Every string field is capped at 20,000 characters when written, with a truncation marker, and lone surrogates are replaced, so model output can't bloat a trace or make a line unwritable.
 
@@ -918,7 +926,7 @@ Retention: a startup sweep deletes trace directories older than 30 days (configu
 ## 10. Budgets
 
 - Caps per membership: `session_tokens` and `month_tokens`, separately for `api` and `local`. Defaults: API 20k per session / 200k per month; local 100k per session / no monthly cap.
-- **What a session is.** Each CLI command would otherwise open a new session and reset the session cap. So a session is per membership and per surface, and ends after 30 minutes idle or on `redoubt session end`. A new `redoubt ask` within 30 minutes joins the open session. Eval mode uses its own caps so the suite never trips them.
+- **What a session is.** Each CLI command would otherwise open a new session and reset the session cap. So a session is per membership and per surface, and ends after 30 minutes idle or on `redoubt session end`. A new `redoubt ask` within 30 minutes joins the open session (`src/redoubt/sessions.py`; `session.last_used_at` says when it was last used). Ending a session revokes its tokens. Eval mode uses its own caps so the suite never trips them.
 - Every model call writes a `budget_ledger` row. Before each call, the router checks the cap for that route.
 - At 80%: `budget` event with `action=warn` and a visible notice.
 - At 100% of API: degrade to local. At 100% of local: degrade to rules only. Each degrade is a `route` event with reason `degraded:...` and a notice.
@@ -936,7 +944,7 @@ Why budget a local model at all? It costs nothing in money but it does cost time
 | The trace can't be written | "the trace can't be written", and that nothing was done. If the work was saved first (an import, a job), it says that instead. | None possible. `GET /api/promises` can't confirm anything until midnight. | No retry loop. |
 | Postgres lost while the reader gets its names | "could not read the names of your categories, accounts and stores", and why. No reading is shown, because one without the names would blame the question. | `error` (reading), `run_end` with `error` | Not answered. No retry loop. |
 | Postgres lost after a correction is saved, before its rule is proposed | That the category was applied, and that nobody knows whether a rule was proposed. | `error` in a trace of its own | The category stays. |
-| Postgres down, or lost partway, terminal | "could not connect to the database", the driver's own reason, and how to start it. `ask` says it could not read the names. If the connection is lost partway, the same words as the web UI. `approve` and `reject` list the ids they did not try | `error` in a trace file of its own, with the command and not its arguments or the driver's words (`db/command.py`). If the work already has a trace, the `error` is there instead. `ask` always has one. `redoubt db ...` leaves none: it is what sets the database up | Exit non-zero. No retry loop. |
+| Postgres down, or lost partway, terminal | "could not connect to the database", the driver's own reason, and how to start it. If the connection is lost partway, the same words as the web UI. `approve` and `reject` list the ids they did not try | `error` in a trace file of its own, with the command and not its arguments or the driver's words (`db/command.py`). If the work already has a trace, the `error` is there instead. `ask` always has one. `redoubt db ...` leaves none: it is what sets the database up | Exit non-zero. No retry loop. |
 | An unexpected failure in the web server, once the guard has let the request in | "the server failed. Its terminal shows why." (500) | `error` in the server's own log, with the endpoint and the error's type, never its text. Same daily limit | No retry loop. |
 | Model OOM / fails to load | "Local model unavailable: <reason>. Using rules only." | `error`, `route` degraded | Continue on rules. |
 | Malformed tool call | Answer or a clear "couldn't build a valid query" | `error` + repair attempt | One repair, then stop. |

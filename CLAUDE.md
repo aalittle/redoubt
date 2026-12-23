@@ -63,7 +63,8 @@ uv run redoubt rule add PATTERN CATEGORY
 uv run redoubt categorize               # suggestions from rules; changes no transaction
 uv run redoubt suggestions [--approve-above 0.9]
 uv run redoubt correct TXN CATEGORY
-uv run redoubt ask "..."    # needs the model in ~/.redoubt/models/
+uv run redoubt ask "..." [--as MEMBER]   # --model-sql needs the model in ~/.redoubt/models/
+uv run redoubt session end [--as MEMBER]   # end your sessions and revoke their tokens
 uv run redoubt trace <run_id>           # a proposal's id works too
 uv run python web/build.py   # builds the page into web/out/; again after any change in web/src/
 uv run redoubt web          # the web UI, on http://127.0.0.1:8321

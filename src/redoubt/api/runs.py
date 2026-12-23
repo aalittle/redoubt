@@ -2,7 +2,7 @@
 
 The CLI shows any trace to whoever runs it, because everyone at that shell can read the files
 anyway. The browser has a profile, so it filters: a member sees their own runs, and an owner also
-sees runs from the CLI, which does not record who asked.
+sees runs that name nobody: terminal imports, and terminal questions from before #76.
 """
 
 from collections import Counter

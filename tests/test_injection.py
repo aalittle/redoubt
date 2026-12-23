@@ -292,7 +292,15 @@ class Hostile:
             Tool("result", "Rows.", NoArgs, "read", "household", everyone, result),
             Tool("fails", "Fails.", NoArgs, "read", "household", everyone, fails),
             Tool("echo", "Echo.", EchoArgs, "read", "household", everyone, echo),
-            Tool("propose", "Propose.", EchoArgs, "propose_write", "household", everyone, propose),
+            Tool(
+                "propose",
+                "Propose.",
+                EchoArgs,
+                "propose_write",
+                "household",
+                frozenset({"owner"}),
+                propose,
+            ),
             Tool(
                 "private",
                 "Private.",

@@ -48,11 +48,11 @@ def add_review_commands(commands: Commands) -> None:
         command.add_argument("ids", nargs="+", type=UUID, metavar="ID", help="a proposal's full id")
         command.add_argument("--note", help="why, kept with the decision")
         command.set_defaults(handler=handler)
-        _add_member(command)
-    _add_member(listing)
+        add_member_option(command)
+    add_member_option(listing)
 
 
-def _add_member(command: argparse.ArgumentParser) -> None:
+def add_member_option(command: argparse.ArgumentParser) -> None:
     command.add_argument(
         "--as",
         dest="member",

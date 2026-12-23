@@ -16,11 +16,13 @@ from redoubt.db.errors import LOST, LOST_WHILE_SAVING, database_errors_traced, i
 from redoubt.query_isolation import QueryTimedOut, QueryUnavailable
 from redoubt.reading import Reader
 from redoubt.tools import ToolError
-from redoubt.trace import ErrorEvent, RunEnd, TraceError, TraceEvent, TraceWriter, read_trace
+from redoubt.trace import ErrorEvent, TraceError, TraceEvent, TraceWriter, read_trace
 
 ID = str(uuid4())
 FILE = "export.csv"
 COMMANDS = [
+    ["ask", "How much did I spend on SECRET?"],
+    ["session", "end"],
     ["proposals"],
     ["approve", ID],
     ["reject", ID],
@@ -69,18 +71,6 @@ def test_a_command_with_the_database_down(
     assert (error.where, error.message) == (f"redoubt {command[0]}", NO_CONNECTION)
     text = "".join(path.read_text() for path in traces.glob("*/*.jsonl")) + said.err
     assert "SECRET" not in text
-
-
-def test_asking_with_the_database_down(traces: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(["ask", "How much did I spend in 2026?"]) == 1
-    said = capsys.readouterr()
-    assert "Check that the database runs, and its passwords in .env. Then ask again." in said.err
-    assert "?" not in said.err  # it knows, so it must not ask
-    found = events(traces)
-    (error,) = [e for e in found if isinstance(e, ErrorEvent)]
-    assert error.where == "reading"
-    end = found[-1]
-    assert isinstance(end, RunEnd) and end.stop_reason == "error"
 
 
 def test_the_person_still_hears_about_the_database_when_the_trace_fails(

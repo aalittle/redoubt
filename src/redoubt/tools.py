@@ -116,6 +116,13 @@ class Tool[ArgsT: BaseModel]:
             raise ValueError(f"tool {self.name}: no role can use it")
         if not self.roles <= set(get_args(Role)):
             raise ValueError(f"tool {self.name}: roles must be from {get_args(Role)}")
+        if self.effect == "propose_write":
+            # What the approval rules need. Declared wrongly, a viewer would get a token for a
+            # change they may not propose, or a member's own words would be in the trace.
+            if self.scope == "household" and self.roles != frozenset({"owner"}):
+                raise ValueError(f"tool {self.name}: only owners may propose household changes")
+            if self.scope == "membership" and self.sensitive is not True:
+                raise ValueError(f"tool {self.name}: a member's own data must be sensitive")
         # Pydantic drops unknown fields by default, so a model sending membership_id would look
         # like a valid call. Forbidding them makes it a malformed call instead.
         if self.args_model.model_config.get("extra") != "forbid":

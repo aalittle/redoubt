@@ -20,13 +20,15 @@ import psycopg
 from psycopg.pq import TransactionStatus
 from psycopg.rows import TupleRow
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
+from redoubt.capabilities import check
 from redoubt.injection import content_hash, strip_controls, strip_controls_value
-from redoubt.tools import Scope
+from redoubt.tools import Scope, Tool, ToolContext
 from redoubt.trace import (
     ApprovalEvent,
     Blocked,
+    CapabilityCheck,
     ErrorEvent,
     Notice,
     ProposalEvent,
@@ -41,7 +43,22 @@ Decision = Literal["approved", "rejected"]
 
 
 class ProposalError(Exception):
-    """The proposal was not created. The message is safe to show."""
+    """The proposal was not created. The message is safe to show. `traced` is safe for a trace:
+    the message can quote the payload, which may be a member's own data."""
+
+    def __init__(self, message: str, traced: str | None = None) -> None:
+        super().__init__(message)
+        self.traced = traced or message
+
+
+@dataclass(frozen=True)
+class AgentRun:
+    """The run that wants to propose, the tool it used, and its token for that tool."""
+
+    context: ToolContext
+    tool: Tool[Any]
+    token: str | None
+    key: bytes
 
 
 class _ApplyFailed(Exception):
@@ -161,6 +178,8 @@ class _Row:
 def _require_idle(conn: Connection) -> None:
     """Inside someone else's transaction, `conn.transaction()` is only a savepoint. We would report
     and trace something as done, and the caller could still roll it back."""
+    if conn.closed:  # its status is then "unknown", which is no bug of the caller's
+        raise psycopg.OperationalError("the connection is closed")
     if conn.info.transaction_status != TransactionStatus.IDLE:
         raise RuntimeError("proposals need a connection with no open transaction")
 
@@ -188,11 +207,13 @@ def create_proposal(
     proposed_by: UUID,
     source: str,
     affected_rows: int | None = None,
+    run: AgentRun | None = None,
 ) -> UUID:
-    """Store a proposal raised by a person's command or a job. Nothing is written but the proposal.
+    """Store a proposal. Nothing is written but the proposal.
 
-    There is no run id parameter on purpose: a proposal from an agent run needs a capability token,
-    and those are not built. `source` names the command or job, such as "categorize".
+    `source` names the command, the job such as "categorize", or the agent. An agent's proposal
+    must come with its `run`: the token is checked here, in the transaction that stores the
+    proposal, whatever the caller checked before.
 
     `affected_rows` is a promise, not an estimate: it is on the card, and an apply that changes a
     different number of rows is undone.
@@ -200,14 +221,22 @@ def create_proposal(
     _require_idle(conn)
     known = kinds.get(kind)
     private = known is None or known.scope != "household"
+    if run is not None:
+        private = private or run.tool.sensitive
+        # Checked before anything is traced or stored. The tool's declaration decides what the loop
+        # already traced, so the two must agree on whose data this is.
+        if (proposed_by, source) != (run.context.membership_id, run.context.agent):
+            raise ValueError("a run proposes only as its own member and agent")  # a caller's bug
 
     def refuse(why: str, traced: str | None = None) -> ProposalError:
         detail = f"create {kind} by {proposed_by}: {traced or why}"
         trace.emit(Blocked, what="proposal", detail=detail, by=proposed_by, private=private)
-        return ProposalError(why)
+        return ProposalError(why, traced)
 
     if known is None:
         raise refuse(f"no installed pack declares the proposal kind {kind!r}")
+    if run is not None and run.tool.scope != known.scope:
+        raise refuse(f"a tool for {run.tool.scope} data may not propose a {known.scope} change")
     if not _may_decide(known, _role(conn, proposed_by), proposed_by, proposed_by):
         raise refuse("only an owner may propose a change to household data")
     # Strip before storing, so the text a person approves is the text that is applied.
@@ -220,18 +249,27 @@ def create_proposal(
             raise ValueError("it changes when stored and read back")
     except ValueError as error:  # pydantic's ValidationError is a ValueError
         # The error quotes the payload, which for a member's own data stays out of the trace.
-        why = f"the payload is not a valid {kind}: {error}"
+        why = f"the payload is not a valid {kind}: {_problems(error)}"
         raise refuse(why, traced="invalid payload" if private else None) from None
     clean_reason = strip_controls(reason)
 
     proposal_id = uuid4()
     with conn.transaction():
+        jti = None
+        if run is not None:
+            jti, why = _check_run(conn, trace, run)
+            if why is not None:
+                raise refuse(why)
         conn.execute(
             "insert into proposal"
-            " (id, proposed_by, agent, kind, payload, reason, affected_rows, expires_at)"
-            " values (%s, %s, %s, %s, %s, %s, %s, now() + %s::interval)",
+            " (id, run_id, capability_jti, tool, proposed_by, agent, kind, payload, reason,"
+            " affected_rows, expires_at)"
+            " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now() + %s::interval)",
             (
                 proposal_id,
+                None if run is None else run.context.run_id,
+                jti,
+                None if run is None else run.tool.name,
                 proposed_by,
                 source,
                 kind,
@@ -252,6 +290,37 @@ def create_proposal(
             reason=content_hash(clean_reason) if private else clean_reason,
         )
     return proposal_id
+
+
+def _problems(error: ValueError) -> str:
+    """Pydantic's own text adds a link to its website, which the injection scan would flag when a
+    model is told, as if the data had held it."""
+    if not isinstance(error, ValidationError):
+        return str(error)
+    return "; ".join(
+        f"{'.'.join(str(part) for part in problem['loc'])}: {problem['msg']}"
+        for problem in error.errors(include_url=False)
+    )
+
+
+def _check_run(
+    conn: Connection, trace: TraceWriter, run: AgentRun
+) -> tuple[UUID | None, str | None]:
+    """The token's id, and why the run may not propose, or None if it may."""
+    result = check(conn, run.key, run.token, run.context, run.tool)
+    trace.emit(
+        CapabilityCheck,
+        tool=run.tool.name,
+        effect=run.tool.effect,
+        jti=None if result.jti is None else str(result.jti),
+        allowed=result.allowed,
+        reason=f"to store the proposal: {result.reason}",
+    )
+    if result.allowed is not True:
+        return result.jti, result.reason
+    if run.tool.effect != "propose_write":
+        return result.jti, f"the tool {run.tool.name} may not propose changes"
+    return result.jti, None
 
 
 def list_pending(conn: Connection, kinds: Kinds, member: UUID) -> list[PendingProposal]:

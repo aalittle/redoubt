@@ -9,6 +9,8 @@ from uuid import UUID
 import psycopg
 from psycopg.rows import TupleRow
 
+from redoubt.tools import Role
+
 
 class MemberError(Exception):
     """No single member matches. The message is safe to show."""
@@ -18,7 +20,7 @@ class MemberError(Exception):
 class Member:
     id: UUID
     name: str
-    role: str
+    role: Role
 
 
 def list_members(conn: psycopg.Connection[TupleRow]) -> list[Member]:

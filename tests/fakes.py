@@ -129,7 +129,7 @@ def make_tools(ran: Ran, private: bool = False) -> dict[str, AnyTool]:
             NoArgs,
             "propose_write",
             "household",
-            everyone,
+            owner,
             propose_that_reads,
         ),
     ]
@@ -144,7 +144,7 @@ def make_tools(ran: Ran, private: bool = False) -> dict[str, AnyTool]:
                 EchoArgs,
                 "propose_write",
                 "household",
-                everyone,
+                owner,
                 propose,
                 sensitive=True,
             ),

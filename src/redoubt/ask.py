@@ -4,8 +4,8 @@ What the person sees comes from the tool's rows, not from the model's prose, whi
 second and labelled as the model's words. Everything printed goes through strip_controls (rule 10
 in CLAUDE.md), because merchant names and model text can carry terminal escape codes.
 
-Week 1 has no identity: every run is an owner with placeholder ids, and the authorizer allows
-read tools only. Capability tokens replace it in week 2.
+Every run belongs to a member and a session. A model's run also holds capability tokens
+(`access.py`); a reading needs none, because no model chooses what it runs.
 """
 
 import os
@@ -19,10 +19,12 @@ from typing import TextIO
 from uuid import UUID, uuid4
 
 import redoubt
-from redoubt.agents import AgentSpec, AnyTool, PackSpec, Registry, RegistryError
+from redoubt.access import RunAccess
+from redoubt.agents import AgentSpec, PackSpec, Registry, RegistryError
 from redoubt.db.packs import PackDb
 from redoubt.injection import strip_controls
-from redoubt.loop import Decision, RunResult, run_agent
+from redoubt.loop import RunResult, run_agent
+from redoubt.members import Member
 from redoubt.providers.base import ModelProvider
 from redoubt.reading import (
     CorrectionError,
@@ -31,7 +33,8 @@ from redoubt.reading import (
     ReadingUnavailable,
     parse_corrections,
 )
-from redoubt.tools import Table, ToolContext, ToolError, ToolResult
+from redoubt.sessions import Connection, Surface, open_session
+from redoubt.tools import Role, Table, ToolContext, ToolError, ToolResult
 from redoubt.trace import (
     Blocked,
     ErrorEvent,
@@ -50,32 +53,29 @@ from redoubt.trace import (
 
 DEFAULT_TRACE_DIR = Path.home() / ".redoubt" / "traces"
 MAX_ROWS_SHOWN = 20
-# Placeholders until identity lands (week 2). Fixed values, so traces from week 1 are easy to spot.
+# For work with no member to name: the first import, before anyone exists, and jobs, which have no
+# session. Questions used these too before #76, so old traces hold them.
 WEEK1_SESSION = UUID(int=1)
 WEEK1_MEMBERSHIP = UUID(int=2)
 
 
 @dataclass(frozen=True)
 class Caller:
-    """Who asked, and from where. The CLI has no identity for `ask` yet (#76)."""
+    """Who asked, from where, and in which session. The role is what the database said just now."""
 
-    membership_id: UUID = WEEK1_MEMBERSHIP
-    role: str = "owner"
-    surface: str = "cli"
+    membership_id: UUID
+    role: Role
+    surface: Surface
+    session_id: UUID
 
 
-CLI_CALLER = Caller()
+def identify(conn: Connection, member: Member, surface: Surface) -> Caller:
+    """This member, in their open session. Raises SessionError."""
+    return Caller(member.id, member.role, surface, open_session(conn, member.id, surface))
 
 
 def trace_dir() -> Path:
     return Path(os.environ.get("REDOUBT_TRACE_DIR", DEFAULT_TRACE_DIR))
-
-
-def allow_reads_only(tool: AnyTool, context: ToolContext) -> Decision:
-    """The week-1 stand-in for capability tokens: read tools yes, anything else no."""
-    if tool.effect == "read" and context.role in tool.roles:
-        return Decision(True, "week-1 stand-in: read tools only")
-    return Decision(False, f"week-1 stand-in: {tool.effect} tools are not allowed")
 
 
 def choose_agent(packs: Sequence[PackDb], agent_name: str | None) -> tuple[AgentSpec, PackSpec]:
@@ -104,20 +104,40 @@ def run_question(
     provider: ModelProvider,
     root: Path,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    *,
+    conn: Connection,
+    caller: Caller,
+    master_key: bytes,
 ) -> tuple[RunResult, Path]:
+    """Let the agent's model answer, as this member. `conn` is for tokens and proposals. The
+    model's SQL never runs on it."""
     run_id = uuid4()
     path = trace_path(root, run_id, now().date())
     tools = {tool.name: tool for tool in pack.tools if tool.name in agent.tools}
     context = ToolContext(
         run_id=run_id,
-        session_id=WEEK1_SESSION,
-        membership_id=WEEK1_MEMBERSHIP,
-        role="owner",
+        session_id=caller.session_id,
+        membership_id=caller.membership_id,
+        role=caller.role,
         agent=agent.name,
         pack=agent.pack,
     )
+    kinds = {kind.name: kind for kind in pack.proposal_kinds}
     with TraceWriter(path, run_id) as trace:
-        result = run_agent(agent, tools, provider, question, context, trace, allow_reads_only)
+        access = RunAccess(conn, master_key, kinds, context, tools, trace)
+        result = run_agent(
+            agent,
+            tools,
+            provider,
+            question,
+            context,
+            trace,
+            access.authorize,
+            surface=caller.surface,
+            begin=lambda: access.begin(path),
+            store=access.store,
+            end=access.end,
+        )
     return result, path
 
 
@@ -147,7 +167,8 @@ def run_reading(
     pairs: Sequence[str],
     root: Path,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
-    caller: Caller = CLI_CALLER,
+    *,
+    caller: Caller,
     corrects: UUID | None = None,
 ) -> tuple[ReadingResult, Path]:
     """Read the question, then run the SQL built from the reading, as the pack's read role.
@@ -165,7 +186,7 @@ def run_reading(
         try:
             trace.emit(
                 RunStart,
-                session_id=WEEK1_SESSION,
+                session_id=caller.session_id,
                 membership_id=caller.membership_id,
                 role=caller.role,
                 surface=caller.surface,
@@ -348,6 +369,16 @@ def report(result: RunResult, path: Path, out: TextIO, err: TextIO) -> int:
     about money: the rows shown would not be the ones the model's words rest on. Every successful
     table is shown, in order, so a question answered with two queries shows both.
     """
+    if result.stop_reason == "awaiting_approval":
+        for proposal in result.proposals:
+            print(f"The agent proposes a change: {one_line(proposal.kind)}", file=out)
+            print("Nothing is changed until a member who may decide approves it.", file=out)
+            print("See it:     redoubt proposals", file=out)
+            print(f"Approve it: redoubt approve {proposal.id}", file=out)
+            print(f"Reject it:  redoubt reject {proposal.id}", file=out)
+            print("With several members, add --as and your name to each.", file=out)
+        print(f"\nTrace: {result.run_id}", file=out)
+        return 0
     last = result.outcomes[-1] if result.outcomes else None
     if result.stop_reason == "answered" and last is not None and last.result is not None:
         tables = [o.result for o in result.outcomes if o.result is not None and o.result.table]
@@ -364,12 +395,12 @@ def report(result: RunResult, path: Path, out: TextIO, err: TextIO) -> int:
         print(f"\nTrace: {result.run_id}", file=out)
         return 0
 
-    if last is not None and last.error is not None:
-        reason = f"the last query failed: {last.error}"
-    elif result.stop_reason == "answered":
-        reason = "the model answered without a database result, so there is no answer to show"
-    else:
+    if result.stop_reason != "answered":  # why the run stopped, not an earlier failure
         reason = result.error or result.stop_reason
+    elif last is not None and last.error is not None:
+        reason = f"the last tool call failed: {last.error}"
+    else:
+        reason = "the model answered without a database result, so there is no answer to show"
     print(f"error: {one_line(reason)}", file=err)
     print(f"Trace: {result.run_id} ({path})", file=err)
     return 1

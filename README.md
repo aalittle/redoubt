@@ -10,12 +10,13 @@ Early development. One question works end to end on a fictional household: `redo
 
 | Works today | Not yet |
 |---|---|
-| `redoubt ask` and `redoubt trace`: a question, the answer from the database, a trace | Identity for `redoubt ask`: every run is a placeholder owner for now |
-| The agent loop: tools, limits, the one-repair rule, a trace for every run | Capability tokens, so an agent's own proposals can be stored (#76) |
+| `redoubt ask` and `redoubt trace`: a question, the answer from the database, a trace | An agent tool that proposes a change: the path is built, no tool uses it yet |
+| The agent loop: tools, limits, the one-repair rule, a trace for every run | |
 | Database setup: roles, grants, migrations, an audit after each migration | Category suggestions from a model |
 | Query isolation: the only path for model-written SQL | Memory |
 | `sanitize()`: one path for every string bound for the model | Routing, budgets, the eval suite |
 | A deterministic synthetic household generator, and `redoubt import` for bank CSVs | The code-execution sandbox |
+| Capability tokens: a run may use only what its member may, and only until it ends | |
 | Approvals: `redoubt proposals`, `approve` and `reject` | |
 | `redoubt web`: import, categorize, review, ask and read traces in the browser. Its profile switcher is not a login ([runbook](docs/runbook.md)) | |
 | Categories from your own rules: `redoubt category`, `rule`, `categorize`, `suggestions`, `correct` | |

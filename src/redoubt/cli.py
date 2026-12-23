@@ -4,14 +4,19 @@ import argparse
 import logging
 import sys
 from collections.abc import Callable
+from datetime import UTC, datetime
 from importlib.metadata import entry_points
+from uuid import uuid4
 
 import psycopg
 
 from redoubt.agents import RegistryError
 from redoubt.api.command import configure as configure_web
 from redoubt.ask import (
+    Caller,
     choose_agent,
+    identify,
+    one_line,
     report,
     report_reading,
     run_question,
@@ -21,10 +26,15 @@ from redoubt.ask import (
 )
 from redoubt.db.audit import AuditError, audit_database
 from redoubt.db.bootstrap import BootstrapError, bootstrap
+from redoubt.db.command import command_connection
 from redoubt.db.migrate import MigrationError, run_migrations
 from redoubt.db.packs import discover_packs
 from redoubt.db.settings import SettingsError, load_settings
-from redoubt.review import add_review_commands
+from redoubt.members import MemberError, find_member
+from redoubt.review import add_member_option, add_review_commands
+from redoubt.sessions import Connection, SessionError, end_sessions
+from redoubt.signing import load_or_create_key
+from redoubt.trace import Notice, TraceError, TraceWriter, trace_path
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -56,6 +66,14 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="let the model write the SQL instead of reading the question (unchecked)",
     )
+    add_member_option(ask)
+    session = commands.add_parser("session", help="end your session")
+    session_commands = session.add_subparsers(dest="session_command", required=True)
+    end = session_commands.add_parser(
+        "end", help="end your open sessions, and revoke what agents may still do for you"
+    )
+    add_member_option(end)
+    end.set_defaults(handler=run_session_end)
     trace = commands.add_parser("trace", help="show a run's trace as plain text")
     trace.add_argument("run_id")
 
@@ -89,22 +107,41 @@ def run_db_command(command: str) -> int:
 
 
 def run_ask_command(
-    question: str, agent_name: str | None, pairs: list[str], model_sql: bool = False
+    question: str,
+    agent_name: str | None,
+    pairs: list[str],
+    model_sql: bool = False,
+    member_name: str | None = None,
 ) -> int:
     # The pool logs every failed reconnect. One clear error at the end says more than twelve.
     logging.getLogger("psycopg.pool").setLevel(logging.CRITICAL)
-
     try:
-        agent, pack = choose_agent(discover_packs(), agent_name)
-    except (RegistryError, SettingsError) as error:
-        print(f"error: {error}", file=sys.stderr)
+        # First of all, so that a database that is down is said once, and at once.
+        with command_connection("ask", trace_dir(), saves=False) as conn:
+            caller = identify(conn, find_member(conn, member_name), "cli")
+            return _ask(conn, caller, question, agent_name, pairs, model_sql)
+    except (MemberError, RegistryError, SessionError, SettingsError, psycopg.Error) as error:
+        print(f"error: {one_line(str(error))}", file=sys.stderr)
         return 1
+
+
+def _ask(
+    conn: Connection,
+    caller: Caller,
+    question: str,
+    agent_name: str | None,
+    pairs: list[str],
+    model_sql: bool,
+) -> int:
+    agent, pack = choose_agent(discover_packs(), agent_name)
     if model_sql and pairs:
         print("error: --set corrects the reading; --model-sql skips it. Use one.", file=sys.stderr)
         return 1
     if agent.reader is not None and not model_sql:
         try:
-            outcome, path = run_reading(question, agent, agent.reader, pairs, trace_dir())
+            outcome, path = run_reading(
+                question, agent, agent.reader, pairs, trace_dir(), caller=caller
+            )
         except OSError as error:
             print(
                 f"error: cannot write the trace under {trace_dir()}: {error.strerror}",
@@ -118,11 +155,26 @@ def run_ask_command(
     if model_sql:
         print("The model writes this SQL itself. Nothing checks it against your question.")
 
+    try:
+        master_key = load_or_create_key()
+    except (OSError, ValueError) as error:
+        print(f"error: cannot use the signing key: {error}", file=sys.stderr)
+        return 1
+
     # Imported here: the model provider pulls in a lot, and `redoubt db` should stay quick.
     from redoubt.providers.mlx_local import MlxProvider
 
     try:
-        result, path = run_question(question, agent, pack, MlxProvider(), trace_dir())
+        result, path = run_question(
+            question,
+            agent,
+            pack,
+            MlxProvider(),
+            trace_dir(),
+            conn=conn,
+            caller=caller,
+            master_key=master_key,
+        )
     except OSError as error:  # the trace could not be created, so the run must not happen
         print(
             f"error: cannot write the trace under {trace_dir()}: {error.strerror}", file=sys.stderr
@@ -131,13 +183,33 @@ def run_ask_command(
     return report(result, path, sys.stdout, sys.stderr)
 
 
+def run_session_end(args: argparse.Namespace) -> int:
+    root = trace_dir()
+    try:
+        with command_connection("session", root) as conn:
+            member = find_member(conn, args.member)
+            trace_id = uuid4()
+            path = trace_path(root, trace_id, datetime.now(UTC).date())
+            with TraceWriter(path, trace_id) as trace, conn.transaction():
+                sessions, tokens = end_sessions(conn, member.id)
+                text = f"ended {sessions} session(s) and revoked {tokens} token(s)"
+                trace.emit(Notice, text=f"{member.id} {text}")
+    except (MemberError, SettingsError, TraceError, psycopg.Error) as error:
+        print(f"error: {one_line(str(error))}", file=sys.stderr)
+        return 1
+    print(text)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.command == "db":
         return run_db_command(args.db_command)
     if args.command == "ask":
-        return run_ask_command(args.question, args.agent, args.corrections, args.model_sql)
+        return run_ask_command(
+            args.question, args.agent, args.corrections, args.model_sql, args.member
+        )
     if args.command == "trace":
         return show_trace(trace_dir(), args.run_id, sys.stdout, sys.stderr)
     handler: Callable[[argparse.Namespace], int] | None = getattr(args, "handler", None)
