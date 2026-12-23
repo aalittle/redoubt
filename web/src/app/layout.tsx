@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import "@fontsource-variable/figtree";
 import "./globals.css";
 
 export const metadata = { title: "Redoubt" };

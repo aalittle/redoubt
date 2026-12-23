@@ -470,6 +470,16 @@ def test_a_busy_household_does_not_hide_a_members_runs(
     assert [r["id"] for r in owner.http.get("/api/runs").json()["runs"]] == [run]
 
 
+def test_the_list_of_runs_says_what_was_corrected(world: World, owner: Browser) -> None:
+    """Asking a corrected question again without its corrections gives another answer."""
+    owner.post("/api/import", IMPORT)
+    asked = {"question": "total for 2026?"}
+    owner.post("/api/ask", asked)
+    owner.post("/api/ask", {**asked, "corrections": {"months": "2026-09"}})
+    listed = owner.http.get("/api/runs").json()["runs"]
+    assert [run["corrections"] for run in listed] == [{"months": "2026-09"}, {}]
+
+
 def test_a_demoted_owner_is_a_viewer_at_once(world: World, owner: Browser) -> None:
     proposal = add_category(world, owner)
     world.conn.execute("update membership set role = 'viewer'")

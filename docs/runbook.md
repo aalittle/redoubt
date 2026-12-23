@@ -65,7 +65,7 @@ After each import, do steps 4 and 5 again.
 
 ## Ask
 
-Type a question in plain words, such as "How much did I spend on groceries in October 2026?" **How it was read** shows each part of the question as it was understood, and whether that came from your words or was assumed. Check it before trusting the number. If a part is wrong, choose **Change**, type the right value, and ask again.
+Type a question in plain words, such as "How much did I spend on groceries in October 2026?" **How it was read** shows each part of the question as it was understood, and whether that came from your words or was assumed. Check it before trusting the number. If a part is wrong, pick it under **Something wrong?**, choose **Change**, type the right value, and ask again.
 
 Use your own category names. Singular or plural both work, and so does "and" for "&". If a list has a name it doesn't know, it says so instead of answering for the rest.
 
@@ -75,7 +75,9 @@ Rows without a category are in no category total. If a total looks low, check **
 
 ## See what it did
 
-**Inspector** lists your runs. Each one shows every step. The small **i** beside each step says what it is.
+The trace of the open question is on the right of **Ask and trace**: every step the harness took, in order. On a narrow window, switch between **Conversation** and **Trace**. Choose a step to see everything it recorded, and the small **i** beside it to see what it is. A part of an answer with a green line under it leads to its step.
+
+Other questions are listed in the order they were asked, including ones an owner asked in the terminal. Choose one to see its trace. The answers themselves are not kept after you leave the page, so ask again to see the number. If you import, approve or change something on the page, older answers say your data may have changed.
 
 ## If something goes wrong
 

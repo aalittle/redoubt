@@ -56,7 +56,7 @@ export function useAction() {
       setBusy(false);
     }
   }
-  return { busy, note, act };
+  return { busy, note, act, clear: () => setNote(null) };
 }
 
 export function Fields({

@@ -35,14 +35,20 @@ def test_the_page_never_renders_data_as_markup() -> None:
 
 def test_every_link_goes_to_our_own_docs() -> None:
     links = [m for p in SOURCES for m in re.findall(r"href=(\S+)", p.read_text())]
-    assert links == ["{REPO"]  # the one in <Info>: REPO + a path from docs.json, never from data
+    # The one in <Info> is REPO + a path from docs.json, never from data. The other skips the menu.
+    assert sorted(links) == ['"#main">', "{REPO"]
     urls = [u for p in SOURCES for u in re.findall(r"https?://[^\"'`\s]+", p.read_text())]
     assert urls == ["https://github.com/aalittle/redoubt/blob/main/"]
 
 
 def test_only_these_packages_and_all_pinned() -> None:
     package = json.loads((WEB / "package.json").read_text())
-    assert set(package["dependencies"]) == {"next", "react", "react-dom"}
+    assert set(package["dependencies"]) == {
+        "@fontsource-variable/figtree",  # a font, so that the page asks no other site for one
+        "next",
+        "react",
+        "react-dom",
+    }
     assert set(package["devDependencies"]) == {"@types/node", "@types/react", "typescript"}
     for version in [*package["dependencies"].values(), *package["devDependencies"].values()]:
         assert re.fullmatch(r"\d+\.\d+\.\d+", version), version
@@ -51,6 +57,24 @@ def test_only_these_packages_and_all_pinned() -> None:
         if name:
             assert entry["resolved"].startswith("https://registry.npmjs.org/"), name
             assert entry["integrity"].startswith("sha512-"), name
+
+
+def test_the_styles_ask_no_other_site_for_anything() -> None:
+    styles = sorted((WEB / "src").rglob("*.css"))
+    assert styles
+    for path in styles:
+        assert re.findall(r"url\(|@import|https?:", path.read_text()) == [], path
+
+
+def test_no_effect_returns_a_value_by_accident() -> None:
+    """React calls what an effect returns as its clean-up. `useEffect(() => x.scrollIntoView())`
+    returned a promise in newer browsers, and the second question took the whole page down."""
+    for path in SOURCES:
+        text = re.sub(r"//.*", "", path.read_text())
+        effects = re.findall(r"useEffect\(\(\) => \{\n(.*?)\n  \}, \[", text, re.DOTALL)
+        assert len(effects) == len(re.findall(r"useEffect\(", text)), path  # no other form
+        for effect in effects:
+            assert re.findall(r"\breturn (?!\(\) =>)", effect) == [], path
 
 
 def slug(heading: str) -> str:

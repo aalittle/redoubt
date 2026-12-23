@@ -2,6 +2,7 @@
   "name": "redoubt-web",
   "private": true,
   "dependencies": {
+    "@fontsource-variable/figtree": "5.3.1",
     "next": "16.5.3",
     "react": "19.3.1",
     "react-dom": "19.3.1"

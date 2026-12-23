@@ -2,21 +2,21 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { get, post, setToken, type Pack, type Session } from "../api";
-import { Ask } from "../Ask";
 import { Import } from "../Import";
-import { Inspector } from "../Inspector";
 import { Review } from "../Review";
 import { Info, Message, useAction } from "../shared";
+import { Talk } from "../Talk";
 
-const SCREENS = ["Review", "Ask", "Import", "Inspector"] as const;
+const SCREENS = ["Ask", "Import", "Review"] as const;
 type Screen = (typeof SCREENS)[number];
 
 export default function Page() {
   const [session, setSession] = useState<Session | null>(null);
   const [pack, setPack] = useState<Pack | null>(null);
-  const [screen, setScreen] = useState<Screen>("Review");
-  const [run, setRun] = useState<string | null>(null);
+  const [screen, setScreen] = useState<Screen>("Ask");
   const [switches, setSwitches] = useState(0);
+  const [changes, setChanges] = useState(0); // times something here may have changed the data
+  const [looks, setLooks] = useState(0); // times the person came back to this window
   const { busy, note, act } = useAction();
 
   const load = useCallback(async () => {
@@ -35,38 +35,66 @@ export default function Page() {
 
   const become = (id: string) =>
     act(async () => {
-      setToken((await post<{ csrf: string }>("/api/session", { member: id })).csrf);
-      setRun(null);
-      setSwitches((n) => n + 1);
-      await load();
+      try {
+        setToken((await post<{ csrf: string }>("/api/session", { member: id })).csrf);
+      } finally {
+        // Even when it failed: the switch may have happened and only the reply been lost. If the
+        // server can't say who this is now, show nobody rather than the old name.
+        setSwitches((n) => n + 1);
+        await load().catch((error: unknown) => {
+          setSession(null);
+          throw error;
+        });
+      }
     });
 
-  const reload = () => void act(load);
+  // Another tab may have switched the profile, or the terminal may have run something.
+  useEffect(() => {
+    const back = () => {
+      setLooks((n) => n + 1);
+      void load().catch(() => undefined); // the next thing they do will say what is wrong
+    };
+    window.addEventListener("focus", back);
+    return () => window.removeEventListener("focus", back);
+  }, [load]);
+
+  const reload = () => {
+    setChanges((n) => n + 1);
+    void act(load);
+  };
   const member = session?.member ?? null;
   const first = session?.members.length === 0;
+  const owner = member?.role === "owner";
   return (
     <>
+      <a className="skip" href="#main">
+        Skip to the page
+      </a>
       <header>
-        <h1>Redoubt</h1>
-        <nav>
+        <h1>
+          <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
+            <path d="M3 24V10l11-7 11 7v14H3z" fill="none" stroke="currentColor" strokeWidth="3" strokeLinejoin="round" />
+            <circle cx="14" cy="15" r="4" />
+          </svg>
+          Redoubt
+        </h1>
+        <nav aria-label="Screens">
           {SCREENS.map((name) => (
             <button
               key={name}
+              className={name.toLowerCase()}
               aria-current={screen === name ? "page" : undefined}
               disabled={first && name !== "Import"}
-              onClick={() => {
-                setScreen(name);
-                if (name === "Inspector") setRun(null);
-              }}
+              onClick={() => setScreen(name)}
             >
-              {name}
+              {name === "Ask" ? "Ask and trace" : name}
             </button>
           ))}
         </nav>
         {session && !first && (
           <div className="who">
             <label>
-              Profile (not a login)
+              <span>Profile (not a login)</span>
               <select value={member?.id ?? ""} disabled={busy} onChange={(e) => void become(e.target.value)}>
                 {!member && <option value="">Choose…</option>}
                 {session.members.map((m) => (
@@ -80,28 +108,22 @@ export default function Page() {
           </div>
         )}
       </header>
-      {/* The key makes each screen start again after a switch, so nothing of the last member stays. */}
-      <main key={switches}>
+      {/* The key makes each screen start again after a switch, so nothing of the last member stays.
+          It has the member too, because another tab can switch the profile for this one. */}
+      <main key={`${switches} ${member?.id}`} id="main" tabIndex={-1}>
         <Message note={note} />
-        {session && !member && !first && <p>Choose who you are, at the top right.</p>}
-        {member && member.role !== "owner" && (
-          <p className="quiet">You are a viewer. Only an owner can import or approve.</p>
+        {session && !member && !first && <p className="plain">Choose who you are, at the top right.</p>}
+        {/* Hidden, not removed: an answer is kept only in the page, so it must outlive a look at
+            another screen. */}
+        {pack && member && (
+          <div className="screen" hidden={screen !== "Ask"}>
+            <Talk shown={screen === "Ask"} looks={looks} changes={changes} />
+          </div>
         )}
-        {pack && member && screen === "Review" && (
-          <Review pack={pack} owner={member.role === "owner"} onChanged={reload} />
-        )}
-        {pack && member && screen === "Ask" && (
-          <Ask
-            onOpenRun={(id) => {
-              setRun(id);
-              setScreen("Inspector");
-            }}
-          />
-        )}
+        {pack && member && screen === "Review" && <Review pack={pack} owner={owner} onChanged={reload} />}
         {pack?.importer && screen === "Import" && (
-          <Import importer={pack.importer} first={first ?? false} onChanged={reload} />
+          <Import importer={pack.importer} first={first ?? false} owner={owner || (first ?? false)} onChanged={reload} />
         )}
-        {member && screen === "Inspector" && <Inspector open={run} onOpen={setRun} />}
       </main>
     </>
   );
