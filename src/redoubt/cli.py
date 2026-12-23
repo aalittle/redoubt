@@ -26,11 +26,12 @@ from redoubt.ask import (
 from redoubt.budget_command import add_budget_commands
 from redoubt.db.audit import AuditError, audit_database
 from redoubt.db.bootstrap import BootstrapError, bootstrap
-from redoubt.db.command import command_connection
+from redoubt.db.command import command_connection, require_sound_database
 from redoubt.db.migrate import MigrationError, run_migrations
 from redoubt.db.packs import discover_packs
 from redoubt.db.settings import SettingsError, load_settings
 from redoubt.evals import configure_evals
+from redoubt.injection import strip_controls
 from redoubt.members import MemberError, find_member
 from redoubt.memory_command import add_memory_commands
 from redoubt.reading import Reader
@@ -130,8 +131,12 @@ def run_ask_command(
     try:
         # First of all, so that a database that is down is said once, and at once.
         with command_connection("ask", trace_dir(), saves=False) as conn:
+            require_sound_database("ask", trace_dir(), discover_packs())
             caller = identify(conn, find_member(conn, member_name), "cli")
             return _ask(conn, caller, question, agent_name, pairs, model_sql or use_api, use_api)
+    except AuditError as error:
+        print(f"error: {strip_controls(str(error))}", file=sys.stderr)
+        return 1
     except (MemberError, RegistryError, SessionError, SettingsError, psycopg.Error) as error:
         print(f"error: {one_line(str(error))}", file=sys.stderr)
         return 1

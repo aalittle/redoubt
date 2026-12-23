@@ -10,7 +10,8 @@ import psycopg
 
 from redoubt.agents import AgentSpec, Registry, RegistryError
 from redoubt.ask import choose_agent, trace_dir
-from redoubt.db.command import command_connection, record_failure
+from redoubt.db.audit import AuditError
+from redoubt.db.command import command_connection, record_failure, require_sound_database
 from redoubt.db.packs import discover_packs
 from redoubt.db.settings import DbSettings, SettingsError, load_settings
 from redoubt.memory import MemorySetup, erase_expired, memory_setup
@@ -59,8 +60,9 @@ def run(args: argparse.Namespace) -> int:
         settings = load_settings()
         with command_connection("web", trace_dir(), saves=False):
             pass  # say so now, rather than on the first click
-        erase_expired(settings, trace_dir())
         packs = discover_packs()
+        require_sound_database("web", trace_dir(), packs)
+        erase_expired(settings, trace_dir())
         registry = Registry()
         surfaces: list[PackSurface] = []
         memory = MemorySetup()
@@ -75,7 +77,7 @@ def run(args: argparse.Namespace) -> int:
         if len(surfaces) > 1:
             raise RegistryError("the web UI shows one pack, and several offer screens")
         key = load_or_create_key()
-    except (SettingsError, RegistryError, psycopg.Error, ValueError, OSError) as error:
+    except (AuditError, SettingsError, RegistryError, psycopg.Error, ValueError, OSError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
 

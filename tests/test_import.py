@@ -15,6 +15,7 @@ from household_finance.generator.writer import build_files
 from household_finance.importer import (
     PROFILES,
     ImportFileError,
+    ImportSummary,
     ParsedRow,
     StoredRow,
     import_rows,
@@ -382,6 +383,118 @@ def test_an_import_that_fails_partway_writes_nothing(built_settings: DbSettings)
 def test_a_new_account_needs_a_kind(built_settings: DbSettings) -> None:
     with pytest.raises(ImportFileError, match="choose its type"):
         _import(built_settings, CARD_FILE, "card_debit_credit", "Visa ...0000", kind=None)
+
+
+def _then(settings: DbSettings, first: str, *later: str) -> tuple[ImportSummary, list[str]]:
+    """Import files into one account; what the last one did, and the amounts shown after."""
+    header = ",".join(str(name) for name in PROFILES["synthetic_visa"].columns.values())
+    summaries = [
+        _import(settings, f"{header}\n{rows}\n".encode(), "synthetic_visa", "Visa ...0000")
+        for rows in (first, *later)
+    ]
+    with settings.connect("redoubt_ask") as conn:
+        shown = conn.execute(b"select (-amount)::text from ask.transactions order by 1").fetchall()
+    return summaries[-1], [row[0] for row in shown]
+
+
+PENDING_50 = "12/10/2026,CORNER CAFE,50.00,pending"
+
+
+def test_a_pending_row_that_posts_with_a_tip_is_not_counted_twice(
+    built_settings: DbSettings,
+) -> None:
+    # The nearest amount is its posted version; 8.00 is another visit.
+    after = (
+        "12/09/2026,BOOKSHOP,5.00,posted\n12/11/2026,CORNER CAFE #4,60.00,posted\n"
+        "12/12/2026,CORNER CAFE,8.00,posted"
+    )
+    summary, shown = _then(built_settings, PENDING_50, after)
+    assert (summary.rows_superseded, summary.dropped_pending) == (1, [])
+    assert shown == ["5.00", "60.00", "8.00"]
+    assert summary.amounts_changed == [
+        "2026-12-10 -50.00 CORNER CAFE -> 2026-12-11 -60.00 CORNER CAFE #4"
+    ]
+    with built_settings.connect(APP_ROLE) as conn:
+        logged = conn.execute(
+            b"select count(*) from write_log where target_table = 'txn'"
+        ).fetchone()
+    assert logged == (1,)
+
+
+@pytest.mark.parametrize(
+    ("after", "why"),
+    [
+        (f"{PENDING_50}\n12/11/2026,CORNER CAFE,60.00,posted", "still in the file"),
+        ("12/11/2026,CORNER CAFE,60.00,posted", "the file does not cover its date"),
+        (
+            "12/09/2026,BOOKSHOP,5.00,posted\n12/18/2026,CORNER CAFE,60.00,posted",
+            "eight days is too late",
+        ),
+        (
+            "12/09/2026,BOOKSHOP,5.00,posted\n12/11/2026,CORNER CAFE,-60.00,posted",
+            "a refund is not a purchase",
+        ),
+    ],
+)
+def test_a_pending_row_stays_shown_without_good_reason(
+    built_settings: DbSettings, after: str, why: str
+) -> None:
+    summary, shown = _then(built_settings, PENDING_50, after)
+    assert summary.rows_superseded == 0 and "50.00" in shown, why
+
+
+def test_a_pending_row_that_vanished_is_named(built_settings: DbSettings) -> None:
+    after = "12/09/2026,BOOKSHOP,5.00,posted\n12/11/2026,HARDWARE,60.00,posted"
+    summary, shown = _then(built_settings, PENDING_50, after)
+    assert "50.00" in shown and len(summary.dropped_pending) == 1
+    assert "CORNER CAFE" in summary.dropped_pending[0]
+
+
+BOOKS = "12/09/2026,BOOKSHOP,5.00,posted"
+TIPPED = "12/11/2026,CORNER CAFE,60.00,posted"
+
+
+def test_the_posted_row_may_have_come_in_an_earlier_file(built_settings: DbSettings) -> None:
+    summary, shown = _then(built_settings, PENDING_50, TIPPED, f"{BOOKS}\n{TIPPED}")
+    assert (summary.rows_superseded, shown) == (1, ["5.00", "60.00"])
+
+
+def test_only_a_row_in_this_file_can_be_the_posted_version(built_settings: DbSettings) -> None:
+    # The bank no longer lists the 12/14 row either, so nothing says that the two belong together.
+    later = "12/14/2026,CORNER CAFE,8.00,posted"
+    covers = f"{BOOKS}\n12/12/2026,BOOKSHOP,9.00,posted"
+    summary, shown = _then(built_settings, PENDING_50, later, covers)
+    assert (summary.rows_superseded, len(summary.dropped_pending)) == (0, 1)
+    assert "50.00" in shown
+
+
+def test_another_accounts_file_says_nothing_about_this_one(built_settings: DbSettings) -> None:
+    _then(built_settings, PENDING_50)
+    header = ",".join(str(name) for name in PROFILES["synthetic_visa"].columns.values())
+    data = f"{header}\n{BOOKS}\n{TIPPED}\n".encode()
+    summary = _import(built_settings, data, "synthetic_visa", "Another card")
+    assert (summary.rows_superseded, summary.dropped_pending) == (0, [])
+
+
+def test_two_pending_rows_never_become_one_posted_row(built_settings: DbSettings) -> None:
+    pending = f"{PENDING_50}\n12/10/2026,CORNER CAFE,40.00,pending"
+    summary, shown = _then(built_settings, pending, f"{BOOKS}\n{TIPPED}")
+    assert (summary.rows_superseded, len(summary.dropped_pending), len(shown)) == (1, 1, 3)
+
+
+@pytest.mark.parametrize(
+    "after", [f"{BOOKS}\n12/28/2026,BOOKSHOP,7.00,posted", f"{BOOKS}\n{BOOKS}"]
+)
+def test_a_dropped_row_is_named_however_far_the_new_rows_are(
+    built_settings: DbSettings, after: str
+) -> None:
+    last = "12/12/2026,BOOKSHOP,9.00,posted"  # so that the file covers the pending row's date
+    first = f"{after}\n{last}"
+    summary, shown = _then(built_settings, first, PENDING_50, first)
+    assert summary.rows_added == 0 and "50.00" in shown
+    assert len(summary.dropped_pending) == 1
+    far, _ = _then(built_settings, f"{BOOKS}\n{last}\n12/29/2026,BOOKSHOP,3.00,posted")
+    assert len(far.dropped_pending) == 1 and far.rows_added == 1
 
 
 def test_a_posted_row_identical_to_its_pending_version_replaces_it(

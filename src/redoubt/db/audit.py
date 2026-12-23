@@ -77,7 +77,7 @@ class AuditError(Exception):
     def __init__(self, problems: Sequence[str]) -> None:
         self.problems = list(problems)
         lines = "\n".join(f"  {problem}" for problem in self.problems)
-        super().__init__(f"database audit found {len(self.problems)} problem(s):\n{lines}")
+        super().__init__(f"the database is not as Redoubt set it up:\n{lines}")
 
 
 def audit_database(settings: DbSettings, packs: Sequence[PackDb]) -> None:
@@ -97,6 +97,7 @@ def audit_database(settings: DbSettings, packs: Sequence[PackDb]) -> None:
             *_column_problems(conn),
             *_sequence_problems(conn, packs),
             *_function_problems(conn, packs),
+            *_view_problems(conn, packs),
             *_row_security_problems(conn),
             *_trigger_problems(conn),
             *_grant_detail_problems(conn, packs),
@@ -367,7 +368,32 @@ def _function_problems(conn: psycopg.Connection[TupleRow], packs: Sequence[PackD
             (list(REVOKED_FUNCTIONS), role),
         ).fetchall()
         problems += [f"{role} can run {name}; run bootstrap" for name in {row[0] for row in rows}]
-    return problems
+    # A grant on one of Postgres's own functions, by name to one of our roles. Setup makes none, and
+    # those that read files or signal other sessions are safe only because nobody was given them.
+    rows = conn.execute(
+        """
+        select pg_get_userbyid(a.grantee), p.oid::regprocedure::text
+        from pg_proc p cross join lateral aclexplode(p.proacl) a
+        where p.pronamespace = 'pg_catalog'::regnamespace and a.grantee <> 0
+          and pg_get_userbyid(a.grantee) = any(%s)
+        """,
+        (_roles(packs),),
+    ).fetchall()
+    return problems + [f"{role} was given {function}" for role, function in rows]
+
+
+def _view_problems(conn: psycopg.Connection[TupleRow], packs: Sequence[PackDb]) -> list[str]:
+    """CREATE OR REPLACE VIEW drops security_barrier without a word (#37)."""
+    rows = conn.execute(
+        """
+        select n.nspname || '.' || c.relname from pg_class c
+        join pg_namespace n on n.oid = c.relnamespace
+        where n.nspname = any(%s) and c.relkind = 'v'
+          and not coalesce('security_barrier=true' = any(c.reloptions), false)
+        """,
+        ([pack.read_schema for pack in packs],),
+    ).fetchall()
+    return [f"the view {row[0]} has no security_barrier" for row in rows]
 
 
 def _row_security_problems(conn: psycopg.Connection[TupleRow]) -> list[str]:

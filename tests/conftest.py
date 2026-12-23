@@ -25,10 +25,11 @@ from redoubt.db.settings import SUPERUSER, DbSettings, SettingsError, load_setti
 
 TEST_DATABASE_PREFIX = "redoubt_test_"
 ASK_ROLE = "redoubt_ask"
+TEST_RUN_LOCK = 0x7E57  # any number, the same for every run
 
 
 @pytest.fixture(scope="session")
-def base_settings() -> DbSettings:
+def base_settings() -> Iterator[DbSettings]:
     """Settings for a reachable server, or a skip that says why.
 
     Set REDOUBT_REQUIRE_DB=1 to turn the skip into a failure, so that an environment which is
@@ -38,13 +39,19 @@ def base_settings() -> DbSettings:
     try:
         for role in (SUPERUSER, OWNER_ROLE, APP_ROLE, MAINT_ROLE, ASK_ROLE):
             settings.password_for(role)
-        settings.connect(SUPERUSER, database="postgres").close()
+        lock = settings.connect(SUPERUSER, database="postgres", autocommit=True)
     except (SettingsError, psycopg.OperationalError) as error:
         message = f"database tests need Postgres and .env: {error}"
         if os.environ.get("REDOUBT_REQUIRE_DB"):
             pytest.fail(message)
         pytest.skip(message)
-    return settings
+    # Roles belong to the whole server, so two test runs on one server would reset each other's
+    # passwords and use up the read role's two connections. The second one stops, and says so (#40).
+    with lock:
+        row = lock.execute("select pg_try_advisory_lock(%s)", (TEST_RUN_LOCK,)).fetchone()
+        if row != (True,):
+            pytest.exit("another test run is using this Postgres; wait, or use another", 1)
+        yield settings
 
 
 def drop_database(settings: DbSettings, name: str) -> None:
