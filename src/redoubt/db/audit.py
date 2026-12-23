@@ -77,7 +77,7 @@ class AuditError(Exception):
     def __init__(self, problems: Sequence[str]) -> None:
         self.problems = list(problems)
         lines = "\n".join(f"  {problem}" for problem in self.problems)
-        super().__init__(f"database audit found {len(self.problems)} problem(s):\n{lines}")
+        super().__init__(f"the database is not as Redoubt set it up:\n{lines}")
 
 
 def audit_database(settings: DbSettings, packs: Sequence[PackDb]) -> None:

@@ -409,6 +409,7 @@ def test_the_command_line_passes_corrections_and_refuses_them_with_model_sql(
     monkeypatch.setattr(cli, "find_member", lambda *_: None)
     monkeypatch.setattr(cli, "identify", lambda *_: CALLER)
     monkeypatch.setattr(cli, "discover_packs", lambda: [])
+    monkeypatch.setattr(cli, "require_sound_database", lambda *_: None)  # there is no database
     monkeypatch.setattr(cli, "choose_agent", lambda packs, name: (agent, None))
     monkeypatch.setenv("REDOUBT_TRACE_DIR", str(tmp_path))
 

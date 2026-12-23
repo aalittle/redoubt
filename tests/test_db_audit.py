@@ -4,7 +4,10 @@ Each case plants one piece of stray state the way an attacker or a careless hand
 checks the audit names it. The clean database must pass first, or these would prove nothing.
 """
 
+import subprocess
+import sys
 from collections.abc import Iterator
+from pathlib import Path
 
 import psycopg
 import pytest
@@ -348,3 +351,33 @@ def test_a_parameter_grant_is_caught(built_settings: DbSettings, packs: list[Pac
             audit_database(built_settings, packs)
     finally:
         run_as(built_settings, SUPERUSER, f"revoke set on parameter {parameter} from redoubt_app")
+
+
+def test_a_changed_database_stops_ask_and_web_before_they_start(
+    built_settings: DbSettings,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("REDOUBT_DATABASE", built_settings.database)
+    monkeypatch.setenv("REDOUBT_TRACE_DIR", str(tmp_path))
+    stray = "redoubt_ask has SELECT on public.txn"
+    with built_settings.connect(OWNER_ROLE, autocommit=True) as conn:
+        conn.execute("grant select on txn to redoubt_ask")
+    for command in (["ask", "groceries in October"], ["web", "--port", "9000"]):
+        assert main(command) == 1
+        printed = capsys.readouterr().err
+        assert stray in printed and "redoubt db setup" in printed
+    traces = [path.read_text() for path in tmp_path.glob("*/*.jsonl")]
+    assert len(traces) == 2 and all(stray in trace for trace in traces)
+
+
+def test_a_second_test_run_on_the_same_server_stops(base_settings: DbSettings) -> None:
+    run = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-k", "test_a_clean_database", __file__],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        cwd=Path(__file__).parents[1],
+    )
+    assert run.returncode == 1 and "another test run is using this Postgres" in run.stdout
