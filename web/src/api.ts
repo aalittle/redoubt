@@ -54,6 +54,7 @@ export type Run = {
   surface: string;
   input: string;
   stop_reason: string | null;
+  corrections: Record<string, string>;
 };
 export type TraceEvent = { type: string; seq: number; ts: string } & Record<string, unknown>;
 export type Section = { title: string; events: TraceEvent[] };

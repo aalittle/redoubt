@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { get, post, type Answer, type Run } from "./api";
-import { asText, Heading, Info, Message, useAction, when } from "./shared";
+import { asText, Heading, Message, plural, useAction, when } from "./shared";
 import { Trace, type Step } from "./Trace";
 
 const SOURCES: Record<string, string> = {
@@ -21,10 +21,10 @@ const ENDINGS: Record<string, string> = {
 const RECENT = 5; // earlier runs shown until asked for the rest
 
 /** An answer is kept only here, in the page. The trace holds the steps, never the result's rows. */
-type Turn = { run: Run; answer: Answer; corrections: Record<string, string> };
+type Turn = { run: Run; answer: Answer; changes: number };
 
 /** The conversation on the left, and the trace of the open run on the right. */
-export function Talk() {
+export function Talk({ shown, looks, changes }: { shown: boolean; looks: number; changes: number }) {
   const [question, setQuestion] = useState("");
   const [runs, setRuns] = useState<Run[]>([]);
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -34,22 +34,42 @@ export function Talk() {
   const [all, setAll] = useState(false);
   const [said, setSaid] = useState("");
   const openRow = useRef<HTMLLIElement>(null);
-  const { busy, note, act } = useAction();
+  const list = useRef<HTMLOListElement>(null);
+  const openNow = useRef<string | null>(null); // `open`, for code that waited for a reply
+  const moveTo = useRef<"open" | "list" | null>(null); // where the keyboard goes after a redraw
+  const loaded = useRef(false);
+  const { busy, note, act, clear } = useAction();
 
   const refresh = useCallback(async () => {
-    setRuns((await get<{ runs: Run[] }>("/api/runs")).runs);
+    const { runs: latest } = await get<{ runs: Run[] }>("/api/runs");
+    // The server lists only the newest. The open one stays, even when it is no longer among them.
+    setRuns((old) => [
+      ...latest,
+      ...old.filter((run) => run.id === openNow.current && !latest.some((other) => other.id === run.id)),
+    ]);
+    loaded.current = true;
   }, []);
+  // Again each time this screen or the window comes back: Review and the terminal make runs too.
   useEffect(() => {
-    void act(refresh);
+    if (!shown) return;
+    if (loaded.current) void refresh().catch(() => undefined);
+    else void act(refresh);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [refresh]);
+  }, [refresh, shown, looks]);
   useEffect(() => {
     // Braces, so nothing is returned. Newer browsers return a promise here, and React would call
     // it as the effect's clean-up and take the whole page down.
     openRow.current?.scrollIntoView({ block: "start" });
   }, [open]);
+  // The button that was pressed is gone after the redraw. Without this the keyboard is nowhere.
+  useEffect(() => {
+    if (moveTo.current === "open") openRow.current?.querySelector("h2")?.focus({ preventScroll: true });
+    if (moveTo.current === "list") list.current?.querySelector("button")?.focus();
+    moveTo.current = null;
+  }, [open, all]);
 
-  const show = (id: string | null) => {
+  const show = (id: string) => {
+    openNow.current = id;
     setOpen(id);
     setStep(null);
   };
@@ -59,20 +79,33 @@ export function Talk() {
     setStep({ type, field, at: Date.now() });
   };
 
-  const ask = (text: string, corrections: Record<string, string>, clear: boolean) =>
+  const ask = (text: string, corrections: Record<string, string>, typed: boolean) =>
     act(async () => {
       setSaid("");
       const at = new Date().toISOString();
+      const before = openNow.current;
       try {
         const answer = await post<Answer>("/api/ask", { question: text, corrections });
         // A correction that was refused leaves the last good answer and reading in place.
         if (answer.error && Object.keys(corrections).length > 0) throw new Error(answer.error);
         const ending = answer.error ? "error" : answer.table ? "answered" : "declined";
-        const run = { id: answer.run_id, at, agent: "", surface: "web", input: text, stop_reason: ending };
-        setTurns((old) => [...old, { run, answer, corrections }]);
-        show(answer.run_id);
-        if (clear) setQuestion("");
-        setSaid(`${ENDINGS[ending]}. The steps are in the trace.`);
+        const run = {
+          id: answer.run_id,
+          at,
+          agent: "",
+          surface: "web",
+          input: text,
+          stop_reason: ending,
+          corrections,
+        };
+        setTurns((old) => [...old, { run, answer, changes }]);
+        // What the person did while waiting stands: another run they opened, or a next question.
+        if (openNow.current === before) {
+          if (!typed) moveTo.current = "open";
+          show(answer.run_id);
+        }
+        if (typed) setQuestion((now) => (now === text ? "" : now));
+        setSaid(`${ENDINGS[ending]}${inShort(answer)}. The steps are in the trace.`);
       } finally {
         // The run is in the trace even when it failed. Not being able to list it is no reason to
         // hide the answer, or to replace the message that says what went wrong.
@@ -103,17 +136,24 @@ export function Talk() {
         <div className="scroller">
           {items.length === 0 && <p className="quiet">No questions yet. Ask one below.</p>}
           {visible.length < items.length && (
-            <button className="small" onClick={() => setAll(true)}>
+            <button
+              className="small"
+              onClick={() => {
+                moveTo.current = "list";
+                setAll(true);
+              }}
+            >
               Show {items.length - visible.length} earlier
             </button>
           )}
-          <ol className="runs">
+          <ol className="runs" ref={list}>
             {visible.map((run) =>
               run.id === open ? (
                 <li key={run.id} ref={openRow} className="open">
                   <Opened
                     run={run}
                     turn={mine.get(run.id)}
+                    stale={(mine.get(run.id)?.changes ?? changes) !== changes}
                     busy={busy}
                     onAsk={(corrections) => void ask(run.input, corrections, false)}
                     onPoint={point}
@@ -121,7 +161,13 @@ export function Talk() {
                 </li>
               ) : (
                 <li key={run.id}>
-                  <button className="run" onClick={() => show(run.id)}>
+                  <button className="run" 
+                    onClick={() => {
+                      clear(); // it was about something else
+                      moveTo.current = "open";
+                      show(run.id);
+                    }}
+                  >
                     <time dateTime={run.at}>{shortTime(run.at)}</time>
                     <span className="asked">{run.input || "(no question)"}</span>
                     <span className="ending">{ending(run)}</span>
@@ -165,6 +211,13 @@ export function Talk() {
   );
 }
 
+/** The answer itself, for someone who hears the page rather than sees it. */
+function inShort({ table }: Answer): string {
+  if (!table) return "";
+  const only = table.rows.length === 1 && table.columns.length === 1 ? table.rows[0] : undefined;
+  return only ? `: ${asText(only[0])}` : `, ${plural(table.rows.length, "row")}`;
+}
+
 const ending = (run: Run) =>
   run.stop_reason === null ? "Did not finish" : (ENDINGS[run.stop_reason] ?? run.stop_reason);
 
@@ -179,18 +232,21 @@ function shortTime(iso: string) {
 function Opened({
   run,
   turn,
+  stale,
   busy,
   onAsk,
   onPoint,
 }: {
   run: Run;
   turn: Turn | undefined;
+  stale: boolean;
   busy: boolean;
   onAsk: (corrections: Record<string, string>) => void;
   onPoint: (type: string, field?: string) => void;
 }) {
+  const changed = Object.entries(run.corrections);
   const again = (
-    <button disabled={busy} onClick={() => onAsk({})}>
+    <button disabled={busy} onClick={() => onAsk(run.corrections)}>
       Ask again
     </button>
   );
@@ -200,7 +256,10 @@ function Opened({
         {when(run.at)}
         {run.surface === "cli" && " · asked in the terminal"}
       </p>
-      <h2>{run.input || "(no question)"}</h2>
+      <h2 tabIndex={-1}>{run.input || "(no question)"}</h2>
+      {changed.length > 0 && (
+        <p className="said">You changed {changed.map(([name, value]) => `${name} to ${value}`).join(", ")}</p>
+      )}
     </>
   );
   if (!turn) {
@@ -215,19 +274,17 @@ function Opened({
           <button className="go" onClick={() => onPoint("run_start")}>
             See the steps
           </button>
-          {run.input && run.stop_reason !== "suggested" && again}
+          {/* A refused correction is not in the list, so asking again would quietly ask without it. */}
+          {run.input && !["suggested", "refused"].includes(run.stop_reason ?? "") && again}
         </div>
       </>
     );
   }
-  const { answer, corrections } = turn;
-  const changed = Object.entries(corrections);
+  const { answer } = turn;
   return (
     <>
       {heading}
-      {changed.length > 0 && (
-        <p className="said">You changed {changed.map(([name, value]) => `${name} to ${value}`).join(", ")}</p>
-      )}
+      {stale && <p className="note">Your data may have changed since this answer. Ask again to be sure.</p>}
       {answer.error && (
         <div className="stopped failed">
           <strong>No answer</strong>
@@ -249,14 +306,14 @@ function Opened({
         <button className="go" onClick={() => onPoint(answer.table ? "tool_result" : "run_end")}>
           {answer.table ? "See the step that found this" : "See where it stopped"}
         </button>
-        {answer.error && again}
+        {(answer.error || stale) && again}
       </div>
       {answer.fields.length > 0 && (
         <Reading
           answer={answer}
           busy={busy}
           onPoint={onPoint}
-          onCorrect={(fixes) => onAsk({ ...corrections, ...fixes })}
+          onCorrect={(fixes) => onAsk({ ...run.corrections, ...fixes })}
         />
       )}
       {answer.sql && (
@@ -313,6 +370,7 @@ function Reading({
   // to edit, so a change starts from an empty box.
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [next, setNext] = useState("");
+  const pick = useRef<HTMLSelectElement>(null);
   const given = Object.fromEntries(Object.entries(edits).filter(([, value]) => value.trim() !== ""));
   const stated = answer.fields.filter((field) => field.source !== "default");
   const assumed = answer.fields.filter((field) => field.source === "default");
@@ -369,7 +427,12 @@ function Reading({
         {/* A button, not a change as soon as a field is picked: with the arrow keys, some browsers
             pick every field on the way to the one you want. */}
         <div className="row">
-          <select aria-label="Field to change" value={chosen} onChange={(e) => setNext(e.target.value)}>
+          <select
+            ref={pick}
+            aria-label="Field to change"
+            value={chosen}
+            onChange={(e) => setNext(e.target.value)}
+          >
             <option value="">Something wrong?</option>
             {left.map((field) => (
               <option key={field.name}>{field.name}</option>
@@ -392,7 +455,13 @@ function Reading({
             <button className="main" disabled={busy || Object.keys(given).length === 0}>
               Ask again with my changes
             </button>
-            <button type="button" onClick={() => setEdits({})}>
+            <button
+              type="button"
+              onClick={() => {
+                setEdits({});
+                pick.current?.focus();
+              }}
+            >
               Cancel
             </button>
           </div>

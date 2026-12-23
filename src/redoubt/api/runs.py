@@ -15,7 +15,7 @@ from redoubt.approvals import Connection, Kinds, visible_proposal
 from redoubt.ask import WEEK1_MEMBERSHIP, find_decision_traces, find_trace
 from redoubt.injection import strip_controls_value
 from redoubt.members import Member
-from redoubt.trace import ProposalEvent, RunStart, TraceEvent, read_trace
+from redoubt.trace import ProposalEvent, ReadingEvent, RunStart, TraceEvent, read_trace
 
 LISTED = 50
 SCANNED = 20_000  # newest files looked at, so an old, full trace folder can't slow every request
@@ -44,6 +44,13 @@ def _starts_a_run(path: Path, member: Member) -> bool:
     return '"run_start"' in first and (str(member.id) in first or str(WEEK1_MEMBERSHIP) in first)
 
 
+def _corrections(events: Sequence[TraceEvent]) -> dict[str, str]:
+    for event in events:
+        if isinstance(event, ReadingEvent):
+            return event.corrections
+    return {}
+
+
 def list_runs(root: Path, member: Member) -> list[dict[str, Any]]:
     paths = [p for p in root.glob("*/*.jsonl") if not p.name.startswith("approval-")]
     paths.sort(key=lambda p: (p.parent.name, p.stat().st_mtime_ns), reverse=True)
@@ -62,6 +69,8 @@ def list_runs(root: Path, member: Member) -> list[dict[str, Any]]:
             "surface": start.surface,
             "input": start.user_input,
             "stop_reason": last.stop_reason if last.type == "run_end" else None,
+            # Asking the same words again without these would give another answer.
+            "corrections": _corrections(events),
         }
         found.append((start.ts, summary))
         if len(found) == LISTED:

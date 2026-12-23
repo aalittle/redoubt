@@ -15,6 +15,8 @@ export default function Page() {
   const [pack, setPack] = useState<Pack | null>(null);
   const [screen, setScreen] = useState<Screen>("Ask");
   const [switches, setSwitches] = useState(0);
+  const [changes, setChanges] = useState(0); // times something here may have changed the data
+  const [looks, setLooks] = useState(0); // times the person came back to this window
   const { busy, note, act } = useAction();
 
   const load = useCallback(async () => {
@@ -33,12 +35,33 @@ export default function Page() {
 
   const become = (id: string) =>
     act(async () => {
-      setToken((await post<{ csrf: string }>("/api/session", { member: id })).csrf);
-      setSwitches((n) => n + 1);
-      await load();
+      try {
+        setToken((await post<{ csrf: string }>("/api/session", { member: id })).csrf);
+      } finally {
+        // Even when it failed: the switch may have happened and only the reply been lost. If the
+        // server can't say who this is now, show nobody rather than the old name.
+        setSwitches((n) => n + 1);
+        await load().catch((error: unknown) => {
+          setSession(null);
+          throw error;
+        });
+      }
     });
 
-  const reload = () => void act(load);
+  // Another tab may have switched the profile, or the terminal may have run something.
+  useEffect(() => {
+    const back = () => {
+      setLooks((n) => n + 1);
+      void load().catch(() => undefined); // the next thing they do will say what is wrong
+    };
+    window.addEventListener("focus", back);
+    return () => window.removeEventListener("focus", back);
+  }, [load]);
+
+  const reload = () => {
+    setChanges((n) => n + 1);
+    void act(load);
+  };
   const member = session?.member ?? null;
   const first = session?.members.length === 0;
   const owner = member?.role === "owner";
@@ -85,15 +108,16 @@ export default function Page() {
           </div>
         )}
       </header>
-      {/* The key makes each screen start again after a switch, so nothing of the last member stays. */}
-      <main key={switches} id="main" tabIndex={-1}>
+      {/* The key makes each screen start again after a switch, so nothing of the last member stays.
+          It has the member too, because another tab can switch the profile for this one. */}
+      <main key={`${switches} ${member?.id}`} id="main" tabIndex={-1}>
         <Message note={note} />
         {session && !member && !first && <p className="plain">Choose who you are, at the top right.</p>}
         {/* Hidden, not removed: an answer is kept only in the page, so it must outlive a look at
             another screen. */}
         {pack && member && (
           <div className="screen" hidden={screen !== "Ask"}>
-            <Talk />
+            <Talk shown={screen === "Ask"} looks={looks} changes={changes} />
           </div>
         )}
         {pack && member && screen === "Review" && <Review pack={pack} owner={owner} onChanged={reload} />}

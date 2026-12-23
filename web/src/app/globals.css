@@ -50,7 +50,7 @@ h3 { font-size: 19px; font-weight: 800; line-height: 1.25; }
 h3::first-letter { text-transform: uppercase; }
 a { color: var(--link); }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
-main:focus { outline: none; }
+main:focus, .runs h2:focus { outline: none; }
 .skip { position: absolute; left: 16px; top: -100px; z-index: 30; padding: 10px 18px; background: var(--ink); color: var(--paper); border-radius: 999px; }
 .skip:focus { top: 10px; }
 
@@ -160,6 +160,7 @@ dd.quiet { font-weight: 400; }
 .panes[data-pane="talk"] > .steps, .panes[data-pane="trace"] > .talk { display: none; }
 .talk > .ask { position: sticky; bottom: 0; z-index: 4; }
 
+.scroller > button { margin-bottom: 14px; }
 .runs > li { border-top: 2px solid var(--line); }
 .runs > li.open { padding: 18px 0 26px; }
 .runs h2 { margin: 2px 0 14px; }
@@ -219,7 +220,7 @@ td { font-weight: 600; }
 .info > div { position: absolute; z-index: 5; top: 34px; left: 0; width: min(320px, 80vw); padding: 16px; border: 2px solid #fff; border-radius: 18px; background: #111418; color: #fff; overflow-wrap: anywhere; }
 .info > div p { margin-bottom: 8px; }
 .info a { color: #9cc0ff; }
-.who .info > div, .stop .info > div { left: auto; right: 0; }
+.who .info > div, .stop .info > div, .facts > div:last-child .info > div { left: auto; right: 0; }
 
 @media (max-width: 700px) {
   header { gap: 4px 16px; padding: 10px 16px; }

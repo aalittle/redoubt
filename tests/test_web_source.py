@@ -70,7 +70,11 @@ def test_no_effect_returns_a_value_by_accident() -> None:
     """React calls what an effect returns as its clean-up. `useEffect(() => x.scrollIntoView())`
     returned a promise in newer browsers, and the second question took the whole page down."""
     for path in SOURCES:
-        assert re.findall(r"useEffect\(\(\) =>\s*[^\s{].*", path.read_text()) == [], path
+        text = re.sub(r"//.*", "", path.read_text())
+        effects = re.findall(r"useEffect\(\(\) => \{\n(.*?)\n  \}, \[", text, re.DOTALL)
+        assert len(effects) == len(re.findall(r"useEffect\(", text)), path  # no other form
+        for effect in effects:
+            assert re.findall(r"\breturn (?!\(\) =>)", effect) == [], path
 
 
 def slug(heading: str) -> str:

@@ -77,7 +77,7 @@ Rows without a category are in no category total. If a total looks low, check **
 
 The trace of the open question is on the right of **Ask and trace**: every step the harness took, in order. On a narrow window, switch between **Conversation** and **Trace**. Choose a step to see everything it recorded, and the small **i** beside it to see what it is. A part of an answer with a green line under it leads to its step.
 
-Earlier questions are listed above the answer, including ones an owner asked in the terminal. Choose one to see its trace. The answers themselves are not kept after you leave the page, so ask again to see the number.
+Other questions are listed in the order they were asked, including ones an owner asked in the terminal. Choose one to see its trace. The answers themselves are not kept after you leave the page, so ask again to see the number. If you import, approve or change something on the page, older answers say your data may have changed.
 
 ## If something goes wrong
 

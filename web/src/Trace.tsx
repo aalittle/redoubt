@@ -57,6 +57,8 @@ function gist(event: TraceEvent): string {
     case "tool_result":
       if (!event.ok) return asText(event.error);
       return typeof event.row_count === "number" ? plural(event.row_count, "row") : asText(event.summary);
+    case "budget":
+      return `${asText(event.used)} of ${asText(event.cap)} used, ${event.action === "none" ? "no action" : asText(event.action)}`;
     case "injection_check":
       return `${asText(event.fields_checked)} fields, ${Array.isArray(event.flagged) ? event.flagged.length : "?"} flagged`;
     case "blocked":
@@ -87,11 +89,16 @@ function markOf(event: TraceEvent): Mark {
   return event.type === "run_end" && event.error ? "error" : "stop";
 }
 
-/** What answered this run. The same rule as `_route` in api/promises.py: a run that did not end,
- * or a model call that no route explains, could have used the cloud and we would not know. */
+/** Every step is numbered from 0, so a gap means a line of the file was lost. */
+const whole = (events: TraceEvent[]) => events.every((event, index) => event.seq === index);
+
+/** What answered this run. The same rules as `_read` and `_route` in api/promises.py: a trace with
+ * a gap, a run that did not end, or a model call that no route explains could have used the cloud,
+ * and we would not know. */
 function answeredBy(events: TraceEvent[]): string {
   const routes = new Set(events.filter((e) => e.type === "route").map((e) => String(e.route)));
   if (routes.has("api")) return ROUTES.api as string;
+  if (!whole(events)) return "Not known: part of the trace is missing";
   if (events.at(-1)?.type !== "run_end") return "Not known: the run did not finish";
   for (const route of ["local", "classifier"]) if (routes.has(route)) return ROUTES[route] as string;
   if (events.some((e) => e.type === "model_call")) return "Not known: a model was used, and not which";
@@ -100,7 +107,7 @@ function answeredBy(events: TraceEvent[]): string {
 
 function tokens(events: TraceEvent[]): string {
   const end = events.at(-1);
-  if (end?.type !== "run_end") return "Not known";
+  if (end?.type !== "run_end" || !whole(events)) return "Not known";
   return `${Number(end.tokens_in) + Number(end.tokens_out)} used`;
 }
 
@@ -110,6 +117,7 @@ export function Trace({ run, step }: { run: Run | null; step: Step | null }) {
   const [field, setField] = useState<string>();
   const target = useRef<HTMLButtonElement>(null);
   const [aim, setAim] = useState<string | null>(null);
+  const [tries, setTries] = useState(0);
   const { busy, note, act } = useAction();
   const id = run?.id;
 
@@ -127,7 +135,7 @@ export function Trace({ run, step }: { run: Run | null; step: Step | null }) {
       gone = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id]);
+  }, [id, tries]);
 
   // A link in the conversation opens its step here, and moves the keyboard to it. On a narrow
   // screen the link has just been hidden, so the keyboard would otherwise be nowhere.
@@ -169,10 +177,15 @@ export function Trace({ run, step }: { run: Run | null; step: Step | null }) {
       </div>
       <p className="quiet mono">{run.id}</p>
       <Message note={note} />
+      {note?.bad && (
+        <button className="small" onClick={() => setTries(tries + 1)}>
+          Try again
+        </button>
+      )}
       {busy && <p className="quiet">Reading the trace…</p>}
       {events[0]?.type === "run_start" && (
         <dl className="facts">
-          <Fact name="Answered by" about="route">
+          <Fact name="Handled by" about="route">
             {answeredBy(events)}
           </Fact>
           <Fact name="Model tokens" about="model_call">
@@ -184,6 +197,9 @@ export function Trace({ run, step }: { run: Run | null; step: Step | null }) {
         <div key={at}>
           {sections.length > 1 && <h3>{section.title}</h3>}
           {section.events.length === 0 && <p className="note bad">This part of the trace can’t be read.</p>}
+          {!whole(section.events) && (
+            <p className="note bad">Part of this trace is missing, so it does not show everything that happened.</p>
+          )}
           <ol className="line">
             {section.events.map((event) => {
               const key = `${at}.${event.seq}`;
