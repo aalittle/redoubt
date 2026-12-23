@@ -856,7 +856,7 @@ Test list for `tests/test_query_isolation.py`, every test calling the production
 
 `code_tool.py` turns that into a tool with effect `exec`. The pack says only what the snapshot is. For finance it is `ask.transactions` as a CSV file, read as `redoubt_ask`, so a program sees no more than generated SQL can. The pack's own lines run first, in the same sandbox, and load it into `rows`: the local model could not open the file by itself. The agent is `data_analyst`: `redoubt ask --agent data_analyst "..."`. What a program prints goes back to the model as data, through the same cleaning as any tool result. The whole program is in the trace.
 
-`tests/test_sandbox.py` holds the hostile programs of PRD metric 6. **`data_analyst` is an experiment, and its answers can't be trusted.** On Dec 23, 2026 it was tried by hand on three made-up-data questions with the local model. One answer was wrong (a median of 125.00, where 65.14 is right) and two ended with no answer. The sandbox keeps a wrong program from doing harm. It does nothing to make the program right.
+`tests/test_sandbox.py` holds the hostile programs of PRD metric 6. **`data_analyst` is an experiment, and its answers can't be trusted.** On Dec 23, 2026 it was tried by hand on three made-up-data questions with the local model. One answer was wrong (a median of 125.00, where 65.14 is right) and two ended with no answer. In a later try the model typed in transactions of its own invention and never looked at the real ones. The sandbox keeps a wrong program from doing harm. It does nothing to make the program right.
 
 ## 7. Injection defense
 
