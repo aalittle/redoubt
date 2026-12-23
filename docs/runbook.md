@@ -49,9 +49,16 @@ The first file decides whether the household is real or fictional. The two can't
 
 ## Categorize
 
-A new household has no categories. On **Review**:
+A new household has no categories. The local model can suggest some from what you imported. In a terminal:
 
-1. Open **Add categories**, type your list with commas, choose **Propose**, then **Approve** the card that appears.
+```bash
+uv run redoubt category suggest
+```
+
+It took about 11 seconds for a year of the made-up household on an M5. Then, on **Review**:
+
+1. Read the card. It lists each category with its stores and amounts. **The model guesses, so expect some stores in the wrong place.** Open **Change the suggested categories** to rename one, clear one to drop it, or give two the same name to merge them. Then **Approve**. This adds the categories. Each store's guess then waits under **Categories to set**.
+   To write your own list instead, open **Add categories**, type it with commas, choose **Propose**, then **Approve**.
 2. Under **Categories to set**, the stores with the most rows come first. Choose a category and **Save**. This sets every row in that group, and proposes a rule for the next import.
 3. Approve the rule if it is right. The card shows what it matches today. For a store whose description changes each time (`FRESH MART #12`), reject it and add a `contains` rule for `fresh mart` instead.
 4. Choose **Look for suggestions**. Your rules suggest categories for the rest. A suggestion changes nothing yet.
@@ -59,7 +66,7 @@ A new household has no categories. On **Review**:
 
 Some categories are money moving, not spending: a payment to your card, or a move to savings. Open **Leave a category out of totals**, choose the category, choose **Propose**, then approve it. The card shows how much your spending total will change. Do this for card payments: when they are counted, they look like refunds and make spending too low. Transfers with both sides imported, and `Income`, are left out already.
 
-A rule's suggestion always has confidence 1, because the rule is yours. The number will matter once a model makes suggestions too.
+A rule's suggestion always has confidence 1, because the rule is yours. A model's guess has no score, so the bulk approval never takes it: approve each one, or choose another category.
 
 After each import, do steps 4 and 5 again.
 

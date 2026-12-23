@@ -21,7 +21,8 @@ from household_finance.categorize import (
 )
 from household_finance.generator.profiles import format_cents
 from household_finance.importer import ACCOUNT_KINDS, PROFILES, ImportFileError, import_data
-from household_finance.kinds import INCOME, MatchKind, category_ids
+from household_finance.kinds import INCOME, SUGGESTED, MatchKind, category_ids
+from household_finance.new_categories import renamed, waiting
 from redoubt.approvals import Outcome
 from redoubt.members import Member
 from redoubt.surface import (
@@ -115,9 +116,45 @@ class CategoryForm:
         help_text = "Separate several with commas. Money coming in belongs in one named Income."
         return [FormField("names", "Names", help_text)]
 
-    def draft(self, values: Mapping[str, str]) -> Draft:
+    def draft(self, conn: Connection, values: Mapping[str, str]) -> Draft:
         names = [name.strip() for name in values.get("names", "").split(",") if name.strip()]
         return Draft("add_category", {"names": names}, len(names))
+
+
+class SuggestedForm:
+    """Rename, merge or drop suggested categories. Each field's name holds the proposal it is
+    about, so a form left open can't change a list that came later."""
+
+    name = "suggested"
+    title = "Change the suggested categories"
+
+    def fields(self, conn: Connection) -> Sequence[FormField]:
+        found = waiting(conn)
+        if found is None:
+            return []
+        proposal, payload = found
+        help_text = "Rename it, give it another's name to merge the two, or clear it to drop it."
+        return [
+            FormField(
+                f"{proposal}/{category.name}",
+                category.name,
+                help_text if number == 0 else "",
+                default=category.name,
+                required=False,
+            )
+            for number, category in enumerate(payload.categories)
+        ]
+
+    def draft(self, conn: Connection, values: Mapping[str, str]) -> Draft:
+        found = waiting(conn)
+        if found is None or {name.partition("/")[0] for name in values} != {str(found[0])}:
+            raise SurfaceError("that list is no longer waiting; look at the page again")
+        names = {name.partition("/")[2]: value for name, value in values.items()}
+        try:
+            payload = renamed(conn, found[1], names)
+        except CategorizeError as error:
+            raise SurfaceError(str(error)) from None
+        return Draft(SUGGESTED, payload, len(payload["categories"]), replaces=found[0])
 
 
 LEAVE_OUT, COUNT = "Leave it out", "Count it"
@@ -137,7 +174,7 @@ class TotalsForm:
             FormField("totals", "In totals", options=(LEAVE_OUT, COUNT), default=LEAVE_OUT),
         ]
 
-    def draft(self, values: Mapping[str, str]) -> Draft:
+    def draft(self, conn: Connection, values: Mapping[str, str]) -> Draft:
         choice = values.get("totals", "")
         if choice not in (LEAVE_OUT, COUNT):
             raise SurfaceError(f"choose {LEAVE_OUT!r} or {COUNT!r}")
@@ -157,7 +194,7 @@ class RuleForm:
             FormField("priority", "Priority", "Lower runs first.", default="100"),
         ]
 
-    def draft(self, values: Mapping[str, str]) -> Draft:
+    def draft(self, conn: Connection, values: Mapping[str, str]) -> Draft:
         names = ("pattern", "match", "category", "priority")
         return Draft("add_rule", {name: values.get(name, "") for name in names}, 1)
 
@@ -219,5 +256,7 @@ class CsvImporter:
 
 
 SURFACE = PackSurface(
-    queue=CategoryQueue(), forms=(CategoryForm(), TotalsForm(), RuleForm()), importer=CsvImporter()
+    queue=CategoryQueue(),
+    forms=(SuggestedForm(), CategoryForm(), TotalsForm(), RuleForm()),
+    importer=CsvImporter(),
 )

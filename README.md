@@ -12,7 +12,8 @@ Everything below works on a fictional household. It has not been used on a real 
 |---|---|
 | Questions about spending, answered from the database, with the reading shown so you can correct it | `redoubt ask`, or the page |
 | A trace of every decision in a run | `redoubt trace <run_id>` |
-| Import bank CSVs, and suggest categories from your rules or the local model | `redoubt import`, `redoubt categorize` |
+| Import bank CSVs, and get a list of categories suggested from what you imported | `redoubt import`, `redoubt category suggest` |
+| Suggest a category for each transaction, from your rules or the local model | `redoubt categorize` |
 | Changes that wait for a person | `redoubt proposals`, `approve`, `reject` |
 | Notes about a member, each one approved by them | `redoubt memory` |
 | Model routing and token budgets. The cloud model is off by default, and never sees real data | `redoubt cloud`, `redoubt budget` |

@@ -41,6 +41,7 @@ from redoubt.approvals import (
     create_proposal,
     list_pending,
     reject,
+    take_place_of,
 )
 from redoubt.ask import ReadingResult, identify, run_reading
 from redoubt.db.bootstrap import APP_ROLE
@@ -409,7 +410,7 @@ def create_app(services: Services) -> Guard:
         path = trace_path(services.trace_root, trace_id, datetime.now(UTC).date())
         with database() as conn:
             member = member_of(conn, request)
-            draft = form.draft(body.values)
+            draft = form.draft(conn, body.values)
             with (
                 TraceWriter(path, trace_id) as trace,
                 database_errors_traced(trace, "propose a change"),
@@ -425,6 +426,12 @@ def create_app(services: Services) -> Guard:
                     source=f"web form: {form.name}",
                     affected_rows=draft.affected_rows,
                 )
+            if draft.replaces is not None:
+                outcome = take_place_of(
+                    conn, services.kinds, draft.replaces, proposal, member.id, services.trace_root
+                )
+                if outcome.status != "done":
+                    raise HTTPException(409, outcome.message)
         return {"proposal": str(proposal)}
 
     @app.post("/api/import")

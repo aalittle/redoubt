@@ -114,8 +114,12 @@ def group_stores(descriptions: Iterable[str]) -> Stores:
     full = [name for name in names if name not in town_of]
     # A name cut short, if only one store's name begins that way.
     cut: dict[str, str] = {}
+    alike: defaultdict[str, list[str]] = defaultdict(list)  # or a long list takes seconds
     for name in full:
-        longer = [other for other in full if other != name and _cut_inside_a_word(name, other)]
+        alike[_letters(name)[:_MIN_CUT]].append(name)
+    for name in full:
+        near = alike[_letters(name)[:_MIN_CUT]]
+        longer = [other for other in near if other != name and _cut_inside_a_word(name, other)]
         whole = [o for o in longer if not any(p != o and _cut_inside_a_word(o, p) for p in longer)]
         if len(whole) == 1:
             cut[name] = whole[0]

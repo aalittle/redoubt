@@ -96,6 +96,8 @@ class Draft:
     kind: str
     payload: Mapping[str, Any]
     affected_rows: int | None = None
+    # A waiting proposal that this one takes the place of. It is closed once this one is stored.
+    replaces: UUID | None = None
 
 
 class Form(Protocol):
@@ -103,8 +105,11 @@ class Form(Protocol):
     def name(self) -> str: ...
     @property
     def title(self) -> str: ...
-    def fields(self, conn: Connection) -> Sequence[FormField]: ...
-    def draft(self, values: Mapping[str, str]) -> Draft: ...
+    def fields(self, conn: Connection) -> Sequence[FormField]:
+        """What to fill in. None means there is nothing to do with this form now."""
+        ...
+
+    def draft(self, conn: Connection, values: Mapping[str, str]) -> Draft: ...
 
 
 class FileImporter(Protocol):

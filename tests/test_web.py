@@ -1933,3 +1933,81 @@ def test_memory_needs_a_chosen_member_and_a_known_type(world: World, owner: Brow
     stranger = Browser(world.app)
     assert stranger.http.get("/api/memory").status_code == 401
     assert stranger.post("/api/memory", {"type": "alias", "text": "x"}).status_code == 401
+
+
+def test_suggested_categories_are_changed_and_approved_in_the_browser(
+    world: World, owner: Browser
+) -> None:
+    def form() -> dict[str, Any]:
+        forms = owner.http.get("/api/pack").json()["forms"]
+        return next(f for f in forms if f["name"] == "suggested")
+
+    assert form()["fields"] == []  # so the page shows no form
+    payload = {
+        "job": str(uuid4()),
+        "categories": [
+            {"name": "Groceries", "stores": ["FRESH MART TORONTO"]},
+            {"name": "Pets", "stores": ["NOT HERE"]},
+        ],
+    }
+    member = next(m for m in list_members(world.conn) if m.id == world.owner())
+    kind = "add_suggested_categories"
+    old = propose(world.conn, member, world.traces, kind, payload, "r", "test", 2)
+    fields = form()["fields"]
+    assert [(f["label"], f["default"], f["required"]) for f in fields] == [
+        ("Groceries", "Groceries", False),
+        ("Pets", "Pets", False),
+    ]
+    values = {fields[0]["name"]: "Food", fields[1]["name"]: ""}
+    made = owner.post("/api/forms/suggested", {"values": values})
+    assert made.status_code == 200, made.text
+    (left,) = owner.http.get("/api/proposals").json()["proposals"]
+    assert left["id"] == made.json()["proposal"]
+    assert [c["name"] for c in left["payload"]["categories"]] == ["Food"]
+    assert world.value(f"select status from proposal where id = '{old}'") == "rejected"
+    # The form that was open before is about a list that is gone.
+    late = owner.post("/api/forms/suggested", {"values": values})
+    assert late.status_code == 400 and "no longer waiting" in late.json()["error"]
+    assert owner.post(f"/api/proposals/{left['id']}/approve").status_code == 200
+    items = owner.http.get("/api/queue").json()["items"]
+    assert sum(i["suggested"] == "Food" for i in items) == 2
+
+
+def test_an_import_says_where_categories_come_from(world: World) -> None:
+    browser = Browser(world.app)
+    assert "redoubt category suggest" in str(browser.post("/api/import", IMPORT).json()["lines"])
+    browser.reload()
+    browser.post(f"/api/proposals/{add_category(world, browser)}/approve")
+    assert "category suggest" not in str(browser.post("/api/import", IMPORT).json()["lines"])
+
+
+def test_a_viewer_can_not_change_the_suggested_list(world: World, owner: Browser) -> None:
+    payload = {"job": str(uuid4()), "categories": [{"name": "Food", "stores": ["FRESH MART"]}]}
+    member = next(m for m in list_members(world.conn) if m.id == world.owner())
+    kind = "add_suggested_categories"
+    old = propose(world.conn, member, world.traces, kind, payload, "r", "test", 1)
+    owner.become(world.add_viewer())
+    reply = owner.post("/api/forms/suggested", {"values": {f"{old}/Food": "Mine"}})
+    assert reply.status_code == 400 and "only an owner" in reply.json()["error"]
+    rows = world.conn.execute("select id, status from proposal").fetchall()
+    assert rows == [(old, "pending")]
+
+
+def test_a_change_in_the_browser_loses_to_a_faster_one(
+    world: World, owner: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = {"job": str(uuid4()), "categories": [{"name": "Food", "stores": ["FRESH MART"]}]}
+    member = next(m for m in list_members(world.conn) if m.id == world.owner())
+    kind = "add_suggested_categories"
+    old = propose(world.conn, member, world.traces, kind, payload, "r", "test", 1)
+    real = app_module.create_proposal
+
+    def after_someone_approved(*args: Any, **more: Any) -> UUID:
+        with world.settings.connect(APP_ROLE, autocommit=True) as conn:
+            assert approve(conn, KINDS, old, member.id, world.traces).status == "done"
+        return real(*args, **more)
+
+    monkeypatch.setattr(app_module, "create_proposal", after_someone_approved)
+    reply = owner.post("/api/forms/suggested", {"values": {f"{old}/Food": "Mine"}})
+    assert reply.status_code == 409 and "look at it again" in reply.json()["error"]
+    assert owner.http.get("/api/proposals").json()["proposals"] == []

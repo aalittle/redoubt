@@ -82,6 +82,11 @@ class ImportFileError(Exception):
     """The file, or the command's options, cannot be imported. Nothing was written."""
 
 
+NO_CATEGORIES = (
+    "you have no categories yet. `redoubt category suggest` can suggest some from what you imported"
+)
+
+
 @dataclass(frozen=True)
 class CsvProfile:
     """How to read one bank's export.
@@ -534,6 +539,8 @@ def import_rows(
             profile_name,
             len(rows),
         )
+        if conn.execute("select 1 from category limit 1").fetchone() is None:
+            summary.notes.append(NO_CATEGORIES)
         new_ids: set[str] = set()
         for row in rows:
             inserted = conn.execute(

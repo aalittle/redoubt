@@ -20,12 +20,14 @@ from psycopg.rows import TupleRow
 
 import redoubt
 from household_finance.kinds import KINDS, MatchKind, fold, matches
+from redoubt.agents import PackSpec
 from redoubt.approvals import Outcome, ProposalError, approve, create_proposal
 from redoubt.ask import WEEK1_SESSION, one_line, trace_dir
 from redoubt.db.command import command_connection
 from redoubt.db.errors import LOST_WHILE_SAVING, database_errors_traced, describe, is_lost
 from redoubt.db.settings import SettingsError
 from redoubt.members import Member, MemberError, find_member
+from redoubt.providers.base import ModelProvider
 from redoubt.trace import (
     Blocked,
     ErrorEvent,
@@ -92,7 +94,9 @@ def _suggest(conn: Connection, job_id: UUID, trace: TraceWriter) -> JobResult:
     with conn.transaction():
         # One job at a time, or two could each leave a suggestion for the same transaction.
         conn.execute("lock table category_suggestion in share row exclusive mode")
-        conn.execute("delete from category_suggestion where status = 'pending'")
+        # The model's guesses stay, because this job can't make them again. A rule that matches
+        # takes a guess's place below.
+        conn.execute("delete from category_suggestion where status = 'pending' and source = 'rule'")
         rules = [
             Rule(*row)
             for row in conn.execute(
@@ -121,6 +125,10 @@ def _suggest(conn: Connection, job_id: UUID, trace: TraceWriter) -> JobResult:
                 continue
             used[rule.id] += 1
             conn.execute(
+                "delete from category_suggestion where txn_id = %s and status = 'pending'",
+                (txn_id,),
+            )
+            conn.execute(
                 "insert into category_suggestion"
                 " (txn_id, job_id, category_id, source, rule_id, confidence)"
                 " values (%s, %s, %s, 'rule', %s, 1.0)",
@@ -141,8 +149,8 @@ def _suggest(conn: Connection, job_id: UUID, trace: TraceWriter) -> JobResult:
 
 
 def run_job(conn: Connection, member: Member, trace_root: Path, surface: str = "cli") -> JobResult:
-    """Suggest a category for every shown transaction that has none. Safe to repeat: suggestions
-    still waiting from an earlier job are replaced, and decided ones are kept."""
+    """Suggest a category for every shown transaction that has none. Safe to repeat: what rules
+    suggested earlier is replaced. Decided suggestions and the model's guesses are kept."""
     if member.role != "owner":
         raise refused(member, trace_root, "only an owner may categorize household data")
     job_id = uuid4()
@@ -396,7 +404,7 @@ def _proposed(proposal: UUID) -> int:
 
 def configure_category(parser: argparse.ArgumentParser) -> None:
     parser.description = (
-        "Propose new categories, or leave one out of totals. Nothing changes until you approve."
+        "Suggest or add categories, or leave one out of totals. Nothing changes until you approve."
     )
     actions = parser.add_subparsers(dest="action", required=True)
     add = actions.add_parser("add", help="propose one or more categories")
@@ -420,6 +428,21 @@ def configure_category(parser: argparse.ArgumentParser) -> None:
         )
 
     add.set_defaults(handler=_command(run))
+
+    # Imported here: they build on this module.
+    from household_finance.new_categories import run_revise, run_suggest
+
+    suggest = actions.add_parser(
+        "suggest", help="ask the local model which categories your transactions need"
+    )
+    _add_member(suggest)
+    suggest.set_defaults(handler=_command(run_suggest))
+    revise = actions.add_parser("revise", help="change a suggested list before approving it")
+    revise.add_argument("proposal", type=UUID, metavar="ID")
+    revise.add_argument("--rename", action="append", default=[], metavar="OLD=NEW")
+    revise.add_argument("--drop", action="append", default=[], metavar="NAME")
+    _add_member(revise)
+    revise.set_defaults(handler=_command(run_revise))
 
     for action, in_totals, help_text in (
         ("leave-out", False, "propose leaving a category out of spending totals"),
@@ -493,9 +516,9 @@ def configure_categorize(parser: argparse.ArgumentParser) -> None:
     parser.set_defaults(handler=_command(run))
 
 
-def _ask_model(conn: Connection, member: Member) -> None:
-    # Imported here: these import this module, and the model provider is slow to load.
-    from household_finance.model_categories import run_model_job
+def model_tools() -> tuple[PackSpec, ModelProvider, bytes]:
+    """What a model job needs: the pack, the local model, and the key that signs tokens."""
+    # Imported here: the pack imports this module, and the model provider is slow to load.
     from household_finance.spend import build_pack
     from redoubt.db.settings import load_settings
     from redoubt.providers.mlx_local import MlxProvider
@@ -505,7 +528,13 @@ def _ask_model(conn: Connection, member: Member) -> None:
         key = load_or_create_key()
     except (OSError, ValueError) as error:
         raise CategorizeError(f"cannot use the signing key: {error}") from error
-    job = run_model_job(conn, member, trace_dir(), build_pack(load_settings()), MlxProvider(), key)
+    return build_pack(load_settings()), MlxProvider(), key
+
+
+def _ask_model(conn: Connection, member: Member) -> None:
+    from household_finance.model_categories import run_model_job  # it imports this module
+
+    job = run_model_job(conn, member, trace_dir(), *model_tools())
     for notice in job.notices:
         print(f"Notice: {one_line(notice)}")
     print(f"{job.suggested} suggested by the local model. Check these: it guesses.")

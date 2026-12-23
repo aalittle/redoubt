@@ -45,3 +45,4 @@ Start with the PRD, then the architecture, then the technical design.
 | [0023](adr/0023-the-categorizer-has-no-tools.md) | The categorizer has no tools, and its guesses have no score (proposed) |
 | [0024](adr/0024-a-python-launcher-for-the-sandbox.md) | The sandbox's launcher is Python for now, not Go (proposed) |
 | [0025](adr/0025-accept-the-memory-a-huge-error-takes.md) | Accept the memory a huge database error can take (proposed) |
+| [0026](adr/0026-suggested-categories-come-from-a-fixed-list.md) | Suggested categories come from a fixed list, as one proposal (proposed) |
