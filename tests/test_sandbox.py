@@ -152,6 +152,9 @@ HOSTILE = {
     "list running programs": C + f"n = c.proc_listpids(1, 0, None, 0)\nif n > 0: print('{SECRET}')",
     "share memory the old way": C
     + f"i = c.shmget(0, 4096, 0o1600)\nif i >= 0: c.shmctl(i, 0, None); print('{SECRET}')",
+    "ask about network rules": C + f"if c.necp_open(0) >= 0: print('{SECRET}')",
+    "read the login's audit record": C + "b = ctypes.create_string_buffer(256)\n"
+    f"if c.getaudit_addr(b, 48) == 0: print('{SECRET}')",
     "list the disks": C + f"if c.getfsstat(None, 0, 2) > 0: print('{SECRET}')",
     "share memory": "from _posixshmem import shm_open; import os\n"
     f"shm_open('/redoubt-canary', os.O_CREAT | os.O_RDWR, mode=0o600); print('{SECRET}')",

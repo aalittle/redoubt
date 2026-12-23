@@ -99,12 +99,15 @@ def profile(python: Path, home: Path, snapshot: Path) -> str:
 (allow file-read* (literal "/"))
 ; "deny default" leaves these open. The first gives every other program's environment, which can
 ; hold passwords. The rest give the Mac's serial number, memory shared with programs outside, the
-; list of mounted disks, and the path of a file from its number.
+; list of mounted disks, the path of a file from its number, the login's audit record, and the
+; Mac's network rules.
 (deny process-info*)
 (deny iokit-get-properties)
 (deny syscall-unix (syscall-number
   SYS_shmget SYS_semget SYS_msgget
-  SYS_getfsstat SYS_getfsstat64 SYS_fsgetpath SYS_fsgetpath_ext))
+  SYS_getfsstat SYS_getfsstat64 SYS_fsgetpath SYS_fsgetpath_ext
+  SYS_getaudit_addr
+  SYS_necp_open SYS_necp_client_action SYS_necp_match_policy SYS_necp_session_open))
 """
 
 
