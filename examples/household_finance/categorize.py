@@ -8,6 +8,7 @@ import argparse
 import sys
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -33,6 +34,7 @@ from redoubt.trace import (
     RunStart,
     TraceError,
     TraceWriter,
+    already_saved,
     trace_path,
 )
 
@@ -84,11 +86,9 @@ def first_match(description: str, rules: Sequence[Rule]) -> Rule | None:
     return next((r for r in rules if matches(description, r.pattern, r.match)), None)
 
 
-def _suggest(
-    conn: Connection, job_id: UUID, trace: TraceWriter, ended: Callable[..., None]
-) -> JobResult:
-    """The job's one transaction. Its end is traced before the commit, so a job that can't be
-    traced is undone."""
+def _suggest(conn: Connection, job_id: UUID, trace: TraceWriter) -> JobResult:
+    """The job's one transaction. What it decided is traced before the commit, so a job that can't
+    be traced is undone."""
     with conn.transaction():
         # One job at a time, or two could each leave a suggestion for the same transaction.
         conn.execute("lock table category_suggestion in share row exclusive mode")
@@ -137,7 +137,6 @@ def _suggest(
         if rejected:
             reason = f"rejected_before ({rejected} transactions)"
             trace.emit(RouteEvent, route="rules", provider="rules", reason=reason)
-        ended("suggested")
     return JobResult(job_id, suggested, unmatched, rejected)
 
 
@@ -177,11 +176,15 @@ def run_job(conn: Connection, member: Member, trace_root: Path, surface: str = "
 
         try:
             with database_errors_traced(trace, "look for category suggestions"):
-                return _suggest(conn, job_id, trace, ended)
+                result = _suggest(conn, job_id, trace)
         except psycopg.Error as error:
-            # If it was the commit that failed, this is a second end, and the last one counts.
-            ended("error", LOST_WHILE_SAVING if is_lost(error) else describe(error))
+            with suppress(TraceError):  # the database error is the one to report
+                ended("error", LOST_WHILE_SAVING if is_lost(error) else describe(error))
             raise
+        # Only now: the commit itself can fail, and a trace has one end.
+        with already_saved():
+            ended("suggested")
+        return result
 
 
 def pending_suggestions(conn: Connection) -> list[Suggestion]:
