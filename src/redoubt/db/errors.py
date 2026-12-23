@@ -10,6 +10,13 @@ from redoubt.trace import ErrorEvent, TraceError, TraceWriter
 LOST = "the database connection was lost"
 LOST_WHILE_SAVING = f"{LOST}, so this may or may not have been saved"
 
+_TRACED = "this is in the trace"
+
+
+def is_traced(error: BaseException) -> bool:
+    """Already recorded where it happened? Then whoever catches it next need not do it again."""
+    return _TRACED in getattr(error, "__notes__", ())
+
 
 def is_lost(error: psycopg.Error) -> bool:
     """Did the connection go, rather than the database answering with an error? 57P is Postgres
@@ -39,4 +46,5 @@ def database_errors_traced(trace: TraceWriter, where: str) -> Generator[None]:
         # TraceError would tell the person that nothing was done, and here nobody knows.
         with suppress(TraceError):
             trace.emit(ErrorEvent, where=where, message=message, recoverable=True)
+            error.add_note(_TRACED)
         raise

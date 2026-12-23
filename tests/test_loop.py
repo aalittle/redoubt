@@ -1222,9 +1222,19 @@ def test_a_tool_stopped_by_a_rule_is_traced_as_blocked(harness: Harness, private
     assert ("SECRET" in harness.trace_text()) is not private
 
 
+def test_a_tool_that_finds_the_database_gone_leaves_an_error(harness: Harness) -> None:
+    def gone(_: ToolContext, __: NoArgs) -> ToolResult:
+        raise ToolError("no database", outage=True)
+
+    harness.tools["flaky"] = replace(harness.tools["flaky"], handler=gone)
+    harness.run(calls(("flaky", "{}")), answer())
+    (error,) = harness.of_type(ErrorEvent)
+    assert (error.where, error.message) == ("flaky", "no database")
+
+
 def test_a_plain_tool_failure_is_not_blocked(harness: Harness) -> None:
     harness.run(calls(("flaky", "{}")), answer())
-    assert harness.of_type(Blocked) == []
+    assert harness.of_type(Blocked) == [] and harness.of_type(ErrorEvent) == []
 
 
 def test_a_failing_clock_does_not_escape_or_lose_run_end(harness: Harness) -> None:

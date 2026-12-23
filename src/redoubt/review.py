@@ -19,9 +19,10 @@ import psycopg
 from redoubt.agents import Registry, RegistryError
 from redoubt.approvals import Kinds, Outcome, PendingProposal, approve, list_pending, reject
 from redoubt.ask import one_line, trace_dir
-from redoubt.db.bootstrap import APP_ROLE
+from redoubt.db.command import command_connection, record_failure
+from redoubt.db.errors import LOST, is_lost
 from redoubt.db.packs import discover_packs
-from redoubt.db.settings import SettingsError, load_settings
+from redoubt.db.settings import SettingsError
 from redoubt.injection import strip_controls_value
 from redoubt.members import MemberError, find_member
 from redoubt.trace import TraceError
@@ -124,8 +125,8 @@ def run_proposals(args: argparse.Namespace) -> int:
 
 
 def _show_pending(member_name: str | None, full: bool, out: TextIO) -> int:
-    kinds = installed_kinds()
-    with load_settings().connect(APP_ROLE, autocommit=True) as conn:
+    with command_connection("proposals", trace_dir(), saves=False) as conn:
+        kinds = installed_kinds()  # after connecting: a pack waits 10 seconds for a database
         member = find_member(conn, member_name)
         pending = list_pending(conn, kinds, member.id)
     for proposal in pending:
@@ -146,14 +147,24 @@ def _decide_all(
     decide: Callable[..., Outcome], args: argparse.Namespace, out: TextIO, err: TextIO
 ) -> int:
     """Each id is its own transaction, so one that fails doesn't undo the others."""
-    kinds = installed_kinds()
     worst = 0
     # autocommit: psycopg otherwise opens a transaction on the first query, and a decision needs
     # to own its transaction from start to finish.
-    with load_settings().connect(APP_ROLE, autocommit=True) as conn:
+    with command_connection(args.command, trace_dir()) as conn:
+        kinds = installed_kinds()
         member = find_member(conn, args.member)
         for position, proposal_id in enumerate(args.ids):
-            outcome = decide(conn, kinds, proposal_id, member.id, trace_dir(), args.note)
+            try:
+                outcome = decide(conn, kinds, proposal_id, member.id, trace_dir(), args.note)
+            except psycopg.OperationalError as error:
+                if not is_lost(error):
+                    raise
+                # Lost while looking this one up. Later than that, `decide` returns an outcome. So
+                # nothing here is in doubt: those before it are done, and the rest were not tried.
+                record_failure(trace_dir(), args.command, LOST)
+                print(f"error: {LOST}", file=err)
+                _not_tried(args.ids[position:], err)
+                return 1
             line = f"{proposal_id}: {_message(outcome.message)}"
             if outcome.status in ("done", "already"):
                 rows = f" ({outcome.changes} rows changed)" if outcome.changes else ""
@@ -162,10 +173,14 @@ def _decide_all(
                 print(f"error: {line}", file=err)
                 worst = 1
             if conn.closed:
-                for skipped in args.ids[position + 1 :]:
-                    print(f"error: {skipped}: not tried", file=err)
+                _not_tried(args.ids[position + 1 :], err)
                 break
     return worst
+
+
+def _not_tried(ids: list[UUID], err: TextIO) -> None:
+    for skipped in ids:
+        print(f"error: {skipped}: not tried", file=err)
 
 
 def _message(text: str) -> str:

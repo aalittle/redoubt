@@ -1398,7 +1398,7 @@ def test_a_refused_import_is_shown_as_blocked(
     bad = {**IMPORT, "data": base64.b64encode(b"SECRET").decode()}
     assert owner.post("/api/import", bad).status_code == 400
     # The same from the terminal, which does not say who ran it, and a file that is too big.
-    monkeypatch.setattr("household_finance.importer.load_settings", lambda: world.settings)
+    monkeypatch.setattr("redoubt.db.command.load_settings", lambda: world.settings)
     monkeypatch.setenv("REDOUBT_TRACE_DIR", str(world.traces))
     monkeypatch.setattr("household_finance.importer.MAX_FILE_BYTES", 10)
     (tmp_path / "big.csv").write_bytes(b"SECRET" * 10)
@@ -1776,6 +1776,51 @@ def test_names_that_take_too_long_are_not_called_an_outage(
     reply = owner.post("/api/ask", {"question": "How much did I spend in 2026?"}).json()
     assert reply["error"].endswith("the database took too long. Try again.")
     assert [e.message for e in own_errors(world)] == [reply["error"]]
+
+
+def test_an_unexpected_failure_leaves_its_type_and_nothing_else(
+    world: World, owner: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_: Any) -> None:
+        raise KeyError("SECRET merchant")
+
+    monkeypatch.setattr("redoubt.api.app.list_pending", broken)
+    reply = owner.http.get("/api/proposals")
+    assert reply.status_code == 500
+    (error,) = errors(world)
+    assert (error.where, error.message) == ("GET /api/proposals", "unexpected KeyError")
+    assert "SECRET" not in reply.text
+    assert all("SECRET" not in path.read_text() for path in world.traces.glob("*/*.jsonl"))
+    assert promises(owner)["not_checked"] == 0
+
+
+def test_a_failure_is_still_explained_when_the_trace_folder_is_closed_off(
+    world: World, owner: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_: Any) -> None:
+        raise KeyError
+
+    monkeypatch.setattr("redoubt.api.app.list_pending", broken)
+    owner.http.get("/api/proposals")  # opens the server's log
+    (folder,) = {path.parent for path in world.traces.glob("*/*.jsonl")}
+    folder.chmod(0)
+    try:
+        reply = owner.http.get("/api/proposals")
+    finally:
+        folder.chmod(0o700)
+    assert reply.status_code == 500 and "the server failed" in reply.json()["error"]
+
+
+def test_a_failure_before_an_endpoint_is_found_is_traced(
+    world: World, owner: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_: Any) -> None:
+        raise KeyError("SECRET")
+
+    monkeypatch.setattr("fastapi.routing.APIRoute.matches", broken)
+    assert owner.http.get("/api/proposals").status_code == 500
+    (error,) = errors(world)
+    assert (error.where, error.message) == ("GET", "unexpected KeyError")
 
 
 def test_a_database_that_never_answers_is_given_up_on(

@@ -201,8 +201,9 @@ class ServerLog:
             self._open().emit(Notice, text=f"this browser is now {member.id} ({member.role})")
 
     def _open(self) -> TraceWriter:
-        if self._writer is not None and not self._writer.path.exists():
-            # Deleted while open. Writes to it would still succeed, and nobody could read them.
+        if self._writer is not None and not _readable(self._writer.path):
+            # Deleted or closed off while open. Writes would still succeed, and nobody could read
+            # them.
             self._last_lost = datetime.now(UTC)
             self._writer.close()
             self._writer = None
@@ -210,6 +211,13 @@ class ServerLog:
             path = trace_path(self._root, self.id, datetime.now(UTC).date())
             self._writer = TraceWriter(path, self.id)
         return self._writer
+
+
+def _readable(path: Path) -> bool:
+    try:
+        return path.exists()
+    except OSError:  # its folder can't be opened. An error handler asks this, so it must not fail
+        return False
 
 
 def _error(status: int, message: str) -> JSONResponse:
@@ -510,7 +518,8 @@ def create_app(services: Services) -> Guard:
     # What is traced is the endpoint as we wrote it, without the ids in the address. Not the
     # question, or the database's own words, which can quote data: nobody has checked who is asking.
     def endpoint(request: Request) -> str:
-        return f"{request.method} {request.scope['route'].path}"
+        route = request.scope.get("route")  # none if it failed before one was found
+        return request.method if route is None else f"{request.method} {route.path}"
 
     @app.exception_handler(_NoDatabase)
     def no_database(request: Request, _: _NoDatabase) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
@@ -528,7 +537,9 @@ def create_app(services: Services) -> Guard:
         return _error(503, f"{why}. Check before you try again.")
 
     @app.exception_handler(Exception)
-    def unexpected(_: Request, error: Exception) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+    def unexpected(request: Request, error: Exception) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+        # Its type only. Its words can quote anything, and nobody has checked who is asking.
+        log.failed(endpoint(request), f"unexpected {type(error).__name__}")
         return _error(500, "the server failed. Its terminal shows why.")
 
     return Guard(app, services.port, csrf_key, log.blocked, log.id)

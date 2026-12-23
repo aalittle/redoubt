@@ -13,7 +13,6 @@ from household_finance.demo import pair_transfers, superseded_pending
 from household_finance.generator.household import DEFAULT_SEED, EVAL_TODAY, build_clean
 from household_finance.generator.writer import build_files
 from household_finance.importer import (
-    APP_ROLE,
     PROFILES,
     ImportFileError,
     ParsedRow,
@@ -29,6 +28,7 @@ from household_finance.importer import (
 )
 
 from redoubt.cli import main
+from redoubt.db.bootstrap import APP_ROLE
 from redoubt.db.settings import DbSettings
 
 CARD = PROFILES["card_debit_credit"]

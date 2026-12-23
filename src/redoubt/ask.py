@@ -238,6 +238,8 @@ def _run_reading_sql(reader: Reader, sql: str, trace: TraceWriter, outcome: Read
         outcome.error = str(error)
         if error.blocked is not None:
             trace.emit(Blocked, what=error.blocked, detail=f"reading_sql: {error}")
+        if error.outage:
+            trace.emit(ErrorEvent, where="reading_sql", message=str(error), recoverable=True)
         trace.emit(
             ToolResultEvent,
             call_id=READING_CALL_ID,

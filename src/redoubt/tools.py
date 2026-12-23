@@ -29,12 +29,16 @@ class ToolError(Exception):
     """An expected failure, such as a SQL error. Its message goes back to the model once.
 
     `blocked` says the harness stopped the call, rather than the call being wrong. The trace then
-    holds a `blocked` event too.
+    holds a `blocked` event too. `outage` says nothing was wrong with the call: what it needs, such
+    as the database, was not there. The trace then holds an `error`.
     """
 
-    def __init__(self, message: str, blocked: BlockedBy | None = None) -> None:
+    def __init__(
+        self, message: str, blocked: BlockedBy | None = None, *, outage: bool = False
+    ) -> None:
         super().__init__(message)
         self.blocked = blocked
+        self.outage = outage
 
 
 class ToolContractError(Exception):

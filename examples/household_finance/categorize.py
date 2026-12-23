@@ -22,8 +22,9 @@ import redoubt
 from household_finance.kinds import KINDS, MatchKind, fold, matches
 from redoubt.approvals import Outcome, ProposalError, approve, create_proposal
 from redoubt.ask import WEEK1_SESSION, one_line, trace_dir
+from redoubt.db.command import command_connection
 from redoubt.db.errors import LOST_WHILE_SAVING, database_errors_traced, describe, is_lost
-from redoubt.db.settings import SettingsError, load_settings
+from redoubt.db.settings import SettingsError
 from redoubt.members import Member, MemberError, find_member
 from redoubt.trace import (
     Blocked,
@@ -38,7 +39,6 @@ from redoubt.trace import (
     trace_path,
 )
 
-APP_ROLE = "redoubt_app"
 Connection = psycopg.Connection[TupleRow]
 
 
@@ -367,7 +367,9 @@ def _command(action: Callable[[Connection, Member, argparse.Namespace], int]) ->
 
     def run(args: argparse.Namespace) -> int:
         try:
-            with load_settings().connect(APP_ROLE, autocommit=True) as conn:
+            # The list of suggestions only reads, unless it is told to approve some.
+            saves = args.command != "suggestions" or args.approve_above is not None
+            with command_connection(args.command, trace_dir(), saves=saves) as conn:
                 return action(conn, find_member(conn, args.member), args)
         except TraceError as error:
             text = f"cannot write the trace under {trace_dir()}: {error.strerror}"

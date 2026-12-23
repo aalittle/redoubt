@@ -47,8 +47,9 @@ from household_finance.generator.profiles import (
     format_cents,
 )
 from redoubt.ask import WEEK1_MEMBERSHIP, WEEK1_SESSION, trace_dir
+from redoubt.db.command import command_connection
 from redoubt.db.errors import LOST_WHILE_SAVING, database_errors_traced, describe, is_lost
-from redoubt.db.settings import SettingsError, load_settings
+from redoubt.db.settings import SettingsError
 from redoubt.signing import load_or_create_key
 from redoubt.trace import (
     Blocked,
@@ -63,7 +64,6 @@ from redoubt.trace import (
     trace_path,
 )
 
-APP_ROLE = "redoubt_app"
 MAX_CENTS = 10**12  # numeric(12,2) holds up to 9,999,999,999.99
 MAX_FILE_BYTES = 20 * 1024 * 1024  # years of statements are well under 1 MB
 PENDING_WINDOW_DAYS = 5  # a pending charge posts within this many days (design section 2)
@@ -844,7 +844,7 @@ def run(args: argparse.Namespace) -> int:
     try:
         with path.open("rb") as file:
             data = file.read(MAX_FILE_BYTES + 1)  # one over, so import_data sees it and refuses
-        with load_settings().connect(APP_ROLE) as conn:
+        with command_connection("import", trace_dir(), autocommit=False) as conn:
             summary, notes = import_data(
                 conn,
                 data,

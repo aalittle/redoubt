@@ -11,6 +11,7 @@ import time
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid4
 
 import psycopg
@@ -37,7 +38,8 @@ from redoubt.approvals import (
 from redoubt.ask import show_trace
 from redoubt.cli import main
 from redoubt.db.bootstrap import APP_ROLE, OWNER_ROLE
-from redoubt.db.settings import DbSettings
+from redoubt.db.command import command_connection
+from redoubt.db.settings import SUPERUSER, DbSettings
 from redoubt.trace import (
     ApprovalEvent,
     Blocked,
@@ -903,6 +905,63 @@ def test_a_lost_connection_stops_the_rest(
     monkeypatch.setattr(review, "installed_kinds", lambda: kinds)
     assert main(["approve", str(first), str(second), "--as", "ann"]) == 1
     assert f"{second}: not tried" in capsys.readouterr().err
+
+
+def test_a_connection_lost_between_two_decisions_leaves_no_doubt(
+    cli: World, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first is saved and the others were not tried. Nothing may say it is unknown."""
+    first, second, third = cli.propose("One"), cli.propose("Two"), cli.propose("Three")
+
+    def then_cut(conn: Conn, *rest: Any) -> Outcome:
+        outcome = approve(conn, *rest)
+        with cli.settings.connect(SUPERUSER, autocommit=True) as other:
+            other.execute("select pg_terminate_backend(%s, 5000)", (conn.info.backend_pid,))
+        return outcome
+
+    monkeypatch.setattr(review, "approve", then_cut)
+    assert main(["approve", str(first), str(second), str(third), "--as", "ann"]) == 1
+    said = capsys.readouterr()
+    assert said.out.startswith(f"{first}: applied")
+    assert said.err.splitlines() == [
+        "error: the database connection was lost",
+        f"error: {second}: not tried",
+        f"error: {third}: not tried",
+    ]
+    assert [cli.status(p) for p in (first, second, third)] == ["applied", "pending", "pending"]
+    (error,) = [
+        e
+        for path in cli.traces.glob("*/*.jsonl")
+        for e in read_trace(path)
+        if isinstance(e, ErrorEvent)
+    ]
+    assert (error.where, error.message) == ("redoubt approve", "the database connection was lost")
+
+
+def test_a_refused_password_is_a_failed_connection(
+    cli: World, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("REDOUBT_APP_PASSWORD", "wrong-SECRET")
+    assert main(["proposals", "--as", "ann"]) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("error: could not connect to the database: ")
+    assert "password authentication failed" in err and "SECRET" not in err
+    (path,) = cli.traces.glob("*/*.jsonl")
+    assert "password" not in path.read_text()
+
+
+def test_a_commands_connection_commits_and_rolls_back(cli: World) -> None:
+    rename = "update account set name = %s where id = %s"
+    with command_connection("test", cli.traces, autocommit=False) as conn:
+        conn.execute(rename, ("Kept", cli.account))
+    assert conn.closed and cli.account_name() == "Kept"
+    with (
+        pytest.raises(KeyError),
+        command_connection("test", cli.traces, autocommit=False) as conn,
+    ):
+        conn.execute(rename, ("Lost", cli.account))
+        raise KeyError
+    assert conn.closed and cli.account_name() == "Kept"
 
 
 def test_only_a_trace_failure_is_reported_as_one(
