@@ -8,7 +8,7 @@ import json
 import os
 import socket
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
@@ -19,7 +19,7 @@ import psycopg
 import pytest
 from fakes import FakeProvider, answer, calls
 from fastapi.testclient import TestClient
-from household_finance.categorize import propose
+from household_finance.categorize import _suggest, propose, reject_suggestions  # pyright: ignore[reportPrivateUsage]
 from household_finance.importer import import_rows
 from household_finance.kinds import KINDS
 from household_finance.screens import SURFACE
@@ -36,11 +36,19 @@ from redoubt.api.guard import COOKIE, Guard, csrf_token, read_cookies
 from redoubt.api.promises import PRIVATE_DETAIL, start_of_today
 from redoubt.api.session import new_cookie, read_session
 from redoubt.api.static import StaticFile, load_static, script_hashes
-from redoubt.approvals import ProposalError, ProposalKind, create_proposal, list_decided
+from redoubt.approvals import (
+    Outcome,
+    ProposalError,
+    ProposalKind,
+    approve,
+    create_proposal,
+    list_decided,
+)
 from redoubt.ask import WEEK1_MEMBERSHIP, Caller, run_question, run_reading
 from redoubt.cli import main
 from redoubt.db.bootstrap import APP_ROLE
 from redoubt.db.settings import SUPERUSER, DbSettings
+from redoubt.query_isolation import QueryResult, QueryTimedOut, _fetch_capped  # pyright: ignore[reportPrivateUsage]
 from redoubt.reading import Reader, Reading, ReadingField
 from redoubt.signing import derive_key
 from redoubt.surface import SurfaceError
@@ -48,6 +56,7 @@ from redoubt.trace import (
     Blocked,
     ErrorEvent,
     ModelCall,
+    Notice,
     ProposalEvent,
     RouteEvent,
     RunEnd,
@@ -1305,8 +1314,272 @@ def test_a_database_lost_during_a_commit_is_not_called_undone(
     assert world.value("select count(*) from import_batch") == 2
     assert reply.status_code == 503
     assert "may or may not have been saved" in reply.json()["error"]
-    (error,) = errors(world)
-    assert "may or may not have been saved" in error.message
+    found = errors(world)  # one in the import's own trace, one in the server's log
+    assert len(found) == 2
+    assert all("may or may not have been saved" in error.message for error in found)
+
+
+# --- the database lost partway, inside work that has a trace of its own ---
+
+SAVING = "the database connection was lost, so this may or may not have been saved"
+DRIVER_WORDS = ("terminating connection", "server closed", "connection is closed", "Admin")
+
+
+def cut(world: World, conn: psycopg.Connection[TupleRow]) -> None:
+    """End this connection from outside. The harness's own roles aren't allowed to."""
+    with world.settings.connect(SUPERUSER, autocommit=True) as other:
+        # The number is how many ms to wait until it is really gone.
+        done = other.execute("select pg_terminate_backend(%s, 5000)", (conn.info.backend_pid,))
+        assert done.fetchone() == (True,)
+
+
+def cut_before(
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+    target: str,
+    real: Callable[..., Any],
+    call: int = 1,
+) -> None:
+    """Cut the connection just before the given call of `real`, whose first argument it is."""
+    seen = 0
+
+    def wrapped(conn: psycopg.Connection[TupleRow], *args: Any, **kwargs: Any) -> Any:
+        nonlocal seen
+        seen += 1
+        if seen == call:
+            cut(world, conn)
+        return real(conn, *args, **kwargs)
+
+    monkeypatch.setattr(target, wrapped)
+
+
+def own_errors(world: World) -> list[ErrorEvent]:
+    """The errors in the traces of the work itself, not in the server's own log."""
+    return [e for e in errors(world) if not e.where.startswith(("GET ", "POST "))]
+
+
+def assert_no_driver_words(world: World, reply: str) -> None:
+    traces = "".join(path.read_text() for path in world.traces.glob("*/*.jsonl"))
+    assert [w for w in DRIVER_WORDS if w in reply or w in traces] == []
+
+
+@pytest.mark.parametrize("lost_at", [1, 2, 3, 4])
+def test_a_question_lost_while_the_names_are_read_says_so(
+    world: World, owner: Browser, monkeypatch: pytest.MonkeyPatch, lost_at: int
+) -> None:
+    seen = 0
+
+    def counted(conn: psycopg.Connection[TupleRow], *args: Any) -> QueryResult:
+        nonlocal seen
+        seen += 1
+        if seen == lost_at:
+            cut(world, conn)
+        return _fetch_capped(conn, *args)
+
+    monkeypatch.setattr("redoubt.query_isolation._fetch_capped", counted)
+    reply = owner.post("/api/ask", {"question": "How much did I spend at NOSUCH in 2026?"}).json()
+    assert seen == lost_at  # the rest are not tried
+    assert "the database connection was lost" in reply["error"]
+    assert reply["missing"] == [] and reply["fields"] == [] and reply["sql"] is None
+    (error,) = own_errors(world)
+    assert (error.where, error.message) == ("reading", reply["error"])
+    (run,) = owner.http.get("/api/runs").json()["runs"]
+    assert run["stop_reason"] == "error"
+    assert promises(owner)["not_checked"] == 0
+    assert_no_driver_words(world, json.dumps(reply))
+
+
+@pytest.mark.parametrize(
+    ("target", "real", "path", "body", "where"),
+    [
+        ("household_finance.importer.import_rows", import_rows, "import", None, "import"),
+        (
+            "household_finance.categorize._suggest",
+            _suggest,
+            "queue/refresh",
+            {},
+            "look for category suggestions",
+        ),
+        (
+            "household_finance.screens.reject_suggestions",
+            reject_suggestions,
+            "queue/reject",
+            {"ids": [str(UUID(int=1))]},
+            "reject suggestions",
+        ),
+        (
+            "household_finance.categorize.create_proposal",
+            create_proposal,
+            "queue/decide",
+            {"items": [{"id": str(UUID(int=1)), "current": None, "choice": "Groceries"}]},
+            "propose a change",
+        ),
+        (
+            "redoubt.api.app.create_proposal",
+            create_proposal,
+            "forms/category",
+            {"values": {"names": "Groceries"}},
+            "propose a change",
+        ),
+    ],
+)
+def test_work_lost_partway_ends_its_own_trace(
+    world: World,
+    owner: Browser,
+    monkeypatch: pytest.MonkeyPatch,
+    target: str,
+    real: Callable[..., Any],
+    path: str,
+    body: dict[str, Any] | None,
+    where: str,
+) -> None:
+    cut_before(world, monkeypatch, target, real)
+    reply = owner.post(f"/api/{path}", IMPORT if body is None else body)
+    assert reply.status_code == 503 and SAVING in reply.json()["error"]
+    (error,) = own_errors(world)
+    assert (error.where, error.message) == (where, SAVING)
+    facts = promises(owner)
+    assert facts["not_checked"] == 0
+    assert facts["runs"]["by_route"].get("unknown", 0) == 0
+    assert_no_driver_words(world, reply.text)
+
+
+def test_a_job_lost_partway_is_listed_as_ended_in_an_error(
+    world: World, owner: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cut_before(world, monkeypatch, "household_finance.categorize._suggest", _suggest)
+    owner.post("/api/queue/refresh", {})
+    ends = [
+        event
+        for path in world.traces.glob("*/*.jsonl")
+        for event in read_trace(path)
+        if event.type == "run_end"
+    ]
+    assert [(end.stop_reason, end.error) for end in ends] == [("error", SAVING)]
+
+
+@pytest.mark.parametrize("lost_at", ["looking for a rule", "proposing the rule"])
+def test_a_correction_lost_after_the_category_is_saved(
+    world: World, owner: Browser, monkeypatch: pytest.MonkeyPatch, lost_at: str
+) -> None:
+    proposal = add_category(world, owner)
+    assert owner.post(f"/api/proposals/{proposal}/approve").status_code == 200
+    txn = world.value("select id from txn where category_id is null order by id limit 1")
+    if lost_at == "proposing the rule":
+        name = "household_finance.categorize.create_proposal"
+        cut_before(world, monkeypatch, name, create_proposal, call=2)
+    else:
+
+        def then_cut(conn: psycopg.Connection[TupleRow], *args: Any) -> Outcome:
+            outcome = approve(conn, *args)
+            cut(world, conn)
+            return outcome
+
+        monkeypatch.setattr("household_finance.categorize.approve", then_cut)
+    body = {"id": str(txn), "current": None, "choice": "Groceries"}
+    reply = owner.post("/api/queue/correct", body)
+    assert reply.status_code == 200
+    assert reply.json()["message"] == (
+        "applied, but it is not known whether a rule was proposed: the database connection was lost"
+    )
+    assert world.value(f"select category_id is not null from txn where id = '{txn}'")
+    (error,) = own_errors(world)
+    assert error.message.startswith("the database connection was lost")
+    assert promises(owner)["not_checked"] == 0
+    assert_no_driver_words(world, reply.text)
+
+
+def cut_at_commit(world: World, monkeypatch: pytest.MonkeyPatch, number: int = 1) -> None:
+    """Cut the connection as the given transaction, counted from now, is about to commit."""
+    real = psycopg.Transaction.__exit__
+    seen = 0
+
+    def wrapped(self: psycopg.Transaction, *error: Any) -> Any:
+        nonlocal seen
+        seen += 1
+        if seen == number:
+            cut(world, self.connection)
+        return real(self, *error)
+
+    monkeypatch.setattr(psycopg.Transaction, "__exit__", wrapped)
+
+
+def test_a_job_lost_at_its_commit_does_not_say_it_succeeded(
+    world: World, owner: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cut_at_commit(world, monkeypatch)
+    reply = owner.post("/api/queue/refresh", {})
+    assert reply.status_code == 503 and SAVING in reply.json()["error"]
+    (error,) = own_errors(world)
+    assert (error.where, error.message) == ("look for category suggestions", SAVING)
+    (run,) = [r for r in owner.http.get("/api/runs").json()["runs"] if "suggest" in r["input"]]
+    assert run["stop_reason"] == "error"
+    assert promises(owner)["not_checked"] == 0
+    assert_no_driver_words(world, reply.text)
+
+
+def test_a_decision_lost_at_its_commit_says_nobody_knows(
+    world: World, owner: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    proposal = add_category(world, owner)
+    cut_at_commit(world, monkeypatch, number=2)  # the first only looks the proposal up
+    reply = owner.post(f"/api/proposals/{proposal}/approve")
+    assert reply.status_code == 409 and "check whether" in reply.json()["error"]
+    (error,) = own_errors(world)
+    assert error.message == "outcome unknown: the database connection was lost"
+    assert_no_driver_words(world, reply.text)
+
+
+def fail_to_write(monkeypatch: pytest.MonkeyPatch, *types: type[Any]) -> None:
+    """The disk is full, but only for these events."""
+    real = TraceWriter.emit
+
+    def emit(self: TraceWriter, event_type: type[Any], **fields: Any) -> Any:
+        if event_type in types:
+            raise TraceError(28, "No space left on device")
+        return real(self, event_type, **fields)
+
+    monkeypatch.setattr(TraceWriter, "emit", emit)
+
+
+def test_a_lost_database_and_a_full_disk_still_do_not_say_nothing_was_done(
+    world: World, owner: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cut_at_commit(world, monkeypatch)
+    fail_to_write(monkeypatch, ErrorEvent, RunEnd)
+    reply = owner.post("/api/queue/refresh", {})
+    assert reply.status_code == 503 and SAVING in reply.json()["error"]
+
+
+@pytest.mark.parametrize(
+    ("path", "body", "event"), [("import", IMPORT, Notice), ("queue/refresh", {}, RunEnd)]
+)
+def test_work_that_was_saved_is_not_called_undone_when_its_trace_fails(
+    world: World,
+    owner: Browser,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    body: dict[str, Any],
+    event: type[Any],
+) -> None:
+    fail_to_write(monkeypatch, event)
+    before = world.value("select count(*) from import_batch")
+    reply = owner.post(f"/api/{path}", body)
+    assert reply.status_code == 500 and "the work itself was saved" in reply.json()["error"]
+    if path == "import":
+        assert world.value("select count(*) from import_batch") == before + 1
+
+
+def test_names_that_take_too_long_are_not_called_an_outage(
+    world: World, owner: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def slow(*_: Any) -> QueryResult:
+        raise QueryTimedOut("server_timeout")
+
+    monkeypatch.setattr("household_finance.spend.run_generated_sql", slow)
+    reply = owner.post("/api/ask", {"question": "How much did I spend in 2026?"}).json()
+    assert reply["error"].endswith("the database took too long. Try again.")
+    assert [e.message for e in own_errors(world)] == [reply["error"]]
 
 
 def test_a_database_that_never_answers_is_given_up_on(

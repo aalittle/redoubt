@@ -8,6 +8,7 @@ import argparse
 import sys
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -21,16 +22,19 @@ import redoubt
 from household_finance.kinds import KINDS, MatchKind, fold, matches
 from redoubt.approvals import Outcome, ProposalError, approve, create_proposal
 from redoubt.ask import WEEK1_SESSION, one_line, trace_dir
+from redoubt.db.errors import LOST_WHILE_SAVING, database_errors_traced, describe, is_lost
 from redoubt.db.settings import SettingsError, load_settings
 from redoubt.members import Member, MemberError, find_member
 from redoubt.trace import (
     Blocked,
+    ErrorEvent,
     Notice,
     RouteEvent,
     RunEnd,
     RunStart,
     TraceError,
     TraceWriter,
+    already_saved,
     trace_path,
 )
 
@@ -82,6 +86,60 @@ def first_match(description: str, rules: Sequence[Rule]) -> Rule | None:
     return next((r for r in rules if matches(description, r.pattern, r.match)), None)
 
 
+def _suggest(conn: Connection, job_id: UUID, trace: TraceWriter) -> JobResult:
+    """The job's one transaction. What it decided is traced before the commit, so a job that can't
+    be traced is undone."""
+    with conn.transaction():
+        # One job at a time, or two could each leave a suggestion for the same transaction.
+        conn.execute("lock table category_suggestion in share row exclusive mode")
+        conn.execute("delete from category_suggestion where status = 'pending'")
+        rules = [
+            Rule(*row)
+            for row in conn.execute(
+                "select id, pattern, match_kind, category_id from rule order by priority, id"
+            ).fetchall()
+        ]
+        # A paired transfer is not spending, so it needs no category.
+        rows = conn.execute(
+            "select id, norm_description from txn where category_id is null"
+            " and superseded_by is null and transfer_pair_id is null"
+        ).fetchall()
+        # A rejected suggestion must not come back every time the job runs.
+        refused = {
+            (row[0], row[1])
+            for row in conn.execute(
+                "select txn_id, rule_id from category_suggestion where status = 'rejected'"
+            ).fetchall()
+        }
+        used: Counter[int] = Counter()
+        rejected = 0
+        for txn_id, description in rows:
+            open_rules = [r for r in rules if (txn_id, r.id) not in refused]
+            rule = first_match(description, open_rules)
+            if rule is None:
+                rejected += first_match(description, rules) is not None
+                continue
+            used[rule.id] += 1
+            conn.execute(
+                "insert into category_suggestion"
+                " (txn_id, job_id, category_id, source, rule_id, confidence)"
+                " values (%s, %s, %s, 'rule', %s, 1.0)",
+                (txn_id, job_id, rule.category_id, rule.id),
+            )
+        suggested = sum(used.values())
+        unmatched = len(rows) - suggested - rejected
+        for rule_id, count in sorted(used.items()):
+            reason = f"rule_match:rule_{rule_id} ({count} transactions)"
+            trace.emit(RouteEvent, route="rules", provider="rules", reason=reason)
+        if unmatched:
+            reason = f"no_rule_match ({unmatched} transactions)"
+            trace.emit(RouteEvent, route="rules", provider="rules", reason=reason)
+        if rejected:
+            reason = f"rejected_before ({rejected} transactions)"
+            trace.emit(RouteEvent, route="rules", provider="rules", reason=reason)
+    return JobResult(job_id, suggested, unmatched, rejected)
+
+
 def run_job(conn: Connection, member: Member, trace_root: Path, surface: str = "cli") -> JobResult:
     """Suggest a category for every shown transaction that has none. Safe to repeat: suggestions
     still waiting from an earlier job are replaced, and decided ones are kept."""
@@ -102,57 +160,12 @@ def run_job(conn: Connection, member: Member, trace_root: Path, surface: str = "
             harness_version=redoubt.__version__,
             eval_mode=False,
         )
-        with conn.transaction():
-            # One job at a time, or two could each leave a suggestion for the same transaction.
-            conn.execute("lock table category_suggestion in share row exclusive mode")
-            conn.execute("delete from category_suggestion where status = 'pending'")
-            rules = [
-                Rule(*row)
-                for row in conn.execute(
-                    "select id, pattern, match_kind, category_id from rule order by priority, id"
-                ).fetchall()
-            ]
-            # A paired transfer is not spending, so it needs no category.
-            rows = conn.execute(
-                "select id, norm_description from txn where category_id is null"
-                " and superseded_by is null and transfer_pair_id is null"
-            ).fetchall()
-            # A rejected suggestion must not come back every time the job runs.
-            refused = {
-                (row[0], row[1])
-                for row in conn.execute(
-                    "select txn_id, rule_id from category_suggestion where status = 'rejected'"
-                ).fetchall()
-            }
-            used: Counter[int] = Counter()
-            rejected = 0
-            for txn_id, description in rows:
-                open_rules = [r for r in rules if (txn_id, r.id) not in refused]
-                rule = first_match(description, open_rules)
-                if rule is None:
-                    rejected += first_match(description, rules) is not None
-                    continue
-                used[rule.id] += 1
-                conn.execute(
-                    "insert into category_suggestion"
-                    " (txn_id, job_id, category_id, source, rule_id, confidence)"
-                    " values (%s, %s, %s, 'rule', %s, 1.0)",
-                    (txn_id, job_id, rule.category_id, rule.id),
-                )
-            suggested = sum(used.values())
-            unmatched = len(rows) - suggested - rejected
-            for rule_id, count in sorted(used.items()):
-                reason = f"rule_match:rule_{rule_id} ({count} transactions)"
-                trace.emit(RouteEvent, route="rules", provider="rules", reason=reason)
-            if unmatched:
-                reason = f"no_rule_match ({unmatched} transactions)"
-                trace.emit(RouteEvent, route="rules", provider="rules", reason=reason)
-            if rejected:
-                reason = f"rejected_before ({rejected} transactions)"
-                trace.emit(RouteEvent, route="rules", provider="rules", reason=reason)
+
+        def ended(stop_reason: str, error: str | None = None) -> None:
             trace.emit(
                 RunEnd,
-                stop_reason="suggested",
+                stop_reason=stop_reason,
+                error=error,
                 answer=None,
                 steps=0,
                 tool_calls=0,
@@ -160,7 +173,18 @@ def run_job(conn: Connection, member: Member, trace_root: Path, surface: str = "
                 tokens_out=0,
                 latency_ms=int((datetime.now(UTC) - started).total_seconds() * 1000),
             )
-    return JobResult(job_id, suggested, unmatched, rejected)
+
+        try:
+            with database_errors_traced(trace, "look for category suggestions"):
+                result = _suggest(conn, job_id, trace)
+        except psycopg.Error as error:
+            with suppress(TraceError):  # the database error is the one to report
+                ended("error", LOST_WHILE_SAVING if is_lost(error) else describe(error))
+            raise
+        # Only now: the commit itself can fail, and a trace has one end.
+        with already_saved():
+            ended("suggested")
+        return result
 
 
 def pending_suggestions(conn: Connection) -> list[Suggestion]:
@@ -198,7 +222,10 @@ def propose(
     """A proposal from a person's command, with a small trace of its own."""
     trace_id = uuid4()
     path = trace_path(trace_root, trace_id, datetime.now(UTC).date())
-    with TraceWriter(path, trace_id) as trace:
+    with (
+        TraceWriter(path, trace_id) as trace,
+        database_errors_traced(trace, "propose a change"),
+    ):
         return create_proposal(
             conn,
             KINDS,
@@ -247,6 +274,25 @@ def current_category(conn: Connection, txn: UUID) -> str | None:
     return None if row is None else str(row[0])
 
 
+NO_RULE = "no rule was proposed"
+
+
+def _has_exact_rule(conn: Connection, trace_root: Path, pattern: str) -> bool:
+    try:
+        found = conn.execute(
+            "select 1 from rule where pattern = %s and match_kind = 'exact'", (pattern,)
+        ).fetchone()
+    except psycopg.Error as error:
+        # Nothing has a trace open at this point, and `correct` doesn't let the error go further.
+        trace_id = uuid4()
+        path = trace_path(trace_root, trace_id, datetime.now(UTC).date())
+        with TraceWriter(path, trace_id) as trace:
+            where = "look for a rule like this one"
+            trace.emit(ErrorEvent, where=where, message=describe(error), recoverable=True)
+        raise
+    return found is not None
+
+
 def correct(
     conn: Connection,
     member: Member,
@@ -270,18 +316,18 @@ def correct(
     try:
         payload = {"pattern": row[0], "match": "exact", "category": category, "priority": 50}
         pattern = fold(str(row[0]))
-        known = conn.execute(
-            "select 1 from rule where pattern = %s and match_kind = 'exact'", (pattern,)
-        ).fetchone()
-        if known is not None or len(pattern) < 3:
+        if len(pattern) < 3 or _has_exact_rule(conn, trace_root, pattern):
             return outcome, None
         why = "one transaction with this exact description was categorized by hand"
         rule = propose(conn, member, trace_root, "add_rule", payload, why, "correct", 1)
-    except (ProposalError, TraceError, psycopg.Error) as error:
+    except psycopg.Error as error:
+        # The database's own words stay out. And if it went during the commit, there is a rule.
+        unsure = "it is not known whether a rule was proposed" if is_lost(error) else NO_RULE
+        why_not = f"{unsure}: {describe(error)}"
+        return replace(outcome, message=f"{outcome.message}, but {why_not}"), None
+    except (ProposalError, TraceError) as error:
         what = "its trace can't be written" if isinstance(error, TraceError) else str(error)
-        return replace(
-            outcome, message=f"{outcome.message}, but no rule was proposed: {what}"
-        ), None
+        return replace(outcome, message=f"{outcome.message}, but {NO_RULE}: {what}"), None
     return outcome, rule
 
 
@@ -293,7 +339,11 @@ def reject_suggestions(
         raise _refused(member, trace_root, "only an owner may reject suggestions")
     trace_id = uuid4()
     path = trace_path(trace_root, trace_id, datetime.now(UTC).date())
-    with TraceWriter(path, trace_id) as trace, conn.transaction():
+    with (
+        TraceWriter(path, trace_id) as trace,
+        database_errors_traced(trace, "reject suggestions"),
+        conn.transaction(),
+    ):
         rows = conn.execute(
             "update category_suggestion set status = 'rejected', decided_by = %s,"
             " decided_at = now() where status = 'pending' and txn_id = any(%s) returning id",

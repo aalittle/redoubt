@@ -22,7 +22,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Literal, get_args
 
-from redoubt.reading import CorrectionError, Reading, ReadingField, Source
+from redoubt.reading import CorrectionError, Reading, ReadingField, ReadingUnavailable, Source
 from redoubt.tools import ToolResult
 
 Kind = Literal[
@@ -1250,8 +1250,15 @@ def show_fields(reading: FinanceReading, vocab: Vocabulary) -> tuple[ReadingFiel
 class FinanceReader:
     """The finance pack's reader: the harness's `Reader` protocol."""
 
-    def __init__(self, vocab: Vocabulary, today: date, run: Callable[[str], ToolResult]) -> None:
+    def __init__(
+        self,
+        vocab: Vocabulary,
+        today: date,
+        run: Callable[[str], ToolResult],
+        unavailable: str | None = None,  # why the vocabulary could not be read
+    ) -> None:
         self.vocab = vocab
+        self.unavailable = unavailable
         self.today = today
         self._run = run
 
@@ -1264,6 +1271,9 @@ class FinanceReader:
         )
 
     def read(self, question: str, corrections: Mapping[str, str]) -> Reading:
+        # Without the names, "found no category, merchant or account" would blame the question.
+        if self.unavailable is not None:
+            raise ReadingUnavailable(self.unavailable)
         reading = self.structured(question, corrections)
         sql, missing = build_sql(reading, self.vocab)
         return Reading(fields=show_fields(reading, self.vocab), sql=sql, missing=tuple(missing))
