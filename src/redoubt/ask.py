@@ -113,6 +113,7 @@ def run_question(
     api: ModelProvider | None = None,
     use_api: bool = False,
     data: dict[str, Any] | None = None,
+    eval_mode: bool = False,
 ) -> tuple[RunResult, Path]:
     """Let the agent's model answer, as this member. `conn` is for tokens and proposals. The
     model's SQL never runs on it. `provider` is the local model. `api` is the cloud one, and
@@ -147,6 +148,7 @@ def run_question(
             router=router,
             memory=memory,
             data=data,
+            eval_mode=eval_mode,
             begin=lambda: access.begin(path),
             store=access.store,
             end=access.end,
@@ -183,6 +185,7 @@ def run_reading(
     *,
     caller: Caller,
     corrects: UUID | None = None,
+    eval_mode: bool = False,
 ) -> tuple[ReadingResult, Path]:
     """Read the question, then run the SQL built from the reading, as the pack's read role.
 
@@ -207,7 +210,7 @@ def run_reading(
                 pack=agent.pack,
                 user_input=question,
                 harness_version=redoubt.__version__,
-                eval_mode=False,
+                eval_mode=eval_mode,
                 corrects=corrects,
             )
             trace.emit(RouteEvent, route="rules", provider="reader", reason="agent has a reader")

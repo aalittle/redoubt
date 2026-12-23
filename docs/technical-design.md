@@ -985,7 +985,7 @@ Why budget a local model at all? It costs nothing in money but it does cost time
 
 ## 11a. Evals
 
-`redoubt evals` runs every suite and prints one table. Decided Nov 1:
+`redoubt evals` runs every suite and prints one table (`src/redoubt/evals.py`; the suites are the pack's, in `examples/household_finance/evals/`). [evals.md](evals.md) has the results. The scoring rules are in `scoring.py`. The table below was decided on Nov 1; PRD metric 2 has since replaced its first row, and the runs at normal temperature apply only if a model takes part in reading.
 
 | Suite | Metric | How it runs |
 |---|---|---|
