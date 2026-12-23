@@ -43,6 +43,9 @@ Connection = psycopg.Connection[TupleRow]
 Decision = Literal["approved", "rejected"]
 
 
+STILL_PENDING = " Nothing was changed; the proposal is still pending."
+
+
 class ProposalError(Exception):
     """The proposal was not created. The message is safe to show. `traced` is safe for a trace:
     the message can quote the payload, which may be a member's own data."""
@@ -72,6 +75,10 @@ class _ApplyFailed(Exception):
 
 class ApplyError(Exception):
     """An apply function can't do what the payload says. The message is shown to the person."""
+
+
+class NotNow(ApplyError):
+    """It can't be done yet, but the person can change that. The proposal stays pending."""
 
 
 @dataclass(frozen=True)
@@ -647,7 +654,9 @@ def _record_failure(
         )
     # OperationalError covers deadlocks, lock timeouts and cancelled queries: trouble with the
     # server at that moment, not with the change.
-    final = isinstance(exc, _ApplyFailed) and not isinstance(cause, psycopg.OperationalError)
+    final = isinstance(exc, _ApplyFailed) and not isinstance(
+        cause, (psycopg.OperationalError, NotNow)
+    )
     if isinstance(exc, _ApplyFailed) and isinstance(cause, ApplyError):
         # The pack or the harness said no. That is a refusal, not a fault.
         why = str(cause) if household else "the change can't be applied"
@@ -657,7 +666,7 @@ def _record_failure(
         trace.emit(ErrorEvent, where=where, message=detail, recoverable=not final)
     why = str(cause) if isinstance(cause, ApplyError) else f"internal error: {type(cause).__name__}"
     if not final:
-        return Outcome("failed", f"{why}. Nothing was changed; the proposal is still pending.")
+        return Outcome("failed", f"{why}.{STILL_PENDING}")
     trace.emit(
         ApprovalEvent,
         proposal_id=proposal_id,

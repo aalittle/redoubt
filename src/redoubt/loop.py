@@ -296,10 +296,6 @@ class _Run:
     def emit_tool_call(self, call: ToolCall) -> AnyTool | None:
         tool = self.tools.get(call.function.name)
         self.result.tool_calls += 1
-        if tool is not None and tool.sensitive:
-            self.private_seen = True
-            arguments = _parse_arguments(call.function.arguments)
-            self.trace.private.add(call.function.arguments if arguments is None else arguments)
         self.trace.emit(
             ToolCallEvent,
             call_id=call.id,
@@ -501,7 +497,8 @@ class _Run:
             self.trace.emit(
                 ErrorEvent,
                 where="model_output",
-                message=f"{exc.reason}: {exc.detail}",
+                # The detail can quote the reply, which may hold private text in any words.
+                message=exc.reason if self.has_sensitive else f"{exc.reason}: {exc.detail}",
                 recoverable=self.malformed < 1,
                 raw=None if self.has_sensitive else exc.raw[:RAW_OUTPUT_LIMIT],
             )
@@ -534,6 +531,13 @@ class _Run:
         return reply
 
     def run_calls(self, calls: list[ToolCall], messages: list[Message]) -> None:
+        # Before any of them is traced: an earlier call may quote what a later one is given.
+        for call in calls:
+            tool = self.tools.get(call.function.name)
+            if tool is not None and tool.sensitive:
+                self.private_seen = True
+                arguments = _parse_arguments(call.function.arguments)
+                self.trace.private.add(call.function.arguments if arguments is None else arguments)
         for index, call in enumerate(calls):
             self.check_time()
             messages.append(self.handle_call(call))

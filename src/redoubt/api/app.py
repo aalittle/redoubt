@@ -478,7 +478,7 @@ def create_app(services: Services) -> Guard:
                 name = next((e.type for e in own.list() if e.id == entry), None)
                 if name is None:
                     raise MemoryUnavailable("there is no such memory, or that is done already")
-                own.unshare(entry, services.memory.readers[name])
+                own.unshare(entry, services.memory.agent_for(name, private=True) or "")
         return {"status": "done"}
 
     # --- asking, and traces ---
