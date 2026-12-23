@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { get, post, type Outcome, type Pack, type Proposal, type Queue, type QueueItem } from "./api";
-import { asText, Fields, filled, Heading, Message, plural, useAction, when } from "./shared";
+import { asText, Fields, filled, Heading, Message, plural, sentence, useAction, when } from "./shared";
+import type { Target } from "./Talk";
 
 type Group = { key: string; label: string; suggested: string | null; items: QueueItem[] };
 
@@ -27,7 +28,17 @@ const stored = (payload: Proposal["payload"]): [string, string][] =>
 const choices = (items: QueueItem[], choice: (item: QueueItem) => string) =>
   items.map((item) => ({ id: item.id, current: item.current, choice: choice(item) }));
 
-export function Review({ pack, owner, onChanged }: { pack: Pack; owner: boolean; onChanged: () => void }) {
+export function Review({
+  pack,
+  owner,
+  onChanged,
+  onSteps,
+}: {
+  pack: Pack;
+  owner: boolean;
+  onChanged: () => void;
+  onSteps: (open: Target) => void;
+}) {
   const [proposals, setProposals] = useState<Proposal[]>([]);
   const [queue, setQueue] = useState<Queue>({ items: [], choices: [] });
   const [shown, setShown] = useState(PAGE);
@@ -152,6 +163,7 @@ export function Review({ pack, owner, onChanged }: { pack: Pack; owner: boolean;
                   {action === "approve" ? "Approve" : "Reject"}
                 </button>
               ))}
+              <button onClick={() => onSteps({ id: proposal.id, change: sentence(proposal.kind) })}>Show the steps</button>
             </div>
           </article>
         ))}

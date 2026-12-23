@@ -67,8 +67,11 @@ def report(
                 continue
             if not isinstance(events[-1], RunEnd):  # still going, or its end was lost
                 not_checked += 1
-            if events[-1].ts >= since:  # it may have started before midnight
-                routes[_route(events)] += 1
+            route = _route(events)
+            # The promise is about questions. A job counts only if it used a model, or can't say.
+            beside_the_point = start.kind == "job" and route in ("rules", "none")
+            if events[-1].ts >= since and not beside_the_point:  # it may have begun before midnight
+                routes[route] += 1
         for event in events:
             if not isinstance(event, Blocked) or event.ts < since:
                 continue

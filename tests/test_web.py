@@ -10,7 +10,7 @@ import socket
 import time
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta, tzinfo
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -477,7 +477,7 @@ def test_a_busy_household_does_not_hide_a_members_runs(
     for n in range(5):
         add_category(world, owner, f"C{n}")
     monkeypatch.setattr("redoubt.api.runs.LISTED", 1)
-    assert [r["id"] for r in owner.http.get("/api/runs").json()["runs"]] == [run]
+    assert [r["id"] for r in questions(owner)] == [run]
 
 
 def test_the_list_of_runs_says_what_was_corrected(world: World, owner: Browser) -> None:
@@ -486,8 +486,175 @@ def test_the_list_of_runs_says_what_was_corrected(world: World, owner: Browser) 
     asked = {"question": "total for 2026?"}
     owner.post("/api/ask", asked)
     owner.post("/api/ask", {**asked, "corrections": {"months": "2026-09"}})
+    assert [run["corrections"] for run in questions(owner)] == [{"months": "2026-09"}, {}]
+
+
+def section_types(browser: Browser, id: str) -> list[tuple[str, list[str]]]:
+    reply = browser.http.get(f"/api/runs/{id}")
+    assert reply.status_code == 200, reply.text
+    return [(s["title"], [e["type"] for e in s["events"]]) for s in reply.json()["sections"]]
+
+
+def test_a_change_shows_who_asked_for_it_and_then_each_decision(
+    world: World, owner: Browser
+) -> None:
+    proposal = add_category(world, owner)
+    add_category(world, owner, "Another")  # its trace must not be the one that is found
+    assert section_types(owner, proposal) == [("Change proposed", ["proposal"])]
+    owner.become(world.add_viewer())
+    assert owner.post(f"/api/proposals/{proposal}/approve").status_code == 403
+    owner.become(str(world.owner()))
+    owner.post(f"/api/proposals/{proposal}/approve")
+    steps = section_types(owner, proposal)
+    assert [title for title, _ in steps] == ["Change proposed", *["Decision on a proposal"] * 2]
+    assert [types for _, types in steps] == [["proposal"], ["blocked"], ["approval"]]
+    first = owner.http.get(f"/api/runs/{proposal}").json()["sections"][0]["events"][0]
+    assert first["proposal_id"] == proposal and first["payload"] == {"names": ["Groceries"]}
+
+
+def test_a_change_whose_first_step_is_gone_says_so(world: World, owner: Browser) -> None:
+    proposal = add_category(world, owner)
+    (path,) = [p for p in world.traces.glob("*/*.jsonl") if proposal in p.read_text()]
+    path.unlink()
+    assert section_types(owner, proposal) == [("Change proposed", [])]  # the page says "can't read"
+
+
+def test_a_change_made_in_someone_elses_run_does_not_show_that_run(
+    world: World, owner: Browser
+) -> None:
+    """Not possible yet: no run may propose. When one can, its question is still its member's."""
+    proposal = add_category(world, owner)
+    (path,) = [p for p in world.traces.glob("*/*.jsonl") if proposal in p.read_text()]
+    (event,) = read_trace(path)
+    assert isinstance(event, ProposalEvent)
+    path.unlink()
+    fields = event.model_dump(include={"proposal_id", "kind", "payload", "reason"})
+    write_run(world, UUID(world.add_viewer()), (ProposalEvent, fields), END)
+    assert section_types(owner, proposal) == [("Change proposed", [])]
+
+
+def test_a_private_change_can_be_opened_only_by_its_member(world: World, owner: Browser) -> None:
+    viewer = UUID(world.add_viewer())
+    path = trace_path(world.traces, uuid4(), datetime.now(UTC).date())
+    with TraceWriter(path, uuid4()) as trace:
+        note = create_proposal(
+            world.conn,
+            world.services.kinds,
+            trace,
+            kind="own_note",
+            payload={"text": "x"},
+            reason="r",
+            proposed_by=viewer,
+            source="test",
+        )
+    assert owner.http.get(f"/api/runs/{note}").status_code == 404
+    owner.become(str(viewer))
+    assert section_types(owner, str(note)) == [("Change proposed", ["proposal"])]
+
+
+def test_an_import_can_be_opened_by_whoever_made_it(world: World, owner: Browser) -> None:
+    second = world.value(
+        "with u as (insert into app_user (display_name) values ('bo') returning id)"
+        " insert into membership (household_id, user_id, role)"
+        " select h.id, u.id, 'owner' from u, household h returning id"
+    )
+    owner.become(str(second))
+    assert owner.post("/api/import", IMPORT).status_code == 200
+    bad = {**IMPORT, "data": base64.b64encode(b"SECRET").decode()}
+    assert owner.post("/api/import", bad).status_code == 400
+    refused, done, first = owner.http.get("/api/runs").json()["runs"]
+    assert (done["kind"], done["surface"], done["stop_reason"]) == ("job", "web", "imported")
+    assert refused["stop_reason"] == "refused"
+    # The household's first import was made before anyone existed, so any owner may open it.
+    assert first["stop_reason"] == "imported"
+    assert section_types(owner, done["id"]) == [("Run", ["run_start", "notice", "run_end"])]
+    assert section_types(owner, refused["id"]) == [("Run", ["run_start", "blocked", "run_end"])]
+    assert "SECRET" not in owner.http.get(f"/api/runs/{refused['id']}").text
+    (block,) = promises(owner)["blocks"]["items"]
+    assert block["run_id"] == refused["id"]
+
+    for other in (str(world.owner()), world.add_viewer()):
+        owner.become(other)
+        assert owner.http.get(f"/api/runs/{done['id']}").status_code == 404
+        listed = {run["id"] for run in owner.http.get("/api/runs").json()["runs"]}
+        assert listed.isdisjoint({done["id"], refused["id"]})
+    assert owner.http.get(f"/api/runs/{first['id']}").status_code == 404  # the viewer, still
+
+
+def test_a_correction_names_the_run_it_corrects(world: World, owner: Browser) -> None:
+    asked = {"question": "How much did I spend in 2026?"}
+    first = owner.post("/api/ask", asked).json()["run_id"]
+    fixes = {"corrections": {"kind": "count"}, "corrects": first}
+    second = owner.post("/api/ask", {**asked, **fixes}).json()["run_id"]
+    refused = {"corrections": {"nope": "1"}, "corrects": second}
+    third = owner.post("/api/ask", {**asked, **refused}).json()["run_id"]
+    links = {run["id"]: run["corrects"] for run in questions(owner)}
+    assert links == {first: None, second: first, third: second}
+
+
+def test_a_correction_cannot_name_a_run_that_is_not_yours(world: World, owner: Browser) -> None:
+    """And it can't be used to find out whether a run exists."""
+    asked = {"question": "How much did I spend in 2026?"}
+    mine = owner.post("/api/ask", asked).json()["run_id"]
+    proposal = add_category(world, owner)  # has a trace, but is no run
+    owner.become(world.add_viewer())
+    me = owner.http.get("/api/session").json()["member"]["id"]
+    job = write_run(world, UUID(me), END, kind="job").stem  # theirs, but it is no question
+    replies = [
+        owner.post("/api/ask", {**asked, "corrects": id})
+        for id in (mine, str(uuid4()), proposal, job)
+    ]
+    assert {reply.status_code for reply in replies} == {404}
+    assert len({reply.text for reply in replies}) == 1
+    assert questions(owner) == []  # nothing was asked
+
+
+def test_an_import_that_fails_in_an_unexpected_way_ends_with_a_record(
+    world: World, owner: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_: Any) -> None:
+        raise ValueError("SECRET row")
+
+    monkeypatch.setattr("household_finance.importer._import_data", broken)
+    assert owner.post("/api/import", IMPORT).status_code == 500
+    run = owner.http.get("/api/runs").json()["runs"][0]
+    assert (run["kind"], run["stop_reason"]) == ("job", "error")
+    ((_, types),) = section_types(owner, run["id"])
+    assert types == ["run_start", "error", "run_end"]
+    assert "SECRET" not in owner.http.get(f"/api/runs/{run['id']}").text
+
+
+def test_a_proposing_step_from_just_before_midnight_is_found(world: World, owner: Browser) -> None:
+    """The file is opened before the proposal is stored, so its folder can be the day before."""
+    proposal = add_category(world, owner)
+    (path,) = [p for p in world.traces.glob("*/*.jsonl") if proposal in p.read_text()]
+    before = date.fromisoformat(path.parent.name) - timedelta(days=1)
+    (world.traces / before.isoformat()).mkdir()
+    path.rename(world.traces / before.isoformat() / path.name)
+    assert section_types(owner, proposal) == [("Change proposed", ["proposal"])]
+
+
+def test_jobs_do_not_push_questions_out_of_the_list(
+    world: World, owner: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("redoubt.api.runs.LISTED", 2)
+    question = write_run(world, world.owner(), END).stem
+    for _ in range(3):
+        write_run(world, world.owner(), END, kind="job")
     listed = owner.http.get("/api/runs").json()["runs"]
-    assert [run["corrections"] for run in listed] == [{"months": "2026-09"}, {}]
+    assert [run["kind"] for run in listed].count("job") == 2
+    assert question in {run["id"] for run in listed}
+
+
+def test_a_job_counts_for_the_cloud_promise_only_if_it_used_a_model(
+    world: World, owner: Browser
+) -> None:
+    owner.post("/api/queue/refresh", {})
+    assert promises(owner)["runs"] == {"total": 0, "by_route": {}}
+    cloud = (RouteEvent, dict(route="api", provider="p", reason="r"))
+    write_run(world, world.owner(), cloud, END, kind="job")
+    write_run(world, world.owner(), kind="job")  # never ended, so nobody knows
+    assert promises(owner)["runs"]["by_route"] == {"api": 1, "unknown": 1}
 
 
 def test_a_demoted_owner_is_a_viewer_at_once(world: World, owner: Browser) -> None:
@@ -699,7 +866,8 @@ def test_import_categorize_approve_ask_and_inspect(world: World, owner: Browser)
     (section,) = owner.http.get(f"/api/runs/{answer['run_id']}").json()["sections"]
     assert section["events"][0]["type"] == "run_start"
     assert section["events"][0]["surface"] == "web"
-    (decision,) = owner.http.get(f"/api/runs/{proposal}").json()["sections"]
+    (proposing, decision) = owner.http.get(f"/api/runs/{proposal}").json()["sections"]
+    assert [e["type"] for e in proposing["events"]] == ["proposal"]
     assert decision["events"][0]["applied"] is True
 
 
@@ -855,17 +1023,27 @@ def test_the_page_accepts_the_servers_real_answer(world: World, owner: Browser) 
     assert facts["member"] == str(world.owner())
 
 
+def questions(browser: Browser) -> list[dict[str, Any]]:
+    """The runs that are questions. The import that set the household up is a run too."""
+    return [r for r in browser.http.get("/api/runs").json()["runs"] if r["kind"] == "question"]
+
+
 def details(browser: Browser) -> list[str]:
     return [item["detail"] for item in promises(browser)["blocks"]["items"]]
 
 
-def write_run(world: World, member: UUID, *events: tuple[type[Any], dict[str, Any]]) -> Path:
+def write_run(
+    world: World,
+    member: UUID,
+    *events: tuple[type[Any], dict[str, Any]],
+    kind: str = "question",
+) -> Path:
     """A run's trace, written by the real writer."""
     run_id = uuid4()
     path = trace_path(world.traces, run_id, datetime.now(UTC).date())
     with TraceWriter(path, run_id) as trace:
         who = {"session_id": uuid4(), "membership_id": member, "role": "owner"}
-        about = {"surface": "web", "agent": "a", "pack": "p", "user_input": "q"}
+        about = {"surface": "web", "agent": "a", "pack": "p", "user_input": "q", "kind": kind}
         trace.emit(RunStart, **who, **about, harness_version="0", eval_mode=False)
         for event_type, fields in events:
             trace.emit(event_type, **fields)
@@ -1400,7 +1578,7 @@ def test_a_question_lost_while_the_names_are_read_says_so(
     assert reply["missing"] == [] and reply["fields"] == [] and reply["sql"] is None
     (error,) = own_errors(world)
     assert (error.where, error.message) == ("reading", reply["error"])
-    (run,) = owner.http.get("/api/runs").json()["runs"]
+    (run,) = questions(owner)
     assert run["stop_reason"] == "error"
     assert promises(owner)["not_checked"] == 0
     assert_no_driver_words(world, json.dumps(reply))
@@ -1472,7 +1650,7 @@ def test_a_job_lost_partway_is_listed_as_ended_in_an_error(
         for event in read_trace(path)
         if event.type == "run_end"
     ]
-    assert [(end.stop_reason, end.error) for end in ends] == [("error", SAVING)]
+    assert [(end.stop_reason, end.error) for end in ends if end.error] == [("error", SAVING)]
 
 
 @pytest.mark.parametrize("lost_at", ["looking for a rule", "proposing the rule"])
@@ -1569,7 +1747,8 @@ def test_a_lost_database_and_a_full_disk_still_do_not_say_nothing_was_done(
 
 
 @pytest.mark.parametrize(
-    ("path", "body", "event"), [("import", IMPORT, Notice), ("queue/refresh", {}, RunEnd)]
+    ("path", "body", "event"),
+    [("import", IMPORT, Notice), ("import", IMPORT, RunEnd), ("queue/refresh", {}, RunEnd)],
 )
 def test_work_that_was_saved_is_not_called_undone_when_its_trace_fails(
     world: World,

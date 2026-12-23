@@ -31,7 +31,7 @@ The numbers also cross members. A refused attempt can concern another member's p
 - An approved change that can't be applied counts, whatever the reason, even a category name with a typo: a person said yes and the harness did not do it.
 - Not recorded as blocked: opening a run that is not yours, which looks the same as one that doesn't exist, and `redoubt demo-load` into a database that already has data.
 - A tool the model asks for by a name that doesn't exist, and arguments of the wrong shape, are counted as mistakes, not blocks.
-- An import run from the terminal does not say who ran it, so its refusal is shown to every member with no name.
+- An import run from the terminal does not say who ran it, so its refusal is shown with no name. (Changed by ADR 0018: only an owner sees it.)
 - An import writes without an approval, because a person runs it. It is counted apart, as `changes.imports`.
 - While a run is going, the page can't confirm. It can again once the run ends.
 - A run from the terminal does not record who asked, so only an owner sees it counted (#76).

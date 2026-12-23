@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Failed, getQuietly, listeners, type News } from "./api";
 import { CANT, factsFrom, judge, NAMES, type Facts, type Name, type Verdict } from "./promises";
-import { Info, plural, when } from "./shared";
+import { Info, plural, sentence, when } from "./shared";
+import type { Target } from "./Talk";
 
 const SAID: Record<Name, { long: string; short: string }> = {
   approval: { long: "No category or rule changes without approval", short: "Approval" },
@@ -34,7 +35,7 @@ export function Strip({
   member: string | null;
   idle: string | null;
   looks: number;
-  onRun: (id: string, at: string) => void;
+  onRun: (open: Target) => void;
   onReview: () => void;
   onLost: () => void;
 }) {
@@ -200,10 +201,10 @@ export function Strip({
                 checking={checking}
                 at={at}
                 onReview={onReview}
-                onRun={(id, when) => {
+                onRun={(target) => {
                   // On a narrow screen the proof would cover the steps it leads to.
                   if (window.matchMedia("(max-width: 899px)").matches) setOpen(null);
-                  onRun(id, when);
+                  onRun(target);
                 }}
               />
             ) : (
@@ -244,7 +245,7 @@ function Proof({
   verdict: Verdict;
   checking: boolean;
   at: Date | null;
-  onRun: (id: string, at: string) => void;
+  onRun: (open: Target) => void;
   onReview: () => void;
 }) {
   const { changes, runs, blocks } = facts;
@@ -279,6 +280,9 @@ function Proof({
                   </span>
                 </div>
                 <span>{plural(item.changes, "row")} written</span>
+                <button className="small" onClick={() => onRun({ id: item.id, change: sentence(item.kind) })}>
+                  Show the steps
+                </button>
               </li>
             ))}
             {changes.waiting + changes.decided_total === 0 && <li>No change is waiting, and none was decided today.</li>}
@@ -292,10 +296,10 @@ function Proof({
             {Object.entries(runs.by_route).map(([route, count]) => (
               <li key={route}>
                 <strong>{ROUTES[route] ?? route}</strong>
-                <span>{plural(count, "run")}</span>
+                <span>{plural(count, "question")}</span>
               </li>
             ))}
-            {runs.total === 0 && <li>There are no runs that you can see today.</li>}
+            {runs.total === 0 && <li>There are no questions that you can see today.</li>}
           </ul>
         )}
         {name === "blocked" && (
@@ -311,7 +315,7 @@ function Proof({
                   </span>
                 </div>
                 {item.run_id && (
-                  <button className="small" onClick={() => onRun(item.run_id as string, item.at)}>
+                  <button className="small" onClick={() => onRun({ id: item.run_id as string, event: item.at })}>
                     Show the steps
                   </button>
                 )}
@@ -354,12 +358,7 @@ const LIMITS: Record<Name, string> = {
   approval:
     "Importing a file adds its rows at once, so totals can change. Demo data is loaded at once too, categories included. Suggestions in Review are not counted: they change nothing until you choose. And Redoubt can’t see a change made straight in the database.",
   cloud:
-    "Only runs you may see are counted: your own, and for an owner also those from the terminal. Network traffic is not recorded, so this does not say that nothing left your computer.",
+    "Only questions you may see are counted: your own, and for an owner also those from the terminal. A job, such as an import, is counted only if it used a model. Network traffic is not recorded, so this does not say that nothing left your computer.",
   blocked:
-    "Only what Redoubt refused and recorded. It can’t list something it failed to notice. What was refused inside another member’s questions is not shown or counted here, nor, for a viewer, inside those from the terminal.",
-};
-
-const sentence = (text: string) => {
-  const words = text.replaceAll("_", " ");
-  return words.charAt(0).toUpperCase() + words.slice(1);
+    "Only what Redoubt refused and recorded. It can’t list something it failed to notice. What was refused inside another member’s questions or imports is not shown or counted here, nor, for a viewer, inside those from the terminal.",
 };

@@ -148,11 +148,13 @@ def run_reading(
     root: Path,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     caller: Caller = CLI_CALLER,
+    corrects: UUID | None = None,
 ) -> tuple[ReadingResult, Path]:
     """Read the question, then run the SQL built from the reading, as the pack's read role.
 
     `pairs` are the person's corrections as typed, "field=value". Every decision is traced: a
     refused correction (a block), the reading, the query, and the decline or the answer.
+    `corrects` is the run being asked again; the caller has checked that this member may see it.
     """
     run_id = uuid4()
     path = trace_path(root, run_id, now().date())
@@ -172,6 +174,7 @@ def run_reading(
                 user_input=question,
                 harness_version=redoubt.__version__,
                 eval_mode=False,
+                corrects=corrects,
             )
             trace.emit(RouteEvent, route="rules", provider="reader", reason="agent has a reader")
             try:

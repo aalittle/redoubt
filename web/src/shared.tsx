@@ -108,3 +108,8 @@ export function asText(value: unknown): string {
 
 export const when = (iso: string) => new Date(iso).toLocaleString();
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+/** "set_category" as "Set category". */
+export const sentence = (text: string) => {
+  const words = text.replaceAll("_", " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};

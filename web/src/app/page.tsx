@@ -6,7 +6,7 @@ import { Import } from "../Import";
 import { Review } from "../Review";
 import { Info, Message, useAction } from "../shared";
 import { Strip } from "../Strip";
-import { Talk, type Wanted } from "../Talk";
+import { Talk, type Target, type Wanted } from "../Talk";
 
 const SCREENS = ["Ask", "Import", "Review"] as const;
 type Screen = (typeof SCREENS)[number];
@@ -18,7 +18,7 @@ export default function Page() {
   const [switches, setSwitches] = useState(0);
   const [changes, setChanges] = useState(0); // times something here may have changed the data
   const [looks, setLooks] = useState(0); // times the person came back to this window
-  const [wanted, setWanted] = useState<(Wanted & { member: string }) | null>(null); // a run to open
+  const [wanted, setWanted] = useState<(Wanted & { member: string }) | null>(null); // to open
   const { busy, note, act } = useAction();
 
   const load = useCallback(async () => {
@@ -65,6 +65,11 @@ export default function Page() {
     void act(load);
   };
   const member = session?.member ?? null;
+  const openSteps = (target: Target) => {
+    if (!member) return;
+    setScreen("Ask");
+    setWanted({ ...target, at: Date.now(), member: member.id });
+  };
   const first = session?.members.length === 0;
   const owner = member?.role === "owner";
   return (
@@ -117,11 +122,7 @@ export default function Page() {
         }
         looks={looks}
         onReview={() => setScreen("Review")}
-        onRun={(id, event) => {
-          if (!member) return;
-          setScreen("Ask");
-          setWanted({ id, event, at: Date.now(), member: member.id });
-        }}
+        onRun={openSteps}
         member={member?.id ?? null}
         onLost={() => void load().then(() => setLooks((n) => n + 1), () => undefined)}
       />
@@ -137,7 +138,7 @@ export default function Page() {
             <Talk shown={screen === "Ask"} looks={looks} changes={changes} wanted={wanted?.member === member.id ? wanted : null} />
           </div>
         )}
-        {pack && member && screen === "Review" && <Review pack={pack} owner={owner} onChanged={reload} />}
+        {pack && member && screen === "Review" && <Review pack={pack} owner={owner} onChanged={reload} onSteps={openSteps} />}
         {pack?.importer && screen === "Import" && (
           <Import importer={pack.importer} first={first ?? false} owner={owner || (first ?? false)} onChanged={reload} />
         )}

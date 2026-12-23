@@ -17,14 +17,18 @@ const ENDINGS: Record<string, string> = {
   budget_exhausted: "Stopped at a limit",
   awaiting_approval: "Waiting for approval",
   suggested: "Finished",
+  imported: "Imported",
 };
 const RECENT = 5; // earlier runs shown until asked for the rest
 
 /** An answer is kept only here, in the page. The trace holds the steps, never the result's rows. */
 type Turn = { run: Run; answer: Answer; changes: number };
 
-/** A run to open at one refusal in it, by the time of that event. `at` tells two requests apart. */
-export type Wanted = { id: string; event: string; at: number };
+/** Something to open that is not in the list, or may not be. With `event`, at the refusal that
+ * happened then. `change` is the name of a change to the data, which has a trace but is not a run. */
+export type Target = { id: string; event?: string; change?: string };
+/** Asked for elsewhere on the page. `at` tells two requests for the same one apart. */
+export type Wanted = Target & { at: number };
 
 /** The conversation on the left, and the trace of the open run on the right. */
 export function Talk({
@@ -52,7 +56,7 @@ export function Talk({
   const moveTo = useRef<"open" | "list" | null>(null); // where the keyboard goes after a redraw
   const loaded = useRef(false);
   const { busy, note, act, clear } = useAction();
-  const opening = useAction(); // its own, so that it can't make a running question look finished
+  const opening = useAction();
 
   const refresh = useCallback(async () => {
     const { runs: latest } = await get<{ runs: Run[] }>("/api/runs");
@@ -82,26 +86,27 @@ export function Talk({
     moveTo.current = null;
   }, [open, all]);
 
+  const newest = useRef(0);
   const show = (id: string) => {
+    newest.current += 1; // a slower reply must not take over from what is opened now
     openNow.current = id;
     setOpen(id);
     setStep(null);
   };
-  useEffect(() => {
-    if (!wanted) return;
-    let gone = false;
-    void opening.act(async () => {
-      // It may be older than the list goes back, so read it by itself.
-      const path = `/api/runs/${encodeURIComponent(wanted.id)}`;
-      const run = runFrom(wanted.id, (await get<{ sections: Section[] }>(path)).sections);
-      if (gone) return;
-      setRuns((old) => (old.some((other) => other.id === run.id) ? old : [...old, run]));
-      show(run.id);
-      point("blocked", undefined, wanted.event);
+  const fetchAndOpen = ({ id, event, change }: Target) =>
+    // Not `act`: that would make a question that is still running look finished.
+    opening.act(async () => {
+      const mine = ++newest.current;
+      const path = `/api/runs/${encodeURIComponent(id)}`;
+      const { sections } = await get<{ sections: Section[] }>(path);
+      if (mine !== newest.current) return; // something else was asked for since
+      const run = change === undefined ? runFrom(id, sections) : changeFrom(id, change, sections);
+      setRuns((old) => (old.some((other) => other.id === id) ? old : [...old, run]));
+      show(id);
+      point(change !== undefined ? "proposal" : event !== undefined ? "blocked" : "run_start", undefined, event);
     });
-    return () => {
-      gone = true;
-    };
+  useEffect(() => {
+    if (wanted) void fetchAndOpen(wanted);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wanted]);
   /** Point at one step of the open run. `at` is new each time, so the same link works twice. */
@@ -110,14 +115,15 @@ export function Talk({
     setStep({ type, field, ts, at: Date.now() });
   };
 
-  const ask = (text: string, corrections: Record<string, string>, typed: boolean) =>
+  /** `corrects` is the run being asked again with something put right. */
+  const ask = (text: string, corrections: Record<string, string>, typed: boolean, corrects: string | null = null) =>
     act(async () => {
       opening.clear();
       setSaid("");
       const at = new Date().toISOString();
       const before = openNow.current;
       try {
-        const answer = await post<Answer>("/api/ask", { question: text, corrections });
+        const answer = await post<Answer>("/api/ask", { question: text, corrections, corrects });
         // A correction that was refused leaves the last good answer and reading in place.
         if (answer.error && Object.keys(corrections).length > 0) throw new Error(answer.error);
         const ending = answer.error ? "error" : answer.table ? "answered" : "declined";
@@ -129,6 +135,8 @@ export function Talk({
           input: text,
           stop_reason: ending,
           corrections,
+          kind: "question" as const,
+          corrects,
         };
         setTurns((old) => [...old, { run, answer, changes }]);
         // What the person did while waiting stands: another run they opened, or a next question.
@@ -148,7 +156,7 @@ export function Talk({
   // The server's list, plus any answer it has not listed yet, oldest first.
   const listed = new Set(runs.map((run) => run.id));
   const items = [...runs, ...turns.map((turn) => turn.run).filter((run) => !listed.has(run.id))].sort(
-    (a, b) => Date.parse(a.at) - Date.parse(b.at),
+    (a, b) => time(a) - time(b),
   );
   const mine = new Map(turns.map((turn) => [turn.run.id, turn]));
   const recent = new Set(items.slice(-RECENT).map((run) => run.id));
@@ -187,7 +195,8 @@ export function Talk({
                     turn={mine.get(run.id)}
                     stale={(mine.get(run.id)?.changes ?? changes) !== changes}
                     busy={busy}
-                    onAsk={(corrections) => void ask(run.input, corrections, false)}
+                    onAsk={(corrections, corrects) => void ask(run.input, corrections, false, corrects)}
+                    onFirst={(id) => void fetchAndOpen({ id })}
                     onPoint={point}
                   />
                 </li>
@@ -201,7 +210,7 @@ export function Talk({
                       show(run.id);
                     }}
                   >
-                    <time dateTime={run.at}>{shortTime(run.at)}</time>
+                    <time dateTime={run.at}>{run.at ? shortTime(run.at) : "Time not known"}</time>
                     <span className="asked">{run.input || "(no question)"}</span>
                     <span className="ending">{ending(run)}</span>
                   </button>
@@ -238,7 +247,7 @@ export function Talk({
         </form>
       </section>
       <section className="steps" aria-label="Trace">
-        <Trace key={open} run={current ?? null} step={step} />
+        <Trace key={open} run={current ?? null} step={step} changes={changes} />
       </section>
     </div>
   );
@@ -266,11 +275,33 @@ function runFrom(id: string, sections: Section[]): Run {
     input: String(start.user_input),
     stop_reason: last?.type === "run_end" ? String(last.stop_reason) : null,
     corrections: (reading?.corrections ?? {}) as Record<string, string>,
+    kind: start.kind === "job" ? "job" : "question",
+    corrects: typeof start.corrects === "string" ? start.corrects : null,
   };
 }
 
+function changeFrom(id: string, name: string, sections: Section[]): Run {
+  const first = sections.flatMap((section) => section.events)[0];
+  return {
+    id,
+    at: first?.ts ?? "", // not known, and the page must not make one up
+    agent: "",
+    surface: "",
+    input: name,
+    stop_reason: null,
+    corrections: {},
+    kind: "change",
+    corrects: null,
+  };
+}
+
+/** For the order of the list: something with no known time goes last. */
+const time = (run: Run) => (run.at ? Date.parse(run.at) : Number.MAX_SAFE_INTEGER);
+
 const ending = (run: Run) =>
-  run.stop_reason === null ? "Did not finish" : (ENDINGS[run.stop_reason] ?? run.stop_reason);
+  run.kind === "change"
+    ? "Change"
+    : run.stop_reason === null ? "Did not finish" : (ENDINGS[run.stop_reason] ?? run.stop_reason);
 
 /** The time for today, and the day for anything older. */
 function shortTime(iso: string) {
@@ -286,30 +317,39 @@ function Opened({
   stale,
   busy,
   onAsk,
+  onFirst,
   onPoint,
 }: {
   run: Run;
   turn: Turn | undefined;
   stale: boolean;
   busy: boolean;
-  onAsk: (corrections: Record<string, string>) => void;
+  onAsk: (corrections: Record<string, string>, corrects: string | null) => void;
+  onFirst: (id: string) => void;
   onPoint: (type: string, field?: string) => void;
 }) {
   const changed = Object.entries(run.corrections);
   const again = (
-    <button disabled={busy} onClick={() => onAsk(run.corrections)}>
+    <button disabled={busy} onClick={() => onAsk(run.corrections, null)}>
       Ask again
     </button>
   );
   const heading = (
     <>
       <p className="quiet">
-        {when(run.at)}
-        {run.surface === "cli" && " · asked in the terminal"}
+        {run.at ? when(run.at) : "Time not known"}
+        {run.surface === "cli" && (run.kind === "job" ? " · from the terminal" : " · asked in the terminal")}
       </p>
       <h2 tabIndex={-1}>{run.input || "(no question)"}</h2>
       {changed.length > 0 && (
         <p className="said">You changed {changed.map(([name, value]) => `${name} to ${value}`).join(", ")}</p>
+      )}
+      {run.corrects && (
+        <p className="row">
+          <button className="go" onClick={() => onFirst(run.corrects as string)}>
+            See the question this corrects
+          </button>
+        </p>
       )}
     </>
   );
@@ -318,15 +358,25 @@ function Opened({
       <>
         {heading}
         <p>
-          <strong>{ending(run)}.</strong> Answers are not kept after you leave the page. The trace shows
-          how this one was made.
+          {run.kind === "change" ? (
+            "A change to your data, not a question. The trace shows who asked for it, and each decision on it."
+          ) : run.kind === "job" ? (
+            <>
+              <strong>{ending(run)}.</strong> A job, not a question. The trace shows what it did.
+            </>
+          ) : (
+            <>
+              <strong>{ending(run)}.</strong> Answers are not kept after you leave the page. The trace shows
+              how this one was made.
+            </>
+          )}
         </p>
         <div className="row">
-          <button className="go" onClick={() => onPoint("run_start")}>
+          <button className="go" onClick={() => onPoint(run.kind === "change" ? "proposal" : "run_start")}>
             See the steps
           </button>
-          {/* A refused correction is not in the list, so asking again would quietly ask without it. */}
-          {run.input && !["suggested", "refused"].includes(run.stop_reason ?? "") && again}
+          {/* "suggested" is a job from before jobs were marked. A refused correction is not in the list, so asking again would quietly ask without it. */}
+          {run.kind === "question" && run.input && !["refused", "suggested"].includes(run.stop_reason ?? "") && again}
         </div>
       </>
     );
@@ -364,7 +414,7 @@ function Opened({
           answer={answer}
           busy={busy}
           onPoint={onPoint}
-          onCorrect={(fixes) => onAsk({ ...run.corrections, ...fixes })}
+          onCorrect={(fixes) => onAsk({ ...run.corrections, ...fixes }, run.id)}
         />
       )}
       {answer.sql && (
