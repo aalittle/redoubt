@@ -42,6 +42,15 @@ def store_name(description: str) -> str:
     return (" ".join(text.split()) or description.strip()).lower()
 
 
+def name_start(description: str) -> str:
+    """What stands before the first number: `SQ *SHELL #12 TORONTO` -> `shell`. Unlike store_name,
+    this is text the description really holds, so a rule can look for it."""
+    text = " ".join(description.split())
+    text = re.sub(_AT_THE_END, "", text, flags=re.IGNORECASE)
+    text = re.sub(_IN_FRONT, "", text, flags=re.IGNORECASE)
+    return re.split(f"{_REFERENCE}|{_NUMBER}", text)[0].strip().lower()
+
+
 def _store_sql() -> str:
     text = r"regexp_replace(btrim(description), '\s+', ' ', 'g')"
     text = f"regexp_replace({text}, '{_AT_THE_END}', '', 'i')"

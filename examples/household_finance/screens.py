@@ -21,7 +21,7 @@ from household_finance.categorize import (
 )
 from household_finance.generator.profiles import format_cents
 from household_finance.importer import ACCOUNT_KINDS, PROFILES, ImportFileError, import_data
-from household_finance.kinds import INCOME, SUGGESTED, MatchKind, category_ids
+from household_finance.kinds import INCOME, SUGGESTED, MatchKind, category_ids, shop_names, shop_of
 from household_finance.new_categories import renamed, waiting
 from redoubt.approvals import Outcome
 from redoubt.members import Member
@@ -60,9 +60,11 @@ class CategoryQueue:
             " and t.transfer_pair_id is null"
             " order by c.name nulls last, t.norm_description, t.posted_on, t.id"
         ).fetchall()
+        shops = shop_names(conn)
         items = [
             QueueItem(
                 id=str(row[0]),
+                group=shop_of(shops, row[1]),
                 label=row[1],
                 detail=f"{row[2].isoformat()}  {format_cents(row[3])}  {row[4]}",
                 current=None,
@@ -92,12 +94,15 @@ class CategoryQueue:
         return set_categories(conn, member, trace_root, items, reason, "web review")
 
     def correct(
-        self, conn: Connection, member: Member, trace_root: Path, choice: QueueChoice
+        self, conn: Connection, member: Member, trace_root: Path, choices: Sequence[QueueChoice]
     ) -> tuple[Outcome, UUID | None]:
+        made = {(choice.choice, choice.current) for choice in choices}
+        if len(made) != 1:
+            raise SurfaceError("choose one category for rows that have the same one now")
+        ((category, seen),) = made
+        txns = [_txn_id(choice.id) for choice in choices]
         try:
-            return correct(
-                conn, member, trace_root, _txn_id(choice.id), choice.choice, seen=choice.current
-            )
+            return correct(conn, member, trace_root, txns, category, seen)
         except CategorizeError as error:
             raise SurfaceError(str(error)) from None
 

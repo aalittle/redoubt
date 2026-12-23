@@ -59,10 +59,10 @@ It took about 11 seconds for a year of the made-up household on an M5. Then, on 
 
 1. Read the card. It lists each category with its stores and amounts. **The model guesses, so expect some stores in the wrong place.** Open **Change the suggested categories** to rename one, clear one to drop it, or give two the same name to merge them. Then **Approve**. This adds the categories. Each store's guess then waits under **Categories to set**.
    To write your own list instead, open **Add categories**, type it with commas, choose **Propose**, then **Approve**.
-2. Under **Categories to set**, the stores with the most rows come first. Choose a category and **Save**. This sets every row in that group, and proposes a rule for the next import.
-3. Approve the rule if it is right. The card shows what it matches today. For a store whose description changes each time (`FRESH MART #12`), reject it and add a `contains` rule for `fresh mart` instead.
+2. Under **Categories to set**, each store is one group, however the bank writes it. Those with a suggestion come first, then those with the most rows. Open a group to see each row's own description, and **untick any that is not that store**. Choose a category and **Save**. This sets the ticked rows, and proposes a rule for the next import.
+3. Approve the rule if it is right. The card shows what it matches today. It may miss some ways the store is written: those come back to this list after an import.
 4. Choose **Look for suggestions**. Your rules suggest categories for the rest. A suggestion changes nothing yet.
-5. Open a group to see its rows. **Reject** the wrong ones: they won't be suggested by that rule again. Then approve all that are left at or above the confidence shown.
+5. Open a group to see its rows. **Reject** drops the ticked rows' suggestions: they won't be suggested by that rule again. Then approve all that are left at or above the confidence shown.
 
 Some categories are money moving, not spending: a payment to your card, or a move to savings. Open **Leave a category out of totals**, choose the category, choose **Propose**, then approve it. The card shows how much your spending total will change. Do this for card payments: when they are counted, they look like refunds and make spending too low. Transfers with both sides imported, and `Income`, are left out already.
 

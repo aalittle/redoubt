@@ -186,7 +186,13 @@ dd.quiet { font-weight: 400; }
 .groups .label { font-weight: 800; overflow-wrap: anywhere; }
 .groups summary .quiet { display: block; padding-left: 16px; font-size: 15px; }
 .groups .row { margin: 0; }
+@media (min-width: 701px) { .groups .row { position: sticky; top: 84px; } } /* in reach while the rows scroll */
 .groups select { width: 190px; }
+.groups details > p { margin: 8px 0 0; padding-left: 16px; font-size: 15px; }
+.tick { display: flex; gap: 12px; align-items: start; padding: 6px 0; cursor: pointer; }
+.tick input { flex: none; width: 20px; min-height: 20px; margin: 1px 0 0; padding: 0; accent-color: var(--ink); }
+.tick .label, .tick .quiet { display: block; }
+.tick .label { font-weight: 600; }
 .details { margin: 8px 0; padding-left: 16px; font-size: 15px; font-variant-numeric: tabular-nums; }
 
 /* The conversation and the trace */

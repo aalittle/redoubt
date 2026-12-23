@@ -29,4 +29,4 @@ The local model is often wrong about a store. On the generated household it plac
 - Changing the starter list changes what the model sees, so its accuracy must be looked at again.
 - Someone who wants other names has to rename. Later runs use their names.
 - The page can change and approve a list, but not ask for one, because it runs no model.
-- After an approval there can still be many groups to go through in the review queue.
+- After an approval, each store is one group to go through in the review queue ([ADR 0027](0027-review-by-store.md)).

@@ -1,6 +1,7 @@
 """Rules and categorizing, driven through the real commands on made-up bank lines."""
 
 import re
+from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -73,6 +74,10 @@ class World:
             " join category c on c.id = t.category_id"
         ).fetchall()
         return {row[0]: (row[1], row[2]) for row in rows}
+
+    def proposals(self) -> Counter[str]:
+        """How many of each kind were ever made."""
+        return Counter(r[0] for r in self.conn.execute("select kind from proposal").fetchall())
 
     def count(self, table: str) -> object:
         row = self.conn.execute(f"select count(*) from {table}".encode()).fetchone()
@@ -187,7 +192,7 @@ def test_a_viewer_can_change_nothing(world: World) -> None:
     with pytest.raises(ProposalError, match="only an owner"):
         approve_above(world.conn, world.viewer, world.traces, 0.5)
     with pytest.raises(ProposalError, match="only an owner"):
-        correct(world.conn, world.viewer, world.traces, world.txn("MYSTERY SHOP"), "A")
+        correct(world.conn, world.viewer, world.traces, [world.txn("MYSTERY SHOP")], "A")
     assert world.categories() == {}
     assert main(["categorize", "--as", "vic"]) == 1
     with pytest.raises(CategorizeError, match="only an owner"):
@@ -214,7 +219,7 @@ def test_a_category_changed_since_the_proposal_is_not_overwritten(world: World) 
         "test",
         1,
     )
-    correct(world.conn, world.owner, world.traces, UUID(txn), "A")
+    correct(world.conn, world.owner, world.traces, [UUID(txn)], "A")
     outcome = approve(world.conn, KINDS, late, world.owner.id, world.traces)
     assert outcome.status == "failed" and "another category since" in outcome.message
     assert world.categories()["MYSTERY SHOP"] == ("A", "human")
@@ -263,7 +268,7 @@ def test_a_correction_is_recorded_as_one(world: World) -> None:
     world.rule("FRESH", "A")
     run_job(world.conn, world.owner, world.traces)
     txn = world.txn("FRESH MART #1 TORONTO")
-    outcome, rule = correct(world.conn, world.owner, world.traces, txn, "B")
+    outcome, rule = correct(world.conn, world.owner, world.traces, [txn], "B")
     assert outcome.status == "done" and rule is not None
     assert world.categories() == {"FRESH MART #1 TORONTO": ("B", "human")}
     rows = world.conn.execute(
@@ -272,6 +277,126 @@ def test_a_correction_is_recorded_as_one(world: World) -> None:
     assert rows == [("corrected", world.owner.id)]
     # The exact rule from the correction beats the broad one next time.
     assert world.count("rule") == 1  # proposed only
+
+
+# --- the rule for a store that is written in several ways ---
+
+
+def buy(world: World, *descriptions: str) -> list[UUID]:
+    """One more transaction for each description, copied from an imported one."""
+    made: list[UUID] = []
+    for description in descriptions:
+        row = world.conn.execute(
+            "insert into txn (account_id, posted_on, amount_cents, status, raw_description,"
+            " norm_description, import_batch, dedupe_key)"
+            " select account_id, posted_on, amount_cents, status, %s, %s, import_batch, %s"
+            " from txn order by id limit 1 returning id",
+            (description, description, str(uuid4())),
+        ).fetchone()
+        assert row is not None
+        made.append(row[0])
+    return made
+
+
+def rule_after(world: World, txns: list[UUID], category: str = "A") -> tuple[str, str, int] | None:
+    """Correct these rows, and read the rule that then waits for approval."""
+    outcome, rule = correct(world.conn, world.owner, world.traces, txns, category)
+    assert (outcome.status, outcome.changes) == ("done", len(txns)), outcome.message
+    if rule is None:
+        return None
+    row = world.conn.execute(
+        "select payload->>'pattern', payload->>'match', (payload->>'priority')::int"
+        " from proposal where id = %s and kind = 'add_rule' and status = 'pending'",
+        (rule,),
+    ).fetchone()
+    assert row is not None
+    return row[0], row[1], row[2]
+
+
+@pytest.mark.parametrize(
+    ("written", "rule"),
+    [
+        (("BLUE DOOR", "BLUE DOOR"), ("BLUE DOOR", "exact", 50)),
+        (("BLUE DOOR #1", "BLUE DOOR #2"), ("BLUE DOOR", "prefix", 75)),
+        # The store's name is BLUE DOOR TORONTO, which is in neither description.
+        (("BLUE DOOR #1 TORONTO", "BLUE DOOR #2 TORONTO"), ("BLUE DOOR", "prefix", 75)),
+        (("BLUE DOOR #1", "SQ *BLUE DOOR"), ("BLUE DOOR", "contains", 75)),
+        # No text is in both, so the one that matches more rows.
+        (("BLUE DOOR #1", "BLUE DOOR #2", "BLUEDOOR*77"), ("BLUE DOOR", "prefix", 75)),
+        # A short name is looked for only at the start: ESSO is in ESPRESSO BAR.
+        (("ESSO #1", "ESSO #2", "SQ *ESSO"), ("ESSO", "prefix", 75)),
+        (("ESSO", "SQ *ESSO"), ("ESSO", "exact", 50)),
+    ],
+)
+def test_the_rule_for_a_store_with_several_spellings(
+    world: World, written: tuple[str, ...], rule: tuple[str, str, int]
+) -> None:
+    world.apply("add_category", {"names": ["A"]})
+    assert rule_after(world, buy(world, *written)) == rule
+
+
+def test_a_wider_rule_never_reaches_what_was_not_chosen(world: World) -> None:
+    world.apply("add_category", {"names": ["A", "B"]}, 2)
+    exact = ("BLUE DOOR #1", "exact", 50)
+    # Another store, even one that has the same category.
+    (cafe,) = buy(world, "BLUE DOOR CAFE")
+    items = [{"txn": str(cafe), "was": None, "category": "A"}]
+    set_categories(world.conn, world.owner, world.traces, items, "r", "test")
+    assert rule_after(world, buy(world, "BLUE DOOR #1", "BLUE DOOR #2")) == exact
+    world.conn.execute("update txn set superseded_by = %s where id = %s", (world.txn(LEFT), cafe))
+    # A row of the same store that was left out, and then one that has another category.
+    (left,) = buy(world, "BLUE DOOR #3")
+    assert rule_after(world, buy(world, "BLUE DOOR #1", "BLUE DOOR #2")) == exact
+    items = [{"txn": str(left), "was": None, "category": "B"}]
+    set_categories(world.conn, world.owner, world.traces, items, "r", "test")
+    assert rule_after(world, buy(world, "BLUE DOOR #1", "BLUE DOOR #2")) == exact
+    # Once nothing stands in the way, the same rows give the wider rule.
+    world.conn.execute("update txn set superseded_by = %s where id = %s", (world.txn(LEFT), left))
+    wide = ("BLUE DOOR", "prefix", 75)
+    assert rule_after(world, buy(world, "BLUE DOOR #1", "BLUE DOOR #2")) == wide
+
+
+LEFT = "MYSTERY SHOP"
+
+
+def test_a_rule_that_is_there_already_is_not_proposed_again(world: World) -> None:
+    world.apply("add_category", {"names": ["A", "B"]}, 2)
+    world.rule("BLUE DOOR", "A", "prefix")
+    assert rule_after(world, buy(world, "BLUE DOOR #1", "BLUE DOOR #2")) is None
+
+
+def test_a_store_whose_rule_says_otherwise_gets_an_exact_one(world: World) -> None:
+    """Of two wide rules the older one wins. An exact one comes before both."""
+    world.apply("add_category", {"names": ["A", "B"]}, 2)
+    world.rule("BLUE DOOR", "B", "prefix")
+    rows = buy(world, "BLUE DOOR #1", "BLUE DOOR #1", "BLUE DOOR #2")
+    assert rule_after(world, rows) == ("BLUE DOOR #1", "exact", 50)
+
+
+def test_correcting_one_row_still_beats_its_stores_rule(world: World) -> None:
+    world.apply("add_category", {"names": ["A", "B"]}, 2)
+    first = rule_after(world, buy(world, "BLUE DOOR #1", "BLUE DOOR #2"))
+    later = rule_after(world, buy(world, "BLUE DOOR GIFT CARDS"), "B")
+    for rule, category in ((first, "A"), (later, "B")):
+        assert rule is not None
+        world.rule(rule[0], category, rule[1], rule[2])
+    buy(world, "BLUE DOOR GIFT CARDS", "BLUE DOOR #9")
+    run_job(world.conn, world.owner, world.traces)
+    found = {s.description: s.category for s in pending_suggestions(world.conn)}
+    assert found == {"BLUE DOOR GIFT CARDS": "B", "BLUE DOOR #9": "A"}
+
+
+def test_a_correction_of_several_rows_is_all_or_nothing(world: World) -> None:
+    world.apply("add_category", {"names": ["A", "B"]}, 2)
+    rows = buy(world, "BLUE DOOR #1", "BLUE DOOR #2")
+    correct(world.conn, world.owner, world.traces, rows[1:], "B")
+    before = world.proposals()
+    outcome, rule = correct(world.conn, world.owner, world.traces, rows, "A")
+    assert "another category since" in outcome.message and rule is None
+    assert world.categories() == {"BLUE DOOR #2": ("B", "human")}
+    with pytest.raises(CategorizeError, match="no transaction"):
+        correct(world.conn, world.owner, world.traces, [rows[0], uuid4()], "A")
+    assert world.proposals() - before == {"set_category": 1}  # the refused batch, and no rule
 
 
 def test_duplicate_categories_and_rules_are_refused(world: World) -> None:

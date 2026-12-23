@@ -723,7 +723,9 @@ Conditions for Step 3, all required, each checked and traced:
 - Only one list waits at a time. If two changes to it are made at once, the first wins and the other is closed (`take_place_of`).
 - The owner can also add their own with `redoubt category add`, through an `add_category` proposal. The name `Income` must be spelled exactly so, because `ask.transactions` leaves that category out of spending.
 - A category can be left out of spending totals with `redoubt category leave-out NAME` (and `count NAME` to undo it) or the form in the web UI, through a `set_category_totals` proposal. Its card shows how much the spending total changes ([ADR 0016](adr/0016-categories-left-out-of-totals.md)).
-- Rules match the normalized description, ignoring case: `exact`, `prefix` or `contains`. Lower priority numbers run first, then older rules. A rule made from a correction is `exact` with priority 50, so it beats a broad rule at the default 100.
+- Rules match the normalized description, ignoring case: `exact`, `prefix` or `contains`. Lower priority numbers run first, then older rules. Rules added by hand have priority 100 unless told otherwise.
+- The review queue in the web UI has one group per store, by the same grouping (`shop_names`). Each row shows its own description and can be unticked. The page sends the ticked rows' ids, and they change together or not at all ([ADR 0027](adr/0027-review-by-store.md)). What a group shows and sends is worked out in `web/src/groups.ts`, which `tests/test_review_groups.py` runs as it is.
+- A correction proposes at most one rule (`rule_for`): `exact` with priority 50, or, for a store written in several ways, a `prefix` or `contains` rule with priority 75. The wider one must match more of the corrected rows and, today, nothing else.
 - The job looks only at transactions with no category that are shown and not a paired transfer. Running it again replaces what rules suggested. The model's waiting guesses stay, unless a rule now matches.
 - A `set_category` proposal lists each transaction, its category now, and the new one. If any transaction's category changed since, the whole batch is refused.
 - `redoubt suggestions --approve-above` and `redoubt correct` propose and approve in one command, because the person has just made the choice. They go through the same checks and leave the same records.
@@ -736,7 +738,7 @@ The agent loop stops at the first proposal, so categorizing 500 transactions thr
 3. Everything still left goes to R7B in batches of about 20 per prompt. Each result is a category and a confidence, or an abstention.
 4. All results land in `category_suggestion`. **Nothing touches `txn` yet.**
 5. The owner reviews: approve all suggestions above a threshold in one action, then go through the rest. Approving is what writes `txn.category_id`, logged in `write_log` against one proposal per approved batch.
-6. A correction marks the suggestion `corrected` and creates an `add_rule` proposal for next time. Every approval or correction is new training data; the classifier retrains at the start of the next job.
+6. A correction marks each suggestion `corrected` and creates one `add_rule` proposal for next time. Every approval or correction is new training data; the classifier retrains at the start of the next job.
 
 The classifier sits behind an interface, so a different model (for example a fine-tuned Laya, ADR 0006) can be swapped in and measured:
 
