@@ -77,11 +77,14 @@ async function send<T>(path: string, options: RequestInit): Promise<T> {
   return body as T;
 }
 
-export const get = <T>(path: string) => send<T>(path, {});
+export const get = <T>(path: string, signal?: AbortSignal) => send<T>(path, { signal });
+
+/** Called after every POST, whether it worked or not: a refused one is news as well. */
+export const afterPost = new Set<() => void>();
 
 export const post = <T>(path: string, body: unknown = {}) =>
   send<T>(path, {
     method: "POST",
     headers: { "content-type": "application/json", "x-csrf-token": csrf },
     body: JSON.stringify(body),
-  });
+  }).finally(() => afterPost.forEach((tell) => tell()));
