@@ -82,3 +82,7 @@ def require_sound_database(command: str, root: Path, packs: Sequence[PackDb]) ->
         raise AuditError(
             [*shown, *([f"and {more} more"] if more > 0 else []), SET_IT_UP]
         ) from error
+    except psycopg.Error as error:  # such as a wrong password for a role only this check uses
+        record_failure(root, command, f"could not check the database: {describe(error)}")
+        why = " ".join(str(error).split())  # for the person only, as in command_connection
+        raise AuditError([f"it could not be checked: {why}", SET_IT_UP]) from error
