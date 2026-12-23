@@ -48,7 +48,15 @@ from redoubt.ask import trace_dir
 from redoubt.db.errors import database_errors_traced
 from redoubt.db.settings import SettingsError, load_settings
 from redoubt.signing import load_or_create_key
-from redoubt.trace import Blocked, Notice, TraceError, TraceWriter, trace_path
+from redoubt.trace import (
+    Blocked,
+    Notice,
+    SavedWithoutTrace,
+    TraceError,
+    TraceWriter,
+    already_saved,
+    trace_path,
+)
 
 APP_ROLE = "redoubt_app"
 MAX_CENTS = 10**12  # numeric(12,2) holds up to 9,999,999,999.99
@@ -731,7 +739,8 @@ def import_data(
             raise
         who = imported_by or "the household's first owner"
         added = f"{summary.rows_added} of {summary.rows_seen} rows"
-        trace.emit(Notice, text=f"imported {added} from file {digest} as {who}")
+        with already_saved():
+            trace.emit(Notice, text=f"imported {added} from file {digest} as {who}")
     return summary, notes
 
 
@@ -799,6 +808,8 @@ def run(args: argparse.Namespace) -> int:
         return 1
     except TraceError as error:
         text = f"cannot write the trace under {trace_dir()}: {error.strerror}"
+        if isinstance(error, SavedWithoutTrace):
+            text += "; the import itself was saved"
         print(f"error: {text}", file=sys.stderr)
         return 1
     except OSError as error:

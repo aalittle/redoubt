@@ -1,11 +1,11 @@
 """Database errors, in our own words, and in the trace of whatever they interrupted."""
 
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 
 import psycopg
 
-from redoubt.trace import ErrorEvent, TraceWriter
+from redoubt.trace import ErrorEvent, TraceError, TraceWriter
 
 LOST = "the database connection was lost"
 LOST_WHILE_SAVING = f"{LOST}, so this may or may not have been saved"
@@ -35,5 +35,8 @@ def database_errors_traced(trace: TraceWriter, where: str) -> Generator[None]:
         yield
     except psycopg.Error as error:
         message = LOST_WHILE_SAVING if is_lost(error) else describe(error)
-        trace.emit(ErrorEvent, where=where, message=message, recoverable=True)
+        # If the trace can't be written either, the database error still has to come out. A
+        # TraceError would tell the person that nothing was done, and here nobody knows.
+        with suppress(TraceError):
+            trace.emit(ErrorEvent, where=where, message=message, recoverable=True)
         raise
