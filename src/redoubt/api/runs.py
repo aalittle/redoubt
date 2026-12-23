@@ -5,6 +5,7 @@ anyway. The browser has a profile, so it filters: a member sees their own runs, 
 sees runs from the CLI, which does not record who asked.
 """
 
+from collections import Counter
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -17,7 +18,7 @@ from redoubt.injection import strip_controls_value
 from redoubt.members import Member
 from redoubt.trace import ProposalEvent, ReadingEvent, RunStart, TraceEvent, read_trace
 
-LISTED = 50
+LISTED = 50  # questions, and as many jobs: a day of imports must not push the questions out
 SCANNED = 20_000  # newest files looked at, so an old, full trace folder can't slow every request
 
 
@@ -55,6 +56,7 @@ def list_runs(root: Path, member: Member) -> list[dict[str, Any]]:
     paths = [p for p in root.glob("*/*.jsonl") if not p.name.startswith("approval-")]
     paths.sort(key=lambda p: (p.parent.name, p.stat().st_mtime_ns), reverse=True)
     found: list[tuple[datetime, dict[str, Any]]] = []
+    counts: Counter[str] = Counter()
     for path in paths[:SCANNED]:
         if not _starts_a_run(path, member):
             continue
@@ -62,6 +64,9 @@ def list_runs(root: Path, member: Member) -> list[dict[str, Any]]:
         if not events or not isinstance(events[0], RunStart) or not may_see(events[0], member):
             continue
         start, last = events[0], events[-1]
+        if counts[start.kind] == LISTED:
+            continue
+        counts[start.kind] += 1
         summary = {
             "id": str(start.run_id),
             "at": start.ts.isoformat(),
@@ -75,16 +80,19 @@ def list_runs(root: Path, member: Member) -> list[dict[str, Any]]:
             "corrects": None if start.corrects is None else str(start.corrects),
         }
         found.append((start.ts, summary))
-        if len(found) == LISTED:
+        if len(found) == 2 * LISTED:
             break
     found.sort(key=lambda pair: pair[0], reverse=True)
     return cast(list[dict[str, Any]], strip_controls_value([summary for _, summary in found]))
 
 
-def may_open(root: Path, member: Member, run_id: UUID) -> bool:
+def may_correct(root: Path, member: Member, run_id: UUID) -> bool:
+    """Is it a question, and one that this member may open?"""
     path = find_trace(root, str(run_id))
     events = [] if path is None else _read(path)
-    return bool(events) and isinstance(events[0], RunStart) and may_see(events[0], member)
+    if not events or not isinstance(events[0], RunStart):
+        return False
+    return events[0].kind == "question" and may_see(events[0], member)
 
 
 def _find_proposing(root: Path, proposal_id: UUID, at: datetime) -> list[TraceEvent]:

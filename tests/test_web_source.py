@@ -114,3 +114,16 @@ def test_the_page_never_claims_that_nothing_left_the_computer() -> None:
             re.findall(r"(?:nothing|never|no data)\W+(?:\w+\W+)?(?:left|leaves|leave)\b", text)
             == []
         ), path
+
+
+def test_the_page_uses_the_links_between_traces() -> None:
+    """Without these the server's links would work and nobody could follow one. This only sees that
+    the code is there. Whether it does the right thing was tried by hand, in a browser."""
+    talk, review, strip, trace = (
+        (WEB / "src" / f"{name}.tsx").read_text() for name in ("Talk", "Review", "Strip", "Trace")
+    )
+    assert "{ question: text, corrections, corrects }" in talk
+    assert "onFirst(run.corrects" in talk
+    assert "onSteps({ id: proposal.id" in review
+    assert "onRun({ id: item.id, change:" in strip
+    assert "[id, tries, fresh]" in trace  # a decided change is read again

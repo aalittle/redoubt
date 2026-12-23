@@ -86,12 +86,13 @@ export function Talk({
     moveTo.current = null;
   }, [open, all]);
 
+  const newest = useRef(0);
   const show = (id: string) => {
+    newest.current += 1; // a slower reply must not take over from what is opened now
     openNow.current = id;
     setOpen(id);
     setStep(null);
   };
-  const newest = useRef(0);
   const fetchAndOpen = ({ id, event, change }: Target) =>
     // Not `act`: that would make a question that is still running look finished.
     opening.act(async () => {
@@ -246,7 +247,7 @@ export function Talk({
         </form>
       </section>
       <section className="steps" aria-label="Trace">
-        <Trace key={open} run={current ?? null} step={step} />
+        <Trace key={open} run={current ?? null} step={step} changes={changes} />
       </section>
     </div>
   );
@@ -329,7 +330,7 @@ function Opened({
 }) {
   const changed = Object.entries(run.corrections);
   const again = (
-    <button disabled={busy} onClick={() => onAsk(run.corrections, run.corrects)}>
+    <button disabled={busy} onClick={() => onAsk(run.corrections, null)}>
       Ask again
     </button>
   );
@@ -374,8 +375,8 @@ function Opened({
           <button className="go" onClick={() => onPoint(run.kind === "change" ? "proposal" : "run_start")}>
             See the steps
           </button>
-          {/* A refused correction is not in the list, so asking again would quietly ask without it. */}
-          {run.kind === "question" && run.input && run.stop_reason !== "refused" && again}
+          {/* "suggested" is a job from before jobs were marked. A refused correction is not in the list, so asking again would quietly ask without it. */}
+          {run.kind === "question" && run.input && !["refused", "suggested"].includes(run.stop_reason ?? "") && again}
         </div>
       </>
     );

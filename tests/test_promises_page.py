@@ -66,7 +66,7 @@ def reply(**changed: Any) -> dict[str, Any]:
 
 def test_a_complete_clean_answer_gets_three_ticks() -> None:
     assert states(reply()) == ["fine"] * 3
-    assert judge(reply())["cloud"]["text"] == "0 of the 3 runs you can see today did"
+    assert judge(reply())["cloud"]["text"] == "0 of the 3 questions you can see today did"
     assert states(reply(runs={"total": 0, "by_route": {}})) == ["fine"] * 3
 
 
@@ -141,5 +141,5 @@ def test_a_cloud_answer_is_never_hidden() -> None:
     verdict = judge(cloud)["cloud"]
     assert (verdict["state"], verdict["text"]) == (
         "broken",
-        "1 of the 3 runs you can see today did",
+        "1 of the 3 questions you can see today did",
     )

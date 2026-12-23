@@ -10,7 +10,7 @@ import socket
 import time
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta, tzinfo
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -477,7 +477,7 @@ def test_a_busy_household_does_not_hide_a_members_runs(
     for n in range(5):
         add_category(world, owner, f"C{n}")
     monkeypatch.setattr("redoubt.api.runs.LISTED", 1)
-    assert [r["id"] for r in owner.http.get("/api/runs").json()["runs"]] == [run]
+    assert [r["id"] for r in questions(owner)] == [run]
 
 
 def test_the_list_of_runs_says_what_was_corrected(world: World, owner: Browser) -> None:
@@ -598,12 +598,52 @@ def test_a_correction_cannot_name_a_run_that_is_not_yours(world: World, owner: B
     mine = owner.post("/api/ask", asked).json()["run_id"]
     proposal = add_category(world, owner)  # has a trace, but is no run
     owner.become(world.add_viewer())
+    me = owner.http.get("/api/session").json()["member"]["id"]
+    job = write_run(world, UUID(me), END, kind="job").stem  # theirs, but it is no question
     replies = [
-        owner.post("/api/ask", {**asked, "corrects": id}) for id in (mine, str(uuid4()), proposal)
+        owner.post("/api/ask", {**asked, "corrects": id})
+        for id in (mine, str(uuid4()), proposal, job)
     ]
     assert {reply.status_code for reply in replies} == {404}
     assert len({reply.text for reply in replies}) == 1
     assert questions(owner) == []  # nothing was asked
+
+
+def test_an_import_that_fails_in_an_unexpected_way_ends_with_a_record(
+    world: World, owner: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_: Any) -> None:
+        raise ValueError("SECRET row")
+
+    monkeypatch.setattr("household_finance.importer._import_data", broken)
+    assert owner.post("/api/import", IMPORT).status_code == 500
+    run = owner.http.get("/api/runs").json()["runs"][0]
+    assert (run["kind"], run["stop_reason"]) == ("job", "error")
+    ((_, types),) = section_types(owner, run["id"])
+    assert types == ["run_start", "error", "run_end"]
+    assert "SECRET" not in owner.http.get(f"/api/runs/{run['id']}").text
+
+
+def test_a_proposing_step_from_just_before_midnight_is_found(world: World, owner: Browser) -> None:
+    """The file is opened before the proposal is stored, so its folder can be the day before."""
+    proposal = add_category(world, owner)
+    (path,) = [p for p in world.traces.glob("*/*.jsonl") if proposal in p.read_text()]
+    before = date.fromisoformat(path.parent.name) - timedelta(days=1)
+    (world.traces / before.isoformat()).mkdir()
+    path.rename(world.traces / before.isoformat() / path.name)
+    assert section_types(owner, proposal) == [("Change proposed", ["proposal"])]
+
+
+def test_jobs_do_not_push_questions_out_of_the_list(
+    world: World, owner: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("redoubt.api.runs.LISTED", 2)
+    question = write_run(world, world.owner(), END).stem
+    for _ in range(3):
+        write_run(world, world.owner(), END, kind="job")
+    listed = owner.http.get("/api/runs").json()["runs"]
+    assert [run["kind"] for run in listed].count("job") == 2
+    assert question in {run["id"] for run in listed}
 
 
 def test_a_job_counts_for_the_cloud_promise_only_if_it_used_a_model(
@@ -1707,7 +1747,8 @@ def test_a_lost_database_and_a_full_disk_still_do_not_say_nothing_was_done(
 
 
 @pytest.mark.parametrize(
-    ("path", "body", "event"), [("import", IMPORT, Notice), ("queue/refresh", {}, RunEnd)]
+    ("path", "body", "event"),
+    [("import", IMPORT, Notice), ("import", IMPORT, RunEnd), ("queue/refresh", {}, RunEnd)],
 )
 def test_work_that_was_saved_is_not_called_undone_when_its_trace_fails(
     world: World,
