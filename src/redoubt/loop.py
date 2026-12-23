@@ -73,6 +73,8 @@ MAX_PROBLEMS_SHOWN = 5
 _CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 MEMORY_CALL_ID = "member_notes"
 MEMORY_TOOL_NAME = "read_member_notes"
+DATA_CALL_ID = "job_data"
+DATA_TOOL_NAME = "read_job_data"
 
 
 @dataclass(frozen=True)
@@ -652,6 +654,12 @@ class _Run:
             self.document(MEMORY_CALL_ID, notes, private=True),
         ]
 
+    def data_turn(self, data: dict[str, Any]) -> list[Message]:
+        """What a job works on, as a document: the same shape as memory, for the same reason."""
+        self.seen_call_ids.add(DATA_CALL_ID)
+        call = ToolCall(id=DATA_CALL_ID, function=FunctionCall(name=DATA_TOOL_NAME, arguments="{}"))
+        return [AssistantMessage(tool_calls=[call]), self.document(DATA_CALL_ID, data)]
+
     def history(self, reply: AssistantMessage) -> AssistantMessage:
         cleaned = _for_history(reply)
         before, after = _history_fields(reply), _history_fields(cleaned)
@@ -665,13 +673,15 @@ class _Run:
             )
         return cleaned
 
-    def loop(self, user_input: str) -> None:
+    def loop(self, user_input: str, data: dict[str, Any] | None) -> None:
         messages: list[Message] = [
             SystemMessage(content=self.agent.instructions),  # the pack's words, not data
             self.question(user_input),
         ]
         if self.memory:
             messages.extend(self.memory_turn())
+        if data is not None:
+            messages.extend(self.data_turn(data))
         while True:
             provider = self.choose()
             if self.result.steps >= self.limits.max_steps:
@@ -755,6 +765,7 @@ def run_agent(
     budget_ok: Callable[[], bool] = lambda: True,
     clock: Callable[[], float] = time.monotonic,
     memory: Sequence[MemoryNote] = (),
+    data: dict[str, Any] | None = None,
     begin: Callable[[], None] | None = None,
     store: StoreProposal | None = None,
     end: EndRun | None = None,
@@ -763,6 +774,7 @@ def run_agent(
 
     `begin`, `store` and `end` are the rest of what `authorize` belongs to: they mint the run's
     tokens, store its proposals and revoke the tokens. Without `store`, a proposal is only returned.
+    `data` is what a job works on. The model gets it as a document, checked like a tool result.
     With `router`, it picks the model for each call and `provider` is not used.
 
     Nothing the model, a tool, or the authorizer does escapes as an exception, and a run_end is
@@ -797,10 +809,11 @@ def run_agent(
             user_input=user_input,
             harness_version=redoubt.__version__,
             eval_mode=eval_mode,
+            kind="question" if data is None else "job",
         )
         if begin is not None:
             begin()
-        run.loop(user_input)
+        run.loop(user_input, data)
     except _Stop as stop:
         result.stop_reason = stop.reason
         result.error = strip_controls(stop.error) if stop.error else None

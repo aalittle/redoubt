@@ -12,6 +12,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from household_finance.kinds import KINDS, MEMORY_TYPES
+from household_finance.model_categories import categorizer
 from household_finance.reading import FinanceReader, Vocabulary
 from household_finance.screens import SURFACE
 from redoubt.agents import AgentSpec, PackSpec, RoutingPolicy
@@ -232,7 +233,7 @@ def build_pack(
         ],
         proposal_kinds=tuple(KINDS.values()),
         surface=SURFACE,
-        agents=[spend_analyst(today(), reader), note_taker()],
+        agents=[spend_analyst(today(), reader), note_taker(), categorizer()],
         memory_types=MEMORY_TYPES,
     )
 

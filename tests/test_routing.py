@@ -233,7 +233,7 @@ def test_a_viewer_decides_for_themselves(world: World) -> None:
 
 def test_the_finance_agents_that_may_use_it(world: World) -> None:
     routes = {a.name: a.routing.routes for a in build_pack(world.settings).agents}
-    assert routes == {"spend_analyst": ("local", "api"), "note_taker": ("local",)}
+    assert {name for name, allowed in routes.items() if "api" in allowed} == {"spend_analyst"}
 
 
 # --- caps ---
