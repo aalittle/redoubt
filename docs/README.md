@@ -8,6 +8,7 @@ Start with the PRD, then the architecture, then the technical design.
 | [prd-questions.md](prd-questions.md) | Questions on the PRD and the decisions taken |
 | [architecture.md](architecture.md) | Processes, trust boundaries, package layout |
 | [technical-design.md](technical-design.md) | Schema, agent loop, providers, tokens, isolation, memory, trace, evals |
+| [evals.md](evals.md) | What `redoubt evals` measured, misses included |
 | [week-1-plan.md](week-1-plan.md) | Week 1 tasks and estimates |
 | [runbook.md](runbook.md) | For the owner: start it, import, categorize, review and ask |
 | [reviews/](reviews/) | Design and security review logs |
