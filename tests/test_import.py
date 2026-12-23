@@ -388,13 +388,13 @@ def test_a_new_account_needs_a_kind(built_settings: DbSettings) -> None:
 def _then(settings: DbSettings, first: str, *later: str) -> tuple[ImportSummary, list[str]]:
     """Import files into one account; what the last one did, and the amounts shown after."""
     header = ",".join(str(name) for name in PROFILES["synthetic_visa"].columns.values())
-    summary = ImportSummary()
-    for rows in (first, *later):
-        data = f"{header}\n{rows}\n".encode()
-        summary = _import(settings, data, "synthetic_visa", "Visa ...0000")
+    summaries = [
+        _import(settings, f"{header}\n{rows}\n".encode(), "synthetic_visa", "Visa ...0000")
+        for rows in (first, *later)
+    ]
     with settings.connect("redoubt_ask") as conn:
         shown = conn.execute(b"select (-amount)::text from ask.transactions order by 1").fetchall()
-    return summary, [row[0] for row in shown]
+    return summaries[-1], [row[0] for row in shown]
 
 
 PENDING_50 = "12/10/2026,CORNER CAFE,50.00,pending"
