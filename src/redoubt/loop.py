@@ -39,6 +39,7 @@ from redoubt.messages import (
     ToolCall,
     ToolMessage,
     UserMessage,
+    too_deep,
 )
 from redoubt.providers.base import (
     ChatRequest,
@@ -227,14 +228,16 @@ def _parse_arguments(text: str) -> dict[str, Any] | None:
     """The call's arguments, or None if they are not a JSON object.
 
     json.loads accepts NaN and Infinity, and turns 1e999 into infinity. All of them slip past
-    checks like `amount > 100`. Very large integers raise ValueError and deep nesting raises
-    RecursionError.
+    checks like `amount > 100`. Very large integers raise ValueError. Very deep
+    nesting raises RecursionError here, or a little less deep, in whatever reads them next.
     """
     try:
         arguments = json.loads(text, parse_constant=_reject_constant, parse_float=_finite_float)
     except (ValueError, RecursionError):
         return None
-    return cast(dict[str, Any], arguments) if isinstance(arguments, dict) else None
+    if not isinstance(arguments, dict) or too_deep(cast(object, arguments)):
+        return None
+    return cast(dict[str, Any], arguments)
 
 
 def _history_arguments(text: str) -> str:

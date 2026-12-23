@@ -23,6 +23,7 @@ from redoubt.messages import (
     ToolMessage,
     ToolSpec,
     UserMessage,
+    too_deep,
 )
 from redoubt.providers.base import ModelOutputError
 
@@ -166,7 +167,10 @@ _RAW_TOOL_CALLS = TypeAdapter(list[_RawToolCall])
 
 def _parse_action(body: str, call_id_prefix: str, raw: str) -> list[ToolCall]:
     try:
-        parsed = _RAW_TOOL_CALLS.validate_python(json.loads(body))
+        body_json = json.loads(body)
+        if too_deep(body_json):
+            raise ModelOutputError("bad_action_json", "nested too deep", raw)
+        parsed = _RAW_TOOL_CALLS.validate_python(body_json)
     except (json.JSONDecodeError, RecursionError) as exc:
         raise ModelOutputError("bad_action_json", str(exc), raw) from exc
     except ValidationError as exc:

@@ -1093,6 +1093,13 @@ def test_numbers_that_overflow_to_infinity_are_malformed(harness: Harness, value
     assert harness.ran.names == []
 
 
+@pytest.mark.parametrize("depth", [40, 900, 5_000, 200_000])
+def test_arguments_nested_too_deep_get_the_one_repair(harness: Harness, depth: int) -> None:
+    deep = '{"text": ' + "[" * depth + "]" * depth + "}"
+    result, _ = harness.run(calls(("echo", deep)), calls(("echo", '{"text": "hi"}')), answer())
+    assert (result.stop_reason, harness.ran.names) == ("answered", ["echo"])
+
+
 def test_ordinary_decimals_still_work(harness: Harness) -> None:
     class Amount(BaseModel):
         model_config = ConfigDict(extra="forbid")
