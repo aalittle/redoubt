@@ -170,10 +170,10 @@ def test_an_error_that_is_not_an_outage_is_recorded_too(
 
 
 def test_the_finance_tools_call_an_outage_an_outage() -> None:
-    from household_finance.spend import tool_error  # pyright: ignore[reportPrivateUsage]
+    from household_finance.spend import _tool_error  # pyright: ignore[reportPrivateUsage]
 
-    assert tool_error(QueryUnavailable("gone")).outage
-    assert not tool_error(QueryTimedOut("server_timeout")).outage
+    assert _tool_error(QueryUnavailable("gone")).outage
+    assert not _tool_error(QueryTimedOut("server_timeout")).outage
 
 
 def test_a_question_that_loses_the_database_during_its_query_leaves_an_error(
