@@ -7,6 +7,7 @@ The steps, all in one transaction, so a bad file changes nothing:
 2. Give each row a dedupe key. Re-importing a file, or an export that overlaps an earlier one,
    adds nothing twice, but two genuine identical coffees on the same day both stay.
 3. Hide a pending row once its posted version arrives (it is kept, with `superseded_by` set).
+   If the amount changed, that takes a file that covers the pending date and no longer lists it.
 4. Pair transfers between accounts one to one. Anything ambiguous stays unpaired and is listed.
 5. Record an `import_batch` row and `write_log` entries. A person running an import counts as
    their own approval (design section 2), so no proposal is needed.
@@ -26,7 +27,7 @@ import sys
 import unicodedata
 import uuid
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
@@ -156,6 +157,8 @@ class ImportSummary:
     rows_added: int = 0
     rows_superseded: int = 0
     transfers_paired: int = 0
+    # Pending rows the bank no longer lists, with nothing posted in their place. Still counted.
+    dropped_pending: list[str] = field(default_factory=lambda: [])
     ambiguous_transfers: list[str] = field(default_factory=lambda: [])
     notes: list[str] = field(default_factory=lambda: [])
 
@@ -405,6 +408,46 @@ def match_pending(rows: Sequence[StoredRow]) -> dict[str, str]:
     return replaced
 
 
+def match_dropped(
+    rows: Sequence[StoredRow], in_file: set[str], first: date, last: date, account: str
+) -> tuple[dict[str, str], list[StoredRow]]:
+    """Pending rows this file covers and no longer lists: (row -> what replaced it, the rest).
+
+    A tip, a fuel pre-authorization or a cancelled hold posts at another amount, or not at all, so
+    match_pending never finds it. The bank has dropped the pending row all the same. It is
+    replaced by a new posted row at the same store up to five days later, the nearest in amount.
+    With none, there is no row to point at, so it stays and the person is told (#71).
+    """
+    replaced: dict[str, str] = {}
+    left: list[StoredRow] = []
+    dropped = [
+        row
+        for row in rows
+        if row.status == "pending"
+        and row.account_id == account
+        and row.id not in in_file
+        and first <= row.posted_on <= last
+    ]
+    for p in sorted(dropped, key=lambda row: (row.posted_on, row.id)):
+        candidates = [
+            q
+            for q in rows
+            if q.status == "posted"
+            and q.is_new
+            and q.account_id == account
+            and q.id not in replaced.values()
+            and (q.amount_cents < 0) == (p.amount_cents < 0)
+            and 0 <= (q.posted_on - p.posted_on).days <= PENDING_WINDOW_DAYS
+            and similar(p.description, q.description)
+        ]
+        if candidates:
+            nearest = min(candidates, key=lambda q: (abs(q.amount_cents - p.amount_cents), q.id))
+            replaced[p.id] = nearest.id
+        else:
+            left.append(p)
+    return replaced, left
+
+
 def match_transfers(rows: Sequence[StoredRow]) -> tuple[list[tuple[str, str]], list[StoredRow]]:
     """Pairs of (money out, money in) row ids, and the rows left unpaired because the pairing is
     not certain.
@@ -513,8 +556,16 @@ def import_rows(
 
         if new_ids:
             stored = _rows_near(conn, new_ids)
-            changes = _supersede(conn, stored)
+            changes = _supersede(conn, match_pending(stored))
+            gone = {change[0] for change in changes}
+            taken = {change[2] for change in changes}
+            rest = [row for row in stored if row.id not in gone | taken]
+            days = [row.posted_on for row in rows]
+            in_file = _ids_of(conn, account, [row.dedupe_key for row in rows])
+            replaced, left = match_dropped(rest, in_file, min(days), max(days), account)
+            changes += _supersede(conn, replaced)
             summary.rows_superseded = len(changes)
+            summary.dropped_pending = [_line(row) for row in left]
             # Pair only rows still shown, so a superseded pending row never becomes a transfer.
             hidden = {change[0] for change in changes}
             still_shown = [
@@ -525,10 +576,7 @@ def import_rows(
             pairs, ambiguous = match_transfers(still_shown)
             changes += _pair(conn, pairs)
             summary.transfers_paired = len(pairs)
-            summary.ambiguous_transfers = [
-                f"{row.posted_on.isoformat()} {format_cents(row.amount_cents)} {row.description}"
-                for row in ambiguous
-            ]
+            summary.ambiguous_transfers = [_line(row) for row in ambiguous]
             for row_id, column, value in changes:
                 if row_id not in new_ids:  # an earlier import's row changed: log it
                     conn.execute(
@@ -683,11 +731,22 @@ def _rows_near(
     ]
 
 
+def _line(row: StoredRow) -> str:
+    return f"{row.posted_on.isoformat()} {format_cents(row.amount_cents)} {row.description}"
+
+
+def _ids_of(conn: psycopg.Connection[TupleRow], account: str, keys: list[str]) -> set[str]:
+    found = conn.execute(
+        b"select id from txn where account_id = %s and dedupe_key = any(%s)", (account, keys)
+    )
+    return {str(row[0]) for row in found.fetchall()}
+
+
 def _supersede(
-    conn: psycopg.Connection[TupleRow], rows: Sequence[StoredRow]
+    conn: psycopg.Connection[TupleRow], replaced: Mapping[str, str]
 ) -> list[tuple[str, str, str]]:
     changes: list[tuple[str, str, str]] = []
-    for pending_id, posted_id in match_pending(rows).items():
+    for pending_id, posted_id in replaced.items():
         conn.execute(b"update txn set superseded_by = %s where id = %s", (posted_id, pending_id))
         changes.append((pending_id, "superseded_by", posted_id))
     return changes
@@ -874,6 +933,10 @@ def print_summary(summary: ImportSummary, notes: list[str], out: TextIO) -> None
     write(f"{summary.rows_seen} rows read; {summary.rows_added} added")
     write(f", {summary.duplicates} already imported\n")
     write(f"{summary.rows_superseded} pending rows replaced by their posted version\n")
+    if summary.dropped_pending:
+        write("Pending, no longer in the bank's file, and nothing posted instead. Still counted:\n")
+        for line in summary.dropped_pending:
+            write(f"  {normalize(line)}\n")
     write(f"{summary.transfers_paired} transfers paired\n")
     if summary.ambiguous_transfers:
         write("Left unpaired: more than one pairing fits, or one side was paired earlier:\n")

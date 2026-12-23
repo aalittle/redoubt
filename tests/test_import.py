@@ -15,6 +15,7 @@ from household_finance.generator.writer import build_files
 from household_finance.importer import (
     PROFILES,
     ImportFileError,
+    ImportSummary,
     ParsedRow,
     StoredRow,
     import_rows,
@@ -382,6 +383,67 @@ def test_an_import_that_fails_partway_writes_nothing(built_settings: DbSettings)
 def test_a_new_account_needs_a_kind(built_settings: DbSettings) -> None:
     with pytest.raises(ImportFileError, match="choose its type"):
         _import(built_settings, CARD_FILE, "card_debit_credit", "Visa ...0000", kind=None)
+
+
+def _then(settings: DbSettings, first: str, second: str) -> tuple[ImportSummary, list[str]]:
+    """Import two files into one account; what the second did, and the amounts shown after."""
+    header = ",".join(str(name) for name in PROFILES["synthetic_visa"].columns.values())
+    for rows in (first, second):
+        data = f"{header}\n{rows}\n".encode()
+        summary = _import(settings, data, "synthetic_visa", "Visa ...0000")
+    with settings.connect("redoubt_ask") as conn:
+        shown = conn.execute(b"select (-amount)::text from ask.transactions order by 1").fetchall()
+    return summary, [row[0] for row in shown]
+
+
+PENDING_50 = "12/10/2026,CORNER CAFE,50.00,pending"
+
+
+def test_a_pending_row_that_posts_with_a_tip_is_not_counted_twice(
+    built_settings: DbSettings,
+) -> None:
+    # The nearest amount is its posted version; 8.00 is another visit.
+    after = (
+        "12/09/2026,BOOKSHOP,5.00,posted\n12/11/2026,CORNER CAFE #4,60.00,posted\n"
+        "12/12/2026,CORNER CAFE,8.00,posted"
+    )
+    summary, shown = _then(built_settings, PENDING_50, after)
+    assert (summary.rows_superseded, summary.dropped_pending) == (1, [])
+    assert shown == ["5.00", "60.00", "8.00"]
+    with built_settings.connect(APP_ROLE) as conn:
+        logged = conn.execute(
+            b"select count(*) from write_log where target_table = 'txn'"
+        ).fetchone()
+    assert logged == (1,)
+
+
+@pytest.mark.parametrize(
+    ("after", "why"),
+    [
+        (f"{PENDING_50}\n12/11/2026,CORNER CAFE,60.00,posted", "still in the file"),
+        ("12/11/2026,CORNER CAFE,60.00,posted", "the file does not cover its date"),
+        (
+            "12/09/2026,BOOKSHOP,5.00,posted\n12/18/2026,CORNER CAFE,60.00,posted",
+            "eight days is too late",
+        ),
+        (
+            "12/09/2026,BOOKSHOP,5.00,posted\n12/11/2026,CORNER CAFE,-60.00,posted",
+            "a refund is not a purchase",
+        ),
+    ],
+)
+def test_a_pending_row_stays_shown_without_good_reason(
+    built_settings: DbSettings, after: str, why: str
+) -> None:
+    summary, shown = _then(built_settings, PENDING_50, after)
+    assert summary.rows_superseded == 0 and "50.00" in shown, why
+
+
+def test_a_pending_row_that_vanished_is_named(built_settings: DbSettings) -> None:
+    after = "12/09/2026,BOOKSHOP,5.00,posted\n12/11/2026,HARDWARE,60.00,posted"
+    summary, shown = _then(built_settings, PENDING_50, after)
+    assert "50.00" in shown and len(summary.dropped_pending) == 1
+    assert "CORNER CAFE" in summary.dropped_pending[0]
 
 
 def test_a_posted_row_identical_to_its_pending_version_replaces_it(
