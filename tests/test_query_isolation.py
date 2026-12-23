@@ -664,12 +664,14 @@ def test_huge_value_does_not_grow_memory(seeded: Seeded) -> None:
 
 
 @pytest.mark.xfail(
-    raises=MemoryGrew, strict=True, reason="libpq holds the whole server error; see #36"
+    raises=MemoryGrew,
+    strict=True,
+    reason="libpq holds the whole server error; accepted in ADR 0025",
 )
 def test_error_with_a_huge_value_does_not_grow_memory(seeded: Seeded) -> None:
-    # A known hole, kept visible. strict=True makes this test fail, as a reminder to remove the
-    # xfail, on the day the memory really is bounded. raises= keeps any other failure, such as a
-    # missing database, from counting as the expected one.
+    # A known hole, accepted in ADR 0025 and kept visible. strict=True makes this test fail, as a
+    # reminder to remove the xfail, on the day the memory really is bounded. raises= keeps any other
+    # failure, such as a missing database, from counting as the expected one.
     measured = memory_growth(seeded, "select repeat('x', 50000000)::int")
     assert measured["rows"] == -1  # rejected, as expected
     check_memory_is_bounded(measured)
