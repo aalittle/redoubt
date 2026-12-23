@@ -34,7 +34,7 @@ flowchart LR
       trace["Trace writer"]
     end
 
-    runner["Go runner (week 4)\nsandbox-exec profile"]
+    runner["Generated Python\nsandbox-exec profile"]
     snap[("Snapshot file\nread-only, per run")]
     traces[("traces/*.jsonl\nlocal, 30-day retention")]
   end
@@ -65,7 +65,7 @@ Trust boundaries, from most to least trusted:
 | B1: your user account | Everything on the Mac | Out of scope (threat model 3) |
 | B2: harness code vs model output | Harness code is trusted; anything the model emits is not | Tool registry validates every call; capability check; human approval for writes |
 | B3: generated SQL | Runs as `redoubt_ask` | Postgres grants: `SELECT` on `ask.*` views only, plus query isolation (one statement, read-only transaction, timeouts), because no grant can stop a role changing its own settings. See technical-design §2. |
-| B4: generated code (week 4) | Runs in the Go runner's child | Kernel sandbox (seatbelt on macOS, no-network container on Linux) |
+| B4: generated code | Runs in a child of the harness, on a Mac only (ADR 0024) | Kernel sandbox (seatbelt) |
 | B5: imported data | Merchant names, memos | Marked as data in the prompt, pre-check, and it can never trigger a write on its own (B2 still applies) |
 | B6: viewer vs owner | Viewer's session | Capability tokens are minted per role; viewer gets no household-write capabilities; memory targets come from the proposal row, not the payload |
 | B7: other websites in your browser | Any page you visit can send requests to localhost | Host allowlist (blocks DNS rebinding), Origin + CSRF checks, plain-text rendering, strict CSP (technical-design §7a) |
@@ -107,7 +107,7 @@ redoubt/
 │   ├── injection.py               # sanitize(), strip_controls(), the scanner
 │   ├── query_isolation.py         # runs SQL as the pack's read role
 │   ├── trace.py                   # trace schema + writer
-│   ├── db/                        # roles, migration runner, pack discovery; pool to come
+│   ├── db/                        # roles, migration runner, pack discovery
 │   │   └── migrations/0001_init.sql ...
 │   ├── cli.py                     # `redoubt` command
 │   └── api/                       # FastAPI app for the web UI
@@ -120,7 +120,6 @@ redoubt/
 │   ├── generator/                 # synthetic household + injected rows
 │   ├── migrations/                # finance tables + ask.* views
 │   └── evals/                     # gold SQL, labeled set, suites
-├── runner/                        # Go sandbox runner (week 4)
 │   ├── main.go
 │   ├── profiles/macos.sb
 │   └── escape-suite/
@@ -169,4 +168,4 @@ A write follows the same path until step 4, where the tool's effect is `propose_
 | Trace (Must) | `trace.py`, `cli/trace.py` |
 | Injection defense (Must) | `injection.py` |
 | Evals (Must) | `examples/household_finance/evals/`, `redoubt evals` |
-| Sandbox (week 4) | `runner/`, harness tool type `code_exec` |
+| Sandbox | `sandbox.py`, `code_tool.py` (tools with effect `exec`) |

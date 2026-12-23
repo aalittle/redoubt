@@ -15,7 +15,14 @@ from pathlib import Path
 from typing import Any, Protocol
 from uuid import uuid4
 
-from redoubt.providers.base import ChatRequest, ChatResponse, ProviderError, Route, Usage
+from redoubt.providers.base import (
+    ChatRequest,
+    ChatResponse,
+    ModelOutputError,
+    ProviderError,
+    Route,
+    Usage,
+)
 from redoubt.providers.r7b_template import TranslationError, parse_model_output, v2_to_template
 
 DEFAULT_MODEL_DIR = Path.home() / ".redoubt" / "models" / "c4ai-command-r7b-12-2024-4bit"
@@ -55,7 +62,7 @@ class _MlxBackend:
         if not (model_dir / "config.json").is_file():
             raise ProviderError(
                 f"no model at {model_dir}. Download Command R7B 4-bit into ~/.redoubt/models/ "
-                "(see docs/spikes/r7b.md)"
+                "with scripts/prepare.sh"
             )
         try:
             loaded: Any = self._mlx_lm.load(str(model_dir))
@@ -131,10 +138,15 @@ class MlxProvider:
 
         # A fresh prefix per call, so call ids never repeat within a run. The model's own ids are
         # ignored. Raises ModelOutputError, which the loop's one-repair rule handles.
-        message = parse_model_output(raw, f"call_{uuid4().hex[:12]}")
+        usage = Usage(tokens_in=tokens_in, tokens_out=tokens_out)
+        try:
+            message = parse_model_output(raw, f"call_{uuid4().hex[:12]}")
+        except ModelOutputError as error:
+            error.usage = usage
+            raise
         return ChatResponse(
             message=message,
-            usage=Usage(tokens_in=tokens_in, tokens_out=tokens_out),
+            usage=usage,
             latency_ms=latency_ms,
             raw=raw,
         )
@@ -165,9 +177,13 @@ class MlxProvider:
                 tokens_in, tokens_out = step.tokens_in, step.tokens_out
                 timeout = request.timeout_seconds
                 if timeout is not None and self._clock() - started > timeout:
-                    raise ProviderError(f"the model ran past the {timeout:.0f} s time limit")
+                    error = ProviderError(f"the model ran past the {timeout:.0f} s time limit")
+                    error.usage = Usage(tokens_in=tokens_in, tokens_out=tokens_out)
+                    raise error
         except ProviderError:
             raise
         except Exception as error:  # Metal out of memory and the like
-            raise ProviderError(f"generation failed: {type(error).__name__}") from None
+            failed = ProviderError(f"generation failed: {type(error).__name__}")
+            failed.usage = Usage(tokens_in=tokens_in, tokens_out=tokens_out)
+            raise failed from None
         return "".join(pieces), tokens_in, tokens_out

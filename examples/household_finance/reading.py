@@ -22,6 +22,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Literal, get_args
 
+from household_finance.stores import STORE_SQL, group_stores, store_name
 from redoubt.reading import CorrectionError, Reading, ReadingField, ReadingUnavailable, Source
 from redoubt.tools import ToolResult
 
@@ -158,21 +159,15 @@ COMMON_WORDS = frozenset(
 )
 
 
-def merchant_key(description: str) -> str:
-    """'STARBUCKS #7781' -> 'starbucks', 'SOBEYS #412 REFUND' -> 'sobeys'."""
-    text = re.sub(r"\s+REFUND$", "", description, flags=re.IGNORECASE)
-    text = re.sub(r"\s+\S*\d\S*$", "", text)
-    return text.strip().lower()
-
-
 @dataclass(frozen=True)
 class Vocabulary:
     """Names from the database, and the pack's words for them."""
 
-    merchants: dict[str, tuple[str, ...]]  # merchant key -> its raw descriptions
+    merchants: dict[str, tuple[str, ...]]  # store -> every description that means it (stores.py)
     categories: tuple[str, ...]
     accounts: tuple[str, ...]
     left_out: tuple[str, ...] | None = ()  # categories left out of totals; None if unknown
+    similar: Mapping[str, tuple[str, ...]] = field(default_factory=dict[str, tuple[str, ...]])
 
     @classmethod
     def from_names(
@@ -182,15 +177,18 @@ class Vocabulary:
         accounts: list[str],
         left_out: Sequence[str] | None = (),
     ) -> "Vocabulary":
-        merchants: dict[str, list[str]] = {}
-        for description in descriptions:
-            merchants.setdefault(merchant_key(description), []).append(description)
+        stores = group_stores(descriptions)
         return cls(
-            merchants={key: tuple(sorted(names)) for key, names in sorted(merchants.items())},
+            merchants=stores.spellings,
+            similar=stores.similar,
             categories=tuple(sorted(categories)),
             accounts=tuple(sorted(accounts)),
             left_out=None if left_out is None else tuple(sorted(left_out)),
         )
+
+    def written(self, store: str) -> list[str]:
+        """The names the bank uses for a store, without the numbers."""
+        return sorted({store_name(d) for d in self.merchants.get(store, (store,))})
 
 
 # ---- the reading -------------------------------------------------------------------------------
@@ -1072,13 +1070,26 @@ def _in(column: str, values: list[str]) -> str:
     return f"{column} IN ({', '.join(_quote(v) for v in values)})"
 
 
-# merchant_key() in SQL: drop a trailing ' REFUND', then a trailing store number, then trim and
-# lowercase. Filters and groups use it, so every store of a chain counts, even ones the
-# vocabulary never saw.
-MERCHANT_SQL = (
-    r"lower(btrim(regexp_replace(regexp_replace(description, '\s+REFUND$', '', 'i'), "
-    r"'\s+\S*\d\S*$', '')))"
-)
+def _at(stores: list[str], vocab: Vocabulary) -> str:
+    """Rows at these stores, by every way the bank writes them."""
+    return _in(STORE_SQL, [name for store in stores for name in vocab.written(store)])
+
+
+def _with_stores(vocab: Vocabulary) -> str:
+    """The view, with the store that each name means where they differ. A list of values, because
+    which names belong together is worked out from all of them, not from each one."""
+    pairs = [
+        f"({_quote(name)}, {_quote(store)})"
+        for store in vocab.merchants
+        for name in vocab.written(store)
+        if name != store
+    ]
+    if not pairs:
+        pairs = ["(NULL::text, NULL::text)"]
+    return (
+        f"ask.transactions LEFT JOIN (VALUES {', '.join(pairs)}) AS s(written, store)"
+        f" ON s.written = {STORE_SQL}"
+    )
 
 
 def build_sql(reading: FinanceReading, vocab: Vocabulary) -> tuple[str | None, list[str]]:
@@ -1109,7 +1120,7 @@ def build_sql(reading: FinanceReading, vocab: Vocabulary) -> tuple[str | None, l
     if reading.categories:
         where.append(_in("category", reading.categories))
     if reading.merchants:
-        where.append(_in(MERCHANT_SQL, reading.merchants))
+        where.append(_at(reading.merchants, vocab))
     if reading.accounts:
         where.append(_in("account", reading.accounts))
     if reading.months:
@@ -1119,7 +1130,7 @@ def build_sql(reading: FinanceReading, vocab: Vocabulary) -> tuple[str | None, l
     if reading.excluded_categories:
         where.append(f"(category IS NULL OR NOT {_in('category', reading.excluded_categories)})")
     if reading.excluded_merchants:
-        where.append(f"NOT {_in(MERCHANT_SQL, reading.excluded_merchants)}")
+        where.append(f"NOT {_at(reading.excluded_merchants, vocab)}")
 
     # `spend` is 0 for a category left out of totals. Asked for by name, it still has an answer.
     # A total nets money in against money out. One item is counted by its size: a payment to a card
@@ -1150,9 +1161,13 @@ def build_sql(reading: FinanceReading, vocab: Vocabulary) -> tuple[str | None, l
         over = f"{size if measure == 'spend' else value} > {reading.min_amount}"
         rows, items = [*rows, over], [*items, over]
 
+    source = "ask.transactions"
+    if kind in GROUPED and reading.group_by == "merchant":
+        source = _with_stores(vocab)
+
     def query(select: str, conditions: list[str], tail: str = "") -> str:
         clause = f" WHERE {' AND '.join(conditions)}" if conditions else ""
-        return f"SELECT {select} FROM ask.transactions{clause}{tail}"
+        return f"SELECT {select} FROM {source}{clause}{tail}"
 
     if kind == "total":
         return query(f"SUM({value}) AS total", rows), []
@@ -1174,12 +1189,12 @@ def build_sql(reading: FinanceReading, vocab: Vocabulary) -> tuple[str | None, l
         else:
             tail = f" GROUP BY {column} ORDER BY total DESC LIMIT 1"
         return query(f"{column}, SUM({value}) AS total", rows, tail), []
-    # A merchant is its key, so two store numbers of one chain are one merchant. Rows with no
+    # A merchant is a store, so two branches of one chain are one merchant. Rows with no
     # category stay in as their own group: dropping them silently would change the totals.
     if reading.group_by == "category":
         column, label = "category", "category"
     else:
-        column, label = MERCHANT_SQL, "merchant"
+        column, label = f"COALESCE(s.store, {STORE_SQL})", "merchant"
     if kind == "per_group":
         tail = f" GROUP BY 1 HAVING SUM({value}) <> 0 ORDER BY 1"
         return query(f"{column} AS {label}, SUM({value}) AS total", rows, tail), []
@@ -1193,6 +1208,20 @@ def build_sql(reading: FinanceReading, vocab: Vocabulary) -> tuple[str | None, l
 
 def _names(values: list[str], empty: str) -> str:
     return ", ".join(values) if values else empty
+
+
+def _store_names(stores: list[str], empty: str, vocab: Vocabulary) -> str:
+    """Each store, how many of the bank's names it covers, and which like it are not counted."""
+    parts: list[str] = []
+    for store in stores:
+        notes: list[str] = []
+        if (ways := len(vocab.written(store))) > 1:
+            notes.append(f"{ways} ways the bank writes it")
+        if apart := [s for s in vocab.similar.get(store, ()) if s not in stores]:
+            more = f" and {len(apart) - 5} more" if len(apart) > 5 else ""
+            notes.append(f"not counted: {', '.join(apart[:5])}{more}")
+        parts.append(f"{store} ({'; '.join(notes)})" if notes else store)
+    return ", ".join(parts) or empty
 
 
 def _measure_text(reading: FinanceReading, vocab: Vocabulary) -> str:
@@ -1231,12 +1260,12 @@ def show_fields(reading: FinanceReading, vocab: Vocabulary) -> tuple[ReadingFiel
         "kind": f"{reading.kind} ({kind_help})",
         "measure": _measure_text(reading, vocab),
         "categories": _names(reading.categories, "any"),
-        "merchants": _names(reading.merchants, "any"),
+        "merchants": _store_names(reading.merchants, "any", vocab),
         "accounts": _names(reading.accounts, "any"),
         "months": months,
         "status": f"{reading.status} only" if reading.status else "posted and pending",
         "excluded_categories": _names(reading.excluded_categories, "none"),
-        "excluded_merchants": _names(reading.excluded_merchants, "none"),
+        "excluded_merchants": _store_names(reading.excluded_merchants, "none", vocab),
         "min_amount": f"over {reading.min_amount}" if reading.min_amount is not None else "none",
         "n": str(reading.n) if reading.n is not None else "not used",
         "group_by": reading.group_by or "not used",

@@ -10,11 +10,12 @@ from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
 from types import TracebackType
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Any, Literal, Self, get_args, get_origin
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
+from redoubt.privacy import PrivateText
 from redoubt.providers.base import Route
 
 RAW_OUTPUT_LIMIT = 2000
@@ -154,6 +155,7 @@ class Blocked(_Event):
         "sandbox",
         "limit",
         "budget",
+        "cloud",
         "proposal",
         "correction",
         "web",
@@ -174,7 +176,9 @@ class MemoryRead(_Event):
 
 class MemoryWrite(_Event):
     type: Literal["memory_write"] = "memory_write"
-    proposal_id: UUID
+    action: str = "approved"  # or rejected, deleted, expired, shared, unshared
+    entry_id: UUID | None = None
+    proposal_id: UUID | None = None  # none when the member changed it directly
     memory_type: str
     content_sha256: str  # never the text itself: deleted memory must leave no copy
 
@@ -266,6 +270,40 @@ TraceEvent = Annotated[
 _EVENT = TypeAdapter[TraceEvent](TraceEvent)
 
 
+# Fields the harness fills with its own words, and the question, which is kept as the member typed
+# it. Every other string is checked for quotes of private text, a new field included.
+_NOT_CHECKED = frozenset(
+    {
+        "action",
+        "agent",
+        "harness_version",
+        "pack",
+        "provider",
+        "stop_reason",
+        "surface",
+        "user_input",
+    }
+)
+
+
+def _is_code(annotation: Any) -> bool:
+    """Whether a field holds one of a fixed set of words, such as a stop reason."""
+    return get_origin(annotation) is Literal or any(_is_code(a) for a in get_args(annotation))
+
+
+def _hide(value: Any, private: PrivateText) -> Any:
+    """Blank out quotes of private text in every string, however deeply nested."""
+    if isinstance(value, str):
+        return private.hide(value)
+    if isinstance(value, dict):
+        return {_hide(k, private): _hide(v, private) for k, v in value.items()}  # pyright: ignore[reportUnknownVariableType]
+    if isinstance(value, BaseModel):
+        return _hide(value.model_dump(), private)
+    if isinstance(value, list | tuple | set | frozenset):
+        return [_hide(item, private) for item in value]  # pyright: ignore[reportUnknownVariableType]
+    return value
+
+
 def trace_path(root: Path, run_id: UUID, day: date) -> Path:
     return root / day.isoformat() / f"{run_id}.jsonl"
 
@@ -300,6 +338,7 @@ class TraceWriter:
     def __init__(self, path: Path, run_id: UUID) -> None:
         self.path = path
         self.run_id = run_id
+        self.private = PrivateText()  # what later events must not quote
         self._seq = 0
         self._ended = False
         try:
@@ -331,7 +370,15 @@ class TraceWriter:
         """Build one event, stamp it, write it, and flush it."""
         if self._ended:
             raise RuntimeError("run_end must be the last event in a run's trace")
-        cleaned = {name: _clean(value) for name, value in fields.items()}
+        # Hidden before it is cut to length, or half a quote could be left at the cut.
+        hidden = {
+            name: value
+            if name in _NOT_CHECKED or _is_code(event_type.model_fields[name].annotation)
+            else _hide(value, self.private)
+            for name, value in fields.items()
+            if name in event_type.model_fields
+        }
+        cleaned = {name: _clean(value) for name, value in (fields | hidden).items()}
         event = event_type(run_id=self.run_id, seq=self._seq, ts=datetime.now(UTC), **cleaned)
         try:
             self._file.write((event.model_dump_json() + "\n").encode("utf-8"))

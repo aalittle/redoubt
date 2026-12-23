@@ -434,7 +434,7 @@ def test_loop_builds_tool_and_user_messages_only_through_the_guarded_paths() -> 
         "Document": {"document"},
         "SystemMessage": {"loop"},
         "UserMessage": {"question"},
-        "AssistantMessage": {"memory_turn"},
+        "AssistantMessage": {"memory_turn", "data_turn"},
     }
     assert constant_users  # the repair prompts are fixed text, with nothing from outside in them
     source = ast.get_source_segment(
@@ -459,7 +459,7 @@ def message_class_uses(path: Path, names: set[str]) -> list[str]:
 
 
 def test_no_other_module_builds_a_message_for_the_model() -> None:
-    """The provider's parser may build the model's own reply. Nothing else outside the loop."""
+    """Each provider's parser may build the model's own reply. Nothing else outside the loop."""
     harness = Path(redoubt.__file__).parent
     repo = harness.parent.parent
     names = {"ToolMessage", "UserMessage", "SystemMessage", "Document", "DocumentContent"}
@@ -467,7 +467,9 @@ def test_no_other_module_builds_a_message_for_the_model() -> None:
     assert harness / "loop.py" in paths
     outside = [path for path in paths if path != harness / "loop.py"]
     assert not [use for path in outside for use in message_class_uses(path, names)]
-    assistant = [path for path in outside if path.name != "r7b_template.py"]
+    parsers = {harness / "providers" / name for name in ("r7b_template.py", "cohere_api.py")}
+    assert parsers <= set(outside)
+    assistant = [path for path in outside if path not in parsers]
     assert not [use for path in assistant for use in message_class_uses(path, {"AssistantMessage"})]
 
 

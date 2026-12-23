@@ -39,8 +39,15 @@ from redoubt.messages import (
     ToolCall,
     ToolMessage,
     UserMessage,
+    too_deep,
 )
-from redoubt.providers.base import ChatRequest, ModelOutputError, ModelProvider, ProviderError
+from redoubt.providers.base import (
+    ChatRequest,
+    ModelOutputError,
+    ModelProvider,
+    ProviderError,
+    Usage,
+)
 from redoubt.tools import Proposal, ToolContext, ToolContractError, ToolError, ToolResult
 from redoubt.trace import (
     RAW_OUTPUT_LIMIT,
@@ -67,6 +74,8 @@ MAX_PROBLEMS_SHOWN = 5
 _CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 MEMORY_CALL_ID = "member_notes"
 MEMORY_TOOL_NAME = "read_member_notes"
+DATA_CALL_ID = "job_data"
+DATA_TOOL_NAME = "read_job_data"
 
 
 @dataclass(frozen=True)
@@ -99,6 +108,59 @@ class Authorizer(Protocol):
 class AccessError(Exception):
     """Whether the run may do something could not be found out. Ends the run: a check that failed
     is not a yes. The message is safe to show."""
+
+
+class ModelRouter(Protocol):
+    """Picks the model before each call. In production, `routing.Router`."""
+
+    notices: list[str]  # for the person: warnings, and each step down
+    rules_only: bool  # no model may be used any more
+
+    def choose(self) -> ModelProvider | None:
+        """None when no model may be used. Traces the choice."""
+        ...
+
+    def used(self, provider: ModelProvider, usage: Usage) -> None: ...
+
+    def failed(self, provider: ModelProvider) -> bool:
+        """True if another model takes over."""
+        ...
+
+
+class OneModel:
+    """Always the same model, and no caps. For tests: production runs get a Router."""
+
+    def __init__(
+        self,
+        provider: ModelProvider,
+        trace: TraceWriter,
+        reason: str,
+        budget_ok: Callable[[], bool],
+    ) -> None:
+        self.notices: list[str] = []
+        self.rules_only = False
+        self._provider = provider
+        self._trace = trace
+        self._reason = reason
+        self._budget_ok = budget_ok
+        self._traced = False
+
+    def choose(self) -> ModelProvider | None:
+        if not self._traced:
+            self._trace.emit(
+                RouteEvent,
+                route=self._provider.route,
+                provider=self._provider.name,
+                reason=self._reason,
+            )
+            self._traced = True
+        return self._provider if self._budget_ok() else None
+
+    def used(self, provider: ModelProvider, usage: Usage) -> None:
+        pass
+
+    def failed(self, provider: ModelProvider) -> bool:
+        return False
 
 
 # Stores a proposal and puts it in the trace. Returns its id, or raises ProposalError.
@@ -136,6 +198,8 @@ class RunResult:
     outcomes: list[ToolOutcome] = field(default_factory=lambda: [])
     steps: int = 0
     tool_calls: int = 0
+    notices: list[str] = field(default_factory=lambda: [])  # what the router has to say
+    rules_only: bool = False  # no model may be used, so the caller may answer from rules
 
 
 class _Stop(Exception):
@@ -164,14 +228,16 @@ def _parse_arguments(text: str) -> dict[str, Any] | None:
     """The call's arguments, or None if they are not a JSON object.
 
     json.loads accepts NaN and Infinity, and turns 1e999 into infinity. All of them slip past
-    checks like `amount > 100`. Very large integers raise ValueError and deep nesting raises
-    RecursionError.
+    checks like `amount > 100`. Very large integers raise ValueError. Very deep
+    nesting raises RecursionError here, or a little less deep, in whatever reads them next.
     """
     try:
         arguments = json.loads(text, parse_constant=_reject_constant, parse_float=_finite_float)
     except (ValueError, RecursionError):
         return None
-    return cast(dict[str, Any], arguments) if isinstance(arguments, dict) else None
+    if not isinstance(arguments, dict) or too_deep(cast(object, arguments)):
+        return None
+    return cast(dict[str, Any], arguments)
 
 
 def _history_arguments(text: str) -> str:
@@ -230,12 +296,11 @@ class _Run:
         self,
         agent: AgentSpec,
         tools: dict[str, AnyTool],
-        provider: ModelProvider,
+        router: ModelRouter,
         context: ToolContext,
         trace: TraceWriter,
         authorize: Authorizer,
         limits: Limits,
-        budget_ok: Callable[[], bool],
         clock: Callable[[], float],
         memory: Sequence[MemoryNote],
         store: StoreProposal | None,
@@ -246,11 +311,10 @@ class _Run:
         self.store = store
         self.end = end
         self.tools = tools
-        self.provider = provider
+        self.router = router
         self.trace = trace
         self.authorize = authorize
         self.limits = limits
-        self.budget_ok = budget_ok
         self.clock = clock
         self.started = clock()
         self.context = replace(context, seconds_left=self.seconds_left)
@@ -261,6 +325,11 @@ class _Run:
         # With a private tool or memory around, a near-miss name or a cut-off reply may hold
         # private text.
         self.has_sensitive = bool(memory) or any(tool.sensitive for tool in tools.values())
+        # Whether the model has read private text, or written some itself for a private tool.
+        # From then on its prose may repeat it in other words.
+        self.private_seen = bool(memory)
+        for note in memory:
+            trace.private.add(note.text)
         self.stored: list[UUID] = []  # proposals now waiting, whatever happens to the run
         self.tokens_in = 0
         self.tokens_out = 0
@@ -273,9 +342,20 @@ class _Run:
             self.trace.emit(Blocked, what="limit", detail="wall clock limit reached")
             raise _Stop("limit_reached", "the run reached its time limit")
 
+    def traced_prose(self, text: str | None, private: bool = False) -> str | None:
+        return content_hash(text) if text and (private or self.private_seen) else text
+
     def traced_arguments(self, call: ToolCall, tool: AnyTool | None) -> str:
-        private = tool.sensitive if tool else self.has_sensitive
-        return content_hash(call.function.arguments) if private else call.function.arguments
+        text = call.function.arguments
+        if tool.sensitive if tool else self.has_sensitive:
+            return content_hash(text)
+        if not self.private_seen:
+            return text
+        # Decoded, so that a quote written as \u0053ECRET is found when the trace is written.
+        arguments = _parse_arguments(text)
+        return (
+            content_hash(text) if arguments is None else json.dumps(arguments, ensure_ascii=False)
+        )
 
     def emit_tool_call(self, call: ToolCall) -> AnyTool | None:
         tool = self.tools.get(call.function.name)
@@ -366,6 +446,8 @@ class _Run:
             outcome = tool.run(self.context, arguments)
         except ToolError as exc:
             message = _short(str(exc))
+            if tool.sensitive:
+                self.trace.private.add(message)
             recorded = "ToolError" if tool.sensitive else message
             if exc.blocked is not None:
                 self.trace.emit(Blocked, what=exc.blocked, detail=f"{name}: {recorded}")
@@ -404,6 +486,8 @@ class _Run:
             json.dumps(outcome.data)
         except (TypeError, ValueError) as exc:
             raise ToolContractError(f"tool {tool.name} returned data that isn't JSON") from exc
+        if tool.sensitive:
+            self.trace.private.add(outcome.data)
         message = self.document(call.id, outcome.data, private=tool.sensitive)
         self.trace.emit(
             ToolResultEvent,
@@ -463,7 +547,22 @@ class _Run:
         self.result.proposals.append(proposal)
         return self.document(call.id, {"status": "awaiting_approval"})
 
-    def model_turn(self, messages: list[Message], step: int) -> AssistantMessage | None:
+    def choose(self) -> ModelProvider:
+        provider = self.router.choose()
+        if provider is None:
+            self.trace.emit(Blocked, what="budget", detail="token budget used up")
+            raise _Stop("budget_exhausted", "the token budget is used up")
+        return provider
+
+    def count(self, provider: ModelProvider, usage: Usage | None) -> None:
+        if usage is not None:
+            self.tokens_in += usage.tokens_in
+            self.tokens_out += usage.tokens_out
+            self.router.used(provider, usage)
+
+    def model_turn(
+        self, provider: ModelProvider, messages: list[Message], step: int
+    ) -> AssistantMessage | None:
         """One model call. Returns None when the reply could not be parsed and may be retried."""
         request = ChatRequest(
             messages=messages,
@@ -472,23 +571,30 @@ class _Run:
             timeout_seconds=max(self.seconds_left(), 0.0),
         )
         try:
-            response = self.provider.chat(request)
+            response = provider.chat(request)
         except ModelOutputError as exc:
             self.trace.emit(
                 ErrorEvent,
                 where="model_output",
-                message=f"{exc.reason}: {exc.detail}",
+                # The detail can quote the reply, which may hold private text in any words.
+                message=exc.reason if self.has_sensitive else f"{exc.reason}: {exc.detail}",
                 recoverable=self.malformed < 1,
                 raw=None if self.has_sensitive else exc.raw[:RAW_OUTPUT_LIMIT],
             )
+            self.count(provider, exc.usage)
             self.count_malformed(exc.reason)
             return None
         except ProviderError as exc:
-            self.trace.emit(ErrorEvent, where="provider", message=str(exc), recoverable=False)
-            raise _Stop("error", f"the model is unavailable: {exc}") from exc
+            self.count(provider, exc.usage)
+            another = self.router.failed(provider)
+            self.trace.emit(ErrorEvent, where="provider", message=str(exc), recoverable=another)
+            if not another:
+                raise _Stop("error", f"the model is unavailable: {exc}") from exc
+            # A different model, once. A router only ever moves down, so this can't go round.
+            self.check_time()
+            return self.model_turn(self.choose(), messages, step)
 
-        self.tokens_in += response.usage.tokens_in
-        self.tokens_out += response.usage.tokens_out
+        self.count(provider, response.usage)
         reply = response.message
         # Private arguments would otherwise reach the trace through the model's own text.
         private = any(
@@ -498,18 +604,25 @@ class _Run:
         self.trace.emit(
             ModelCall,
             step=step,
-            provider=self.provider.name,
+            provider=provider.name,
             tokens_in=response.usage.tokens_in,
             tokens_out=response.usage.tokens_out,
             latency_ms=response.latency_ms,
             temperature=request.temperature,
             seed=request.seed,
-            tool_plan=None if private else reply.tool_plan,
-            raw_output=None if private or not response.raw else response.raw[:RAW_OUTPUT_LIMIT],
+            tool_plan=self.traced_prose(reply.tool_plan, private),
+            raw_output=self.traced_prose((response.raw or "")[:RAW_OUTPUT_LIMIT] or None, private),
         )
         return reply
 
     def run_calls(self, calls: list[ToolCall], messages: list[Message]) -> None:
+        # Before any of them is traced: an earlier call may quote what a later one is given.
+        for call in calls:
+            tool = self.tools.get(call.function.name)
+            if tool is not None and tool.sensitive:
+                self.private_seen = True
+                arguments = _parse_arguments(call.function.arguments)
+                self.trace.private.add(call.function.arguments if arguments is None else arguments)
         for index, call in enumerate(calls):
             self.check_time()
             messages.append(self.handle_call(call))
@@ -544,6 +657,12 @@ class _Run:
             self.document(MEMORY_CALL_ID, notes, private=True),
         ]
 
+    def data_turn(self, data: dict[str, Any]) -> list[Message]:
+        """What a job works on, as a document: the same shape as memory, for the same reason."""
+        self.seen_call_ids.add(DATA_CALL_ID)
+        call = ToolCall(id=DATA_CALL_ID, function=FunctionCall(name=DATA_TOOL_NAME, arguments="{}"))
+        return [AssistantMessage(tool_calls=[call]), self.document(DATA_CALL_ID, data)]
+
     def history(self, reply: AssistantMessage) -> AssistantMessage:
         cleaned = _for_history(reply)
         before, after = _history_fields(reply), _history_fields(cleaned)
@@ -557,24 +676,24 @@ class _Run:
             )
         return cleaned
 
-    def loop(self, user_input: str) -> None:
+    def loop(self, user_input: str, data: dict[str, Any] | None) -> None:
         messages: list[Message] = [
             SystemMessage(content=self.agent.instructions),  # the pack's words, not data
             self.question(user_input),
         ]
         if self.memory:
             messages.extend(self.memory_turn())
+        if data is not None:
+            messages.extend(self.data_turn(data))
         while True:
-            if not self.budget_ok():
-                self.trace.emit(Blocked, what="budget", detail="token budget used up")
-                raise _Stop("budget_exhausted", "the token budget is used up")
+            provider = self.choose()
             if self.result.steps >= self.limits.max_steps:
                 self.trace.emit(Blocked, what="limit", detail="max steps reached")
                 raise _Stop("limit_reached", "the run reached its step limit")
             self.check_time()
 
             self.result.steps += 1
-            reply = self.model_turn(messages, self.result.steps)
+            reply = self.model_turn(provider, messages, self.result.steps)
             if reply is None:
                 messages.append(
                     UserMessage(content="Your last reply could not be read. Reply again.")
@@ -641,6 +760,7 @@ def run_agent(
     trace: TraceWriter,
     authorize: Authorizer,
     *,
+    router: ModelRouter | None = None,
     route_reason: str = "agent_default",
     surface: str = "cli",
     eval_mode: bool = False,
@@ -648,6 +768,7 @@ def run_agent(
     budget_ok: Callable[[], bool] = lambda: True,
     clock: Callable[[], float] = time.monotonic,
     memory: Sequence[MemoryNote] = (),
+    data: dict[str, Any] | None = None,
     begin: Callable[[], None] | None = None,
     store: StoreProposal | None = None,
     end: EndRun | None = None,
@@ -656,21 +777,23 @@ def run_agent(
 
     `begin`, `store` and `end` are the rest of what `authorize` belongs to: they mint the run's
     tokens, store its proposals and revoke the tokens. Without `store`, a proposal is only returned.
+    `data` is what a job works on. The model gets it as a document, checked like a tool result.
+    With `router`, it picks the model for each call and `provider` is not used.
 
     Nothing the model, a tool, or the authorizer does escapes as an exception, and a run_end is
     always attempted. Only a wrong setup (see _check_boundary) or an interrupt such as Ctrl-C is
     raised, and an interrupt still gets its run_end first.
     """
     _check_boundary(agent, tools, context, trace)
+    router = router or OneModel(provider, trace, route_reason, budget_ok)
     run = _Run(
         agent,
         tools,
-        provider,
+        router,
         context,
         trace,
         authorize,
         limits or Limits(),
-        budget_ok,
         clock,
         memory,
         store,
@@ -689,11 +812,11 @@ def run_agent(
             user_input=user_input,
             harness_version=redoubt.__version__,
             eval_mode=eval_mode,
+            kind="question" if data is None else "job",
         )
-        trace.emit(RouteEvent, route=provider.route, provider=provider.name, reason=route_reason)
         if begin is not None:
             begin()
-        run.loop(user_input)
+        run.loop(user_input, data)
     except _Stop as stop:
         result.stop_reason = stop.reason
         result.error = strip_controls(stop.error) if stop.error else None
@@ -706,12 +829,14 @@ def run_agent(
     except Exception as exc:  # a harness or handler bug: end the run cleanly, with a record
         result.stop_reason = "error"
         result.error = f"internal error: {type(exc).__name__}"
-        _emit_quietly(trace, where="harness", message=_describe(exc))
+        described = type(exc).__name__ if run.private_seen else _describe(exc)
+        _emit_quietly(trace, where="harness", message=described)
     except BaseException:  # Ctrl-C and friends: record it, then let it through
         result.stop_reason = "error"
         result.error = "interrupted"
         raise
     finally:
+        result.notices, result.rules_only = list(router.notices), router.rules_only
         _finish(run)
     return result
 
@@ -760,7 +885,7 @@ def _finish(run: _Run) -> None:
             RunEnd,
             stop_reason=result.stop_reason,
             error=result.error,
-            answer=result.answer,
+            answer=run.traced_prose(result.answer),
             steps=result.steps,
             tool_calls=result.tool_calls,
             tokens_in=run.tokens_in,

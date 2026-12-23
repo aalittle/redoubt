@@ -15,7 +15,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TextIO
+from typing import Any, TextIO
 from uuid import UUID, uuid4
 
 import redoubt
@@ -25,6 +25,7 @@ from redoubt.db.packs import PackDb
 from redoubt.injection import strip_controls
 from redoubt.loop import RunResult, run_agent
 from redoubt.members import Member
+from redoubt.memory import notes_for
 from redoubt.providers.base import ModelProvider
 from redoubt.reading import (
     CorrectionError,
@@ -33,6 +34,7 @@ from redoubt.reading import (
     ReadingUnavailable,
     parse_corrections,
 )
+from redoubt.routing import Router
 from redoubt.sessions import Connection, Surface, open_session
 from redoubt.tools import Role, Table, ToolContext, ToolError, ToolResult
 from redoubt.trace import (
@@ -108,9 +110,15 @@ def run_question(
     conn: Connection,
     caller: Caller,
     master_key: bytes,
+    api: ModelProvider | None = None,
+    use_api: bool = False,
+    data: dict[str, Any] | None = None,
+    eval_mode: bool = False,
 ) -> tuple[RunResult, Path]:
     """Let the agent's model answer, as this member. `conn` is for tokens and proposals. The
-    model's SQL never runs on it."""
+    model's SQL never runs on it. `provider` is the local model. `api` is the cloud one, and
+    is used only if `use_api` says the person asked and the router finds that it may be.
+    `data` makes it a job: see run_agent."""
     run_id = uuid4()
     path = trace_path(root, run_id, now().date())
     tools = {tool.name: tool for tool in pack.tools if tool.name in agent.tools}
@@ -123,8 +131,11 @@ def run_question(
         pack=agent.pack,
     )
     kinds = {kind.name: kind for kind in pack.proposal_kinds}
+    # Before the trace starts: a run that can't read its notes says so, and doesn't guess.
+    memory = notes_for(conn, caller.membership_id, agent)
     with TraceWriter(path, run_id) as trace:
         access = RunAccess(conn, master_key, kinds, context, tools, trace)
+        router = Router(conn, agent, context, trace, provider, api, use_api=use_api)
         result = run_agent(
             agent,
             tools,
@@ -134,6 +145,10 @@ def run_question(
             trace,
             access.authorize,
             surface=caller.surface,
+            router=router,
+            memory=memory,
+            data=data,
+            eval_mode=eval_mode,
             begin=lambda: access.begin(path),
             store=access.store,
             end=access.end,
@@ -170,6 +185,7 @@ def run_reading(
     *,
     caller: Caller,
     corrects: UUID | None = None,
+    eval_mode: bool = False,
 ) -> tuple[ReadingResult, Path]:
     """Read the question, then run the SQL built from the reading, as the pack's read role.
 
@@ -194,7 +210,7 @@ def run_reading(
                 pack=agent.pack,
                 user_input=question,
                 harness_version=redoubt.__version__,
-                eval_mode=False,
+                eval_mode=eval_mode,
                 corrects=corrects,
             )
             trace.emit(RouteEvent, route="rules", provider="reader", reason="agent has a reader")
@@ -362,6 +378,12 @@ def _cell(value: str | None) -> str:
     return "(none)" if value is None else one_line(value)
 
 
+BUDGET_REACHED = (
+    "the token budget is used up. A session's budget starts again after 30 minutes idle,"
+    " a month's on the 1st. An owner can raise a cap with `redoubt budget --set local`."
+)
+
+
 def report(result: RunResult, path: Path, out: TextIO, err: TextIO) -> int:
     """Print the outcome. Exit 0 only when the run answered and its last tool call returned rows.
 
@@ -369,6 +391,8 @@ def report(result: RunResult, path: Path, out: TextIO, err: TextIO) -> int:
     about money: the rows shown would not be the ones the model's words rest on. Every successful
     table is shown, in order, so a question answered with two queries shows both.
     """
+    for notice in result.notices:
+        print(f"Notice: {one_line(notice)}", file=out)
     if result.stop_reason == "awaiting_approval":
         for proposal in result.proposals:
             print(f"The agent proposes a change: {one_line(proposal.kind)}", file=out)
@@ -397,6 +421,8 @@ def report(result: RunResult, path: Path, out: TextIO, err: TextIO) -> int:
 
     if result.stop_reason != "answered":  # why the run stopped, not an earlier failure
         reason = result.error or result.stop_reason
+        if result.stop_reason == "budget_exhausted":
+            reason = BUDGET_REACHED
     elif last is not None and last.error is not None:
         reason = f"the last tool call failed: {last.error}"
     else:

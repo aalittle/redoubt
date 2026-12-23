@@ -46,6 +46,7 @@ from redoubt.loop import RunResult
 from redoubt.members import find_member
 from redoubt.messages import AssistantMessage
 from redoubt.providers.base import ChatRequest, ChatResponse
+from redoubt.routing import Router
 from redoubt.sessions import end_sessions, open_session
 from redoubt.signing import derive_key
 from redoubt.tools import Proposal, Role, Tool, ToolContext, ToolError, ToolResult
@@ -633,8 +634,12 @@ def test_the_token_itself_is_never_in_a_trace_or_sent_to_the_model(world: World)
     assert token is not None and "rdbt1" not in repr(token)
 
 
-def test_a_check_that_cannot_be_done_ends_the_run(world: World) -> None:
-    result = world.ask(Meanwhile(world.conn.close, RENAME))
+def test_a_check_that_cannot_be_done_ends_the_run(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Lost after the call is counted, and before its tool call is checked.
+    monkeypatch.setattr(Router, "used", lambda *_: world.conn.close())
+    result = world.ask(FakeProvider(RENAME))
     assert result.stop_reason == "error" and world.ran == []
     assert result.error is not None and result.error.startswith("could not check permission: ")
     assert {e.where for e in world.of(ErrorEvent)} == {"access"}

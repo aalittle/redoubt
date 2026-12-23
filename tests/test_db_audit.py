@@ -4,7 +4,10 @@ Each case plants one piece of stray state the way an attacker or a careless hand
 checks the audit names it. The clean database must pass first, or these would prove nothing.
 """
 
+import subprocess
+import sys
 from collections.abc import Iterator
+from pathlib import Path
 
 import psycopg
 import pytest
@@ -12,6 +15,7 @@ from conftest import ASK_ROLE
 from psycopg import sql
 
 from redoubt.cli import main
+from redoubt.db import command as command_module
 from redoubt.db.audit import AuditError, audit_database
 from redoubt.db.bootstrap import APP_ROLE, OWNER_ROLE, bootstrap
 from redoubt.db.migrate import run_migrations
@@ -204,6 +208,16 @@ def test_a_clean_database_passes(built_settings: DbSettings, packs: list[PackDb]
             "grant execute on function pg_terminate_backend(integer, bigint) to public",
             "can run pg_terminate_backend",
         ),
+        (
+            SUPERUSER,
+            "grant execute on function pg_read_file(text) to redoubt_ask",
+            "redoubt_ask was given pg_read_file(text)",
+        ),
+        (
+            OWNER_ROLE,
+            "alter view ask.transactions reset (security_barrier)",
+            "ask.transactions has no security_barrier",
+        ),
     ],
 )
 def test_audit_refuses_stray_state(
@@ -348,3 +362,53 @@ def test_a_parameter_grant_is_caught(built_settings: DbSettings, packs: list[Pac
             audit_database(built_settings, packs)
     finally:
         run_as(built_settings, SUPERUSER, f"revoke set on parameter {parameter} from redoubt_app")
+
+
+def test_a_changed_database_stops_ask_and_web_before_they_start(
+    built_settings: DbSettings,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("REDOUBT_DATABASE", built_settings.database)
+    monkeypatch.setenv("REDOUBT_TRACE_DIR", str(tmp_path))
+    stray = "redoubt_ask has SELECT on public.txn"
+    with built_settings.connect(OWNER_ROLE, autocommit=True) as conn:
+        conn.execute("grant select on txn to redoubt_ask")
+    for command in (["ask", "groceries in October"], ["web", "--port", "9000"]):
+        assert main(command) == 1
+        printed = capsys.readouterr().err
+        assert stray in printed and "redoubt db setup" in printed
+    traces = [path.read_text() for path in tmp_path.glob("*/*.jsonl")]
+    assert len(traces) == 2 and all(stray in trace for trace in traces)
+
+
+def test_a_check_that_cannot_run_stops_them_too(
+    built_settings: DbSettings,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("REDOUBT_DATABASE", built_settings.database)
+    monkeypatch.setenv("REDOUBT_TRACE_DIR", str(tmp_path))
+
+    def no_login(*_: object) -> None:
+        raise psycopg.OperationalError("password authentication failed\nfor redoubt_owner")
+
+    monkeypatch.setattr(command_module, "audit_database", no_login)
+    for command in (["ask", "groceries in October"], ["web", "--port", "9000"]):
+        assert main(command) == 1
+        assert "password authentication failed for redoubt_owner" in capsys.readouterr().err
+    traces = [path.read_text() for path in tmp_path.glob("*/*.jsonl")]
+    assert len(traces) == 2 and all("could not check the database" in trace for trace in traces)
+
+
+def test_a_second_test_run_on_the_same_server_stops(base_settings: DbSettings) -> None:
+    run = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-k", "test_a_clean_database", __file__],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        cwd=Path(__file__).parents[1],
+    )
+    assert run.returncode == 1 and "another test run is using this Postgres" in run.stdout

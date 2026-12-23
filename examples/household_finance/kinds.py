@@ -15,7 +15,9 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validat
 
 from household_finance.generator.profiles import format_cents
 from household_finance.importer import normalize
+from redoubt.agents import MemoryType
 from redoubt.approvals import ApplyContext, ApplyError, Change, ProposalKind
+from redoubt.memory import memory_kind
 
 Connection = psycopg.Connection[TupleRow]
 MatchKind = Literal["exact", "prefix", "contains"]
@@ -312,6 +314,12 @@ def describe_set_category(conn: Connection, payload: SetCategory) -> list[tuple[
     ]
 
 
+MEMORY_TYPES = (
+    MemoryType("preference", shareable=True, retention_days=365),  # "Show amounts without cents."
+    MemoryType("alias", shareable=True),  # "'Trader J' means Trader Joe's."
+    MemoryType("decision", retention_days=180),  # "Treat the Costco annual fee as expected."
+)
+
 KINDS: dict[str, ProposalKind[Any]] = {
     kind.name: kind
     for kind in (
@@ -327,5 +335,6 @@ KINDS: dict[str, ProposalKind[Any]] = {
         ProposalKind(
             "set_category", SetCategory, "household", apply_set_category, describe_set_category
         ),
+        memory_kind(MEMORY_TYPES),
     )
 }

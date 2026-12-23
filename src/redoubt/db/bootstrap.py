@@ -50,6 +50,12 @@ READ_ROLE_CONNECTION_LIMIT = 2
 # - Hold a lock past ROLLBACK, which could block the migration runner. The transaction-scoped
 #   advisory locks stay, because they end with the transaction.
 # - Create large objects, which outlive the session and have no row-level security.
+# - Run a query given as text (query_to_xml and its family, ts_stat, ts_rewrite), which nothing that
+#   reads the outer SQL would see.
+# - Ignore a cancel for as long as they like (the XPath functions), holding one of the read role's
+#   two connections after the harness has given up.
+# - Use up a transaction id on every call, even in a read-only transaction.
+# - Set the seed that later random() calls use.
 REVOKED_FUNCTIONS = (
     "pg_cancel_backend",
     "pg_terminate_backend",
@@ -61,6 +67,28 @@ REVOKED_FUNCTIONS = (
     "lo_creat",
     "lo_create",
     "lo_from_bytea",
+    "query_to_xml",
+    "query_to_xmlschema",
+    "query_to_xml_and_xmlschema",
+    "cursor_to_xml",
+    "cursor_to_xmlschema",
+    "table_to_xml",
+    "table_to_xmlschema",
+    "table_to_xml_and_xmlschema",
+    "schema_to_xml",
+    "schema_to_xmlschema",
+    "schema_to_xml_and_xmlschema",
+    "database_to_xml",
+    "database_to_xmlschema",
+    "database_to_xml_and_xmlschema",
+    "xpath",
+    "xpath_exists",
+    "xmlexists",
+    "pg_current_xact_id",
+    "txid_current",
+    "setseed",
+    "ts_stat",
+    "ts_rewrite",
 )
 
 

@@ -11,17 +11,19 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from household_finance.kinds import KINDS
+from household_finance.kinds import KINDS, MEMORY_TYPES
+from household_finance.model_categories import categorizer
 from household_finance.reading import FinanceReader, Vocabulary
 from household_finance.screens import SURFACE
-from redoubt.agents import AgentSpec, PackSpec
+from redoubt.agents import AgentSpec, PackSpec, RoutingPolicy
 from redoubt.db.settings import DbSettings, load_settings
+from redoubt.memory import suggest_tool
 from redoubt.query_isolation import (
     QueryError,
     QueryResult,
     QueryTimedOut,
     QueryUnavailable,
-    open_read_pool,
+    ReadLogin,
     run_generated_sql,
 )
 from redoubt.tools import Table, Tool, ToolContext, ToolError, ToolResult
@@ -29,6 +31,7 @@ from redoubt.tools import Table, Tool, ToolContext, ToolError, ToolResult
 READ_ROLE = "redoubt_ask"
 NO_NAMES = "could not read the names of your categories, accounts and stores"
 CHECK_IT = "Check that the database runs, and its passwords in .env. Then ask again."
+PAGE, MAX_PAGES = 400, 50  # names read at a time, and at most: 20,000
 ROWS_TO_MODEL = 50  # as in the spike: enough for a breakdown, small enough for the context
 
 INSTRUCTIONS = """You answer questions about a household's spending by writing one SQL query.
@@ -92,14 +95,19 @@ def _tool_error(error: QueryError) -> ToolError:
 
 
 def _names(settings: DbSettings, sql: str) -> list[str]:
-    pool = open_read_pool(settings, READ_ROLE)
-    try:
-        result = run_generated_sql(pool, READ_ROLE, sql)
-    finally:
-        pool.close()
-    if result.truncated:  # a cut list would hide names; fail and let the caller go without
-        raise QueryError(f"name list cut short: {sql}")
-    return [row[0] for row in result.rows if row[0] is not None]
+    """Every name the query gives, in pages: one query returns at most 500 rows."""
+    login = ReadLogin(settings, READ_ROLE)
+    names: list[str] = []
+    for page in range(MAX_PAGES):
+        page_sql = f"{sql} limit {PAGE} offset {page * PAGE}"
+        result = run_generated_sql(login, READ_ROLE, page_sql)
+        names += [row[0] for row in result.rows if row[0] is not None]
+        if result.truncated:  # by its size
+            break
+        if len(result.rows) < PAGE:
+            return names
+    # A cut list would hide names. Fail, and let the caller go without.
+    raise QueryError(f"name list cut short: {sql}")
 
 
 def describe_tool(categories: Sequence[str], accounts: Sequence[str]) -> str:
@@ -158,6 +166,29 @@ def spend_analyst(today: date, reader: FinanceReader | None = None) -> AgentSpec
         tools=frozenset({"ask_spending"}),
         temperature=0.0,  # as measured
         reader=reader,
+        routing=RoutingPolicy(routes=("local", "api")),
+        memory_reads=frozenset(kind.name for kind in MEMORY_TYPES),
+    )
+
+
+NOTE_TAKER = """You keep notes about one member of a household, for other assistants to use.
+When they tell you something to remember, call suggest_memory once with one short sentence.
+- preference: how they like answers to look.
+- alias: another name they use for a shop, a person or an account.
+- decision: something they have decided to treat in a certain way.
+They approve each note themselves. If there is nothing to remember, say so and call no tool."""
+
+
+def note_taker() -> AgentSpec:
+    """Apart from the spend analyst, whose instructions and one tool are what was measured."""
+    return AgentSpec(
+        name="note_taker",
+        pack="household_finance",
+        description="Suggests notes to remember. The member approves each one.",
+        instructions=NOTE_TAKER,
+        tools=frozenset({"suggest_memory"}),
+        temperature=0.0,
+        memory_writes=frozenset(kind.name for kind in MEMORY_TYPES),
     )
 
 
@@ -181,7 +212,9 @@ def build_pack(
         descriptions = _names(
             settings, "select distinct description from ask.transactions order by 1"
         )
-        left_out = _names(settings, "select name from ask.categories where not in_totals")
+        left_out = _names(
+            settings, "select name from ask.categories where not in_totals order by 1"
+        )
     except QueryUnavailable as error:  # its message is one of our own
         unavailable = f"{NO_NAMES}: {error}. {CHECK_IT}"
     except QueryTimedOut:
@@ -190,21 +223,22 @@ def build_pack(
         pass  # e.g. `redoubt db setup` not run since an update; the reading says so
 
     def run_sql(sql: str) -> QueryResult:
-        pool = open_read_pool(settings, READ_ROLE)
-        try:
-            return run_generated_sql(pool, READ_ROLE, sql)
-        finally:
-            pool.close()
+        return run_generated_sql(ReadLogin(settings, READ_ROLE), READ_ROLE, sql)
 
     vocab = Vocabulary.from_names(descriptions, categories, accounts, left_out)
     reader = FinanceReader(vocab, today(), make_reading_runner(run_sql), unavailable)
     return PackSpec(
         name="household_finance",
+        supports_synthetic=True,
         read_schema="ask",
-        tools=[make_ask_spending(run_sql, describe_tool(categories, accounts))],
+        tools=[
+            make_ask_spending(run_sql, describe_tool(categories, accounts)),
+            suggest_tool(MEMORY_TYPES, for_agent="spend_analyst"),
+        ],
         proposal_kinds=tuple(KINDS.values()),
         surface=SURFACE,
-        agents=[spend_analyst(today(), reader)],
+        agents=[spend_analyst(today(), reader), note_taker(), categorizer()],
+        memory_types=MEMORY_TYPES,
     )
 
 

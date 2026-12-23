@@ -77,7 +77,7 @@ export function Review({
   const sure =
     above.trim() === "" || Number.isNaN(limit)
       ? []
-      : queue.items.filter((i) => i.suggested !== null && (i.confidence ?? 0) >= limit);
+      : queue.items.filter((i) => i.suggested !== null && i.confidence !== null && i.confidence >= limit);
 
   const done = (outcome: Outcome) =>
     outcome.status === "already" ? outcome.message : `Done: ${plural(outcome.changes, "row")} changed.`;
@@ -112,7 +112,7 @@ export function Review({
       <Message note={note} />
       <section className="band blue">
         <Heading about="proposal">Waiting for approval ({proposals.length})</Heading>
-        {!owner && <p>You are a viewer. Only an owner can approve or change anything here.</p>}
+        {!owner && <p>You are a viewer. Only an owner can approve or change household data. Your own notes are yours to decide.</p>}
         {proposals.length === 0 && <p>Nothing is waiting.</p>}
         {proposals.map((proposal) => (
           <article key={proposal.id} className="card">
@@ -152,7 +152,7 @@ export function Review({
                 <button
                   key={action}
                   className={action === "approve" ? "main" : ""}
-                  disabled={busy || !owner}
+                  disabled={busy || !(owner || proposal.personal)}
                   onClick={() =>
                     change(async () => {
                       const outcome = await post<Outcome>(`/api/proposals/${proposal.id}/${action}`);
@@ -263,7 +263,7 @@ function GroupRow({
           <span className="quiet">
             {plural(group.items.length, "row")}
             {group.suggested !== null &&
-              ` · suggested by ${first?.source}, confidence ${first?.confidence?.toFixed(2)}`}
+              ` · suggested by ${first?.source}, ${first?.confidence == null ? "no score, so check it" : `confidence ${first.confidence.toFixed(2)}`}`}
           </span>
         </summary>
         <ul className="details">

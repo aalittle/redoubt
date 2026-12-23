@@ -5,6 +5,7 @@ pack's tools. Packs register at startup, and bad declarations stop the harness f
 See docs/adr/0005-agents-over-domain-packs.md.
 """
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -17,6 +18,9 @@ from redoubt.surface import PackSurface
 from redoubt.tools import Tool
 
 AnyTool = Tool[Any]
+
+
+_AGENT_NAME = re.compile(r"[a-z][a-z0-9_]*")
 
 
 class RegistryError(ValueError):
@@ -38,12 +42,6 @@ class RoutingPolicy:
 
 
 @dataclass(frozen=True)
-class BudgetCaps:
-    session_tokens: int | None = None
-    month_tokens: int | None = None
-
-
-@dataclass(frozen=True)
 class AgentSpec:
     name: str
     pack: str
@@ -54,7 +52,6 @@ class AgentSpec:
     routing: RoutingPolicy = field(default_factory=RoutingPolicy)
     memory_reads: frozenset[str] = frozenset()
     memory_writes: frozenset[str] = frozenset()
-    budget: BudgetCaps = field(default_factory=BudgetCaps)
     evals: str | None = None
     temperature: float = 0.3  # the spike measured spend questions at 0
     # Reads the question in code before any model, and builds the SQL from that reading. When
@@ -102,6 +99,9 @@ class Registry:
             raise RegistryError(f"pack {pack.name} redefines proposal kinds: {sorted(clash)}")
 
         memory_types = {memory.name for memory in pack.memory_types}
+        read = {name for agent in pack.agents for name in agent.memory_reads}
+        if unread := memory_types - read:  # a note nobody reads is kept for nothing
+            raise RegistryError(f"pack {pack.name}: no agent reads {sorted(unread)}")
         names = [agent.name for agent in pack.agents]
         if len(names) != len(set(names)):
             raise RegistryError(f"pack {pack.name} declares an agent name twice")
@@ -121,6 +121,8 @@ class Registry:
             raise RegistryError(f"{where} is already registered by another pack")
         if agent.pack != pack.name:
             raise RegistryError(f"{where} says pack {agent.pack} but is in pack {pack.name}")
+        if not _AGENT_NAME.fullmatch(agent.name):  # and so never "*", which stands for the member
+            raise RegistryError(f"{where}: an agent's name must be lowercase snake case")
         if unknown := agent.tools - pack_tools - set(self._builtin):
             raise RegistryError(f"{where} uses tools outside its pack: {sorted(unknown)}")
         if unknown := (agent.memory_reads | agent.memory_writes) - memory_types:
@@ -128,6 +130,8 @@ class Registry:
         # Type hints aren't checked at run time, so "API" would otherwise slip past the check below.
         if not set(agent.routing.routes) <= set(get_args(Route)):
             raise RegistryError(f"{where} has unknown routes: {agent.routing.routes}")
+        if "local" not in agent.routing.routes:  # a run must have somewhere to step down to
+            raise RegistryError(f"{where} must allow the local route")
         if agent.mode not in ("chat", "batch"):
             raise RegistryError(f"{where} has unknown mode {agent.mode}")
         if "api" in agent.routing.routes and not pack.supports_synthetic:

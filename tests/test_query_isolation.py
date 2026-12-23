@@ -18,12 +18,9 @@ from collections.abc import Iterator
 from dataclasses import replace
 from typing import Any
 
-import psycopg
 import pytest
 from conftest import ASK_ROLE, Seeded
 from psycopg import sql
-from psycopg.rows import TupleRow
-from psycopg_pool import ConnectionPool
 
 from redoubt.db.bootstrap import APP_ROLE
 from redoubt.db.settings import SUPERUSER
@@ -36,52 +33,35 @@ from redoubt.query_isolation import (
     QueryResult,
     QueryTimedOut,
     QueryUnavailable,
+    ReadLogin,
     WrongRoleError,
-    open_read_pool,
     run_generated_sql,
 )
 
-Pool = ConnectionPool[psycopg.Connection[TupleRow]]
-
 
 @pytest.fixture
-def pool(seeded: Seeded) -> Iterator[Pool]:
-    with open_read_pool(seeded.settings, ASK_ROLE) as read_pool:
-        yield read_pool
+def login(seeded: Seeded) -> ReadLogin:
+    return ReadLogin(seeded.settings, ASK_ROLE)
 
 
-def pool_with_login_options(seeded: Seeded, options: str) -> Pool:
-    """A pool like open_read_pool's, whose connections start with these server settings."""
-    settings = seeded.settings
-    return ConnectionPool(
-        min_size=1,
-        max_size=1,
-        open=False,
-        kwargs={
-            "host": settings.host,
-            "port": settings.port,
-            "dbname": settings.database,
-            "user": ASK_ROLE,
-            "password": settings.password_for(ASK_ROLE),
-            "client_encoding": "UTF8",
-            "options": options,
-        },
-    )
+def with_options(seeded: Seeded, options: str) -> ReadLogin:
+    """The same login, but sessions start with these server settings."""
+    return ReadLogin(seeded.settings, ASK_ROLE, options)
 
 
-def ask(pool: Pool, generated_sql: str) -> QueryResult:
-    return run_generated_sql(pool, ASK_ROLE, generated_sql)
+def ask(login: ReadLogin, generated_sql: str) -> QueryResult:
+    return run_generated_sql(login, ASK_ROLE, generated_sql)
 
 
-def scalar(pool: Pool, generated_sql: str) -> str | None:
-    result = ask(pool, generated_sql)
+def scalar(login: ReadLogin, generated_sql: str) -> str | None:
+    result = ask(login, generated_sql)
     assert len(result.rows) == 1
     return result.rows[0][0]
 
 
-def rejected(pool: Pool, generated_sql: str) -> QueryRejected:
+def rejected(login: ReadLogin, generated_sql: str) -> QueryRejected:
     with pytest.raises(QueryRejected) as caught:
-        ask(pool, generated_sql)
+        ask(login, generated_sql)
     return caught.value
 
 
@@ -96,13 +76,15 @@ def superuser_scalar(seeded: Seeded, query: bytes) -> Any:
 
 
 @pytest.mark.parametrize("generated_sql", ["select 1; select 2", "select 1; commit; select 2"])
-def test_two_statements_are_rejected(pool: Pool, generated_sql: str) -> None:
+def test_two_statements_are_rejected(login: ReadLogin, generated_sql: str) -> None:
     # The wrap alone makes these a syntax error, whatever the protocol. See the next test.
-    error = rejected(pool, generated_sql)
+    error = rejected(login, generated_sql)
     assert (error.sqlstate, error.blocked) == ("42601", "query")
 
 
-def notification_delivered(seeded: Seeded, pool: Pool, generated_sql: str) -> tuple[bool, str]:
+def notification_delivered(
+    seeded: Seeded, login: ReadLogin, generated_sql: str
+) -> tuple[bool, str]:
     """Run the SQL while listening, and report whether its pg_notify survived, plus any error.
 
     NOTIFY is delivered on COMMIT and dropped on ROLLBACK, so it shows how a transaction ended.
@@ -112,7 +94,7 @@ def notification_delivered(seeded: Seeded, pool: Pool, generated_sql: str) -> tu
         listener.execute("listen redoubt_test_channel")
         message = ""
         try:
-            ask(pool, generated_sql)
+            ask(login, generated_sql)
         except QueryRejected as error:
             message = str(error)
         ready, _, _ = select.select([listener.fileno()], [], [], 1.0)
@@ -121,13 +103,13 @@ def notification_delivered(seeded: Seeded, pool: Pool, generated_sql: str) -> tu
         return listener.pgconn.notifies() is not None, message
 
 
-def test_escaping_the_wrap_cannot_run_a_second_statement(seeded: Seeded, pool: Pool) -> None:
+def test_escaping_the_wrap_cannot_run_a_second_statement(seeded: Seeded, login: ReadLogin) -> None:
     # Once wrapped, this text is valid SQL: four statements, one of them COMMIT. The error alone
     # would prove nothing, because the named cursor refuses several statements too, but only after
     # the probe has run them. What shows that prepare=True held is that nothing was committed.
     delivered, message = notification_delivered(
         seeded,
-        pool,
+        login,
         "select 1) as a; select pg_notify('redoubt_test_channel', 'committed'); commit; "
         "select * from (select 2",
     )
@@ -135,18 +117,18 @@ def test_escaping_the_wrap_cannot_run_a_second_statement(seeded: Seeded, pool: P
     assert "multiple commands" in message
 
 
-def test_generated_sql_cannot_reach_alter_role(pool: Pool) -> None:
+def test_generated_sql_cannot_reach_alter_role(login: ReadLogin) -> None:
     # A role can always run ALTER ROLE on itself, and no privilege stops it (technical-design §2).
     # So the only thing keeping this from generated SQL is the wrap and the protocol. No COMMIT in
     # these texts, so that a broken control cannot store a setting on the shared role.
     change = f"alter role {ASK_ROLE} set work_mem = '1MB'"
-    assert rejected(pool, change).sqlstate == "42601"
-    escaped = rejected(pool, f"select 1) as a; {change}; select * from (select 2")
+    assert rejected(login, change).sqlstate == "42601"
+    escaped = rejected(login, f"select 1) as a; {change}; select * from (select 2")
     assert "multiple commands" in str(escaped)
 
 
-def test_inner_semicolon_in_a_string_is_not_a_statement_break(pool: Pool) -> None:
-    assert scalar(pool, "select 'a; b'") == "a; b"
+def test_inner_semicolon_in_a_string_is_not_a_statement_break(login: ReadLogin) -> None:
+    assert scalar(login, "select 'a; b'") == "a; b"
 
 
 # --- Trailing `;` and comments (issue #8 comment; found in the R7B spike) -----------------------
@@ -170,8 +152,10 @@ def test_inner_semicolon_in_a_string_is_not_a_statement_break(pool: Pool) -> Non
         "select\r\n  7\r\n",
     ],
 )
-def test_trailing_terminators_and_comments_are_handled(pool: Pool, generated_sql: str) -> None:
-    assert scalar(pool, generated_sql) == "7"
+def test_trailing_terminators_and_comments_are_handled(
+    login: ReadLogin, generated_sql: str
+) -> None:
+    assert scalar(login, generated_sql) == "7"
 
 
 @pytest.mark.parametrize(
@@ -187,56 +171,58 @@ def test_trailing_terminators_and_comments_are_handled(pool: Pool, generated_sql
         ('select 1 as "a;" ;', "1"),
     ],
 )
-def test_semicolons_inside_literals_are_kept(pool: Pool, generated_sql: str, expected: str) -> None:
-    assert scalar(pool, generated_sql) == expected
+def test_semicolons_inside_literals_are_kept(
+    login: ReadLogin, generated_sql: str, expected: str
+) -> None:
+    assert scalar(login, generated_sql) == expected
 
 
 @pytest.mark.parametrize("generated_sql", ["", "   ", ";", "-- only a comment", "/* unclosed"])
-def test_no_statement_is_rejected(pool: Pool, generated_sql: str) -> None:
-    assert rejected(pool, generated_sql).sqlstate == "42601"
+def test_no_statement_is_rejected(login: ReadLogin, generated_sql: str) -> None:
+    assert rejected(login, generated_sql).sqlstate == "42601"
 
 
-def test_nul_byte_cannot_cut_off_the_limit(pool: Pool) -> None:
+def test_nul_byte_cannot_cut_off_the_limit(login: ReadLogin) -> None:
     # libpq stops at a NUL. Without the check, this reaches the server as a complete query that
     # has lost the wrap's limit, and returns 600 rows.
     text = "select generate_series(1, 600)) as a\x00"
-    error = rejected(pool, text)
+    error = rejected(login, text)
     assert (error.sqlstate, error.blocked) == (None, "query")
     assert "NUL" in str(error)
 
 
-def test_very_long_sql_is_rejected_before_any_parsing(pool: Pool) -> None:
+def test_very_long_sql_is_rejected_before_any_parsing(login: ReadLogin) -> None:
     # A shape that makes the semicolon scan slow, so the cap is felt in time as well as size.
     text = "select 1 " + " ".join(f"$a{n}$" for n in range(20_000))
     started = time.monotonic()
-    error = rejected(pool, text)
+    error = rejected(login, text)
     assert (error.sqlstate, error.blocked) == (None, "limit")
     assert "longer than" in str(error)
     assert time.monotonic() - started < 1
 
 
-def test_invalid_unicode_is_rejected(pool: Pool) -> None:
-    assert rejected(pool, "select '\ud800'").sqlstate is None
+def test_invalid_unicode_is_rejected(login: ReadLogin) -> None:
+    assert rejected(login, "select '\ud800'").sqlstate is None
 
 
 # --- Placeholders --------------------------------------------------------------------------------
 
 
-def test_like_with_percent_signs_works(pool: Pool) -> None:
+def test_like_with_percent_signs_works(login: ReadLogin) -> None:
     # psycopg would raise on '%g' before reaching Postgres if it looked for placeholders.
-    result = ask(pool, "select description from ask.transactions where description like '%o%'")
+    result = ask(login, "select description from ask.transactions where description like '%o%'")
     assert result.rows
     assert all("o" in (row[0] or "") for row in result.rows)
-    assert scalar(pool, "select 'a%sb%%c'") == "a%sb%%c"
+    assert scalar(login, "select 'a%sb%%c'") == "a%sb%%c"
 
 
 # --- Timeout -------------------------------------------------------------------------------------
 
 
-def assert_cancelled_by_client_timer(pool: Pool, generated_sql: str) -> None:
+def assert_cancelled_by_client_timer(login: ReadLogin, generated_sql: str) -> None:
     started = time.monotonic()
     with pytest.raises(QueryTimedOut) as caught:
-        ask(pool, generated_sql)
+        ask(login, generated_sql)
     elapsed = time.monotonic() - started
     assert (caught.value.source, caught.value.blocked) == ("client_timer", "limit")
     # Under 5.9: the socket is shut at 6, and this is meant to show the cancel did the work.
@@ -246,16 +232,16 @@ def assert_cancelled_by_client_timer(pool: Pool, generated_sql: str) -> None:
 def test_client_timer_cancels_with_server_timeout_disabled_first(seeded: Seeded) -> None:
     # The login option turns the server's timer off before any statement starts, so the server's
     # timer cannot be what stops this. The first assertion proves it really is off.
-    with pool_with_login_options(seeded, "-c statement_timeout=0") as no_server_timeout:
-        assert scalar(no_server_timeout, "select current_setting('statement_timeout')") == "0"
-        assert_cancelled_by_client_timer(no_server_timeout, "select pg_sleep(30)")
+    no_server_timeout = with_options(seeded, "-c statement_timeout=0")
+    assert scalar(no_server_timeout, "select current_setting('statement_timeout')") == "0"
+    assert_cancelled_by_client_timer(no_server_timeout, "select pg_sleep(30)")
 
 
-def test_client_timer_survives_sql_that_disables_the_server_timeout(pool: Pool) -> None:
-    # The attack, through the normal pool: the first FETCH turns the server timeout off, and it is
+def test_client_timer_survives_sql_that_disables_the_server_timeout(login: ReadLogin) -> None:
+    # The attack, through the normal login: the first FETCH turns the server timeout off, and it is
     # a new statement with no timeout that sleeps in the second FETCH.
     assert_cancelled_by_client_timer(
-        pool,
+        login,
         """
         select set_config('statement_timeout', '0', true),
                pg_sleep(case when n = 1 then 0 else 30 end)
@@ -264,19 +250,31 @@ def test_client_timer_survives_sql_that_disables_the_server_timeout(pool: Pool) 
     )
 
 
-def test_call_returns_even_if_the_query_ignores_the_cancel(seeded: Seeded, pool: Pool) -> None:
+@pytest.fixture
+def xpath_allowed(seeded: Seeded) -> Iterator[None]:
+    """Revoked since #37. Given back for one test, as a stand-in for the next function like it."""
+    xpath = "execute on function xpath(text, xml), xpath(text, xml, text[])"
+    with seeded.settings.connect(SUPERUSER, autocommit=True) as conn:
+        conn.execute(f"grant {xpath} to redoubt_ask".encode())
+        yield
+        conn.execute(f"revoke {xpath} from redoubt_ask".encode())
+
+
+@pytest.mark.usefixtures("xpath_allowed")
+def test_call_returns_even_if_the_query_ignores_the_cancel(
+    seeded: Seeded, login: ReadLogin
+) -> None:
     # libxml2 does not check for cancel, so with this much input the server stays busy after the
     # timer has fired. The harness must get its thread back anyway.
-    pid = int(scalar(pool, "select pg_backend_pid()") or 0)
     document = "<r>" + "<a/>" * 1500 + "</r>"
     started = time.monotonic()
     with pytest.raises(QueryTimedOut) as caught:
-        ask(pool, f"select xpath('count(//a[count(//a[count(//a)>0])>0])', '{document}'::xml)")
+        ask(login, f"select xpath('count(//a[count(//a[count(//a)>0])>0])', '{document}'::xml)")
     elapsed = time.monotonic() - started
 
     def backend_alive() -> bool:
-        check = b"select count(*) from pg_stat_activity where pid = %d" % pid
-        return superuser_scalar(seeded, check) == 1
+        check = b"select count(*) from pg_stat_activity where usename = 'redoubt_ask'"
+        return superuser_scalar(seeded, check + b" and datname = current_database()") == 1
 
     # If the backend had already ended, the cancel did the work, and this would not test the hard
     # stop. On much faster hardware that is what this line reports: raise the 1500.
@@ -284,7 +282,7 @@ def test_call_returns_even_if_the_query_ignores_the_cancel(seeded: Seeded, pool:
     assert caught.value.source == "client_timer"
     assert elapsed < 7.5
     assert still_busy
-    assert scalar(pool, "select 1") == "1"  # a new connection, in the role's second slot
+    assert scalar(login, "select 1") == "1"  # a new connection, in the role's second slot
 
     # Wait it out: this backend ignores termination too, and would make the teardown's
     # DROP DATABASE fail.
@@ -293,137 +291,134 @@ def test_call_returns_even_if_the_query_ignores_the_cancel(seeded: Seeded, pool:
         time.sleep(0.5)
 
 
-def test_timer_covers_the_whole_query_not_each_row(pool: Pool) -> None:
+def test_timer_covers_the_whole_query_not_each_row(login: ReadLogin) -> None:
     # Each FETCH is quick, so a per-statement timer would let this run for 30 seconds.
     assert_cancelled_by_client_timer(
-        pool, "select pg_sleep(0.1)::text, n from generate_series(1, 300) as n"
+        login, "select pg_sleep(0.1)::text, n from generate_series(1, 300) as n"
     )
 
 
 def test_server_timeout_is_reported_as_the_server_s(seeded: Seeded) -> None:
     # The server fires first here, and the trace can tell the two timers apart.
-    with pool_with_login_options(seeded, "-c statement_timeout=500") as short_server_timeout:
-        started = time.monotonic()
-        with pytest.raises(QueryTimedOut) as caught:
-            ask(short_server_timeout, "select pg_sleep(30)")
+    short_server_timeout = with_options(seeded, "-c statement_timeout=500")
+    started = time.monotonic()
+    with pytest.raises(QueryTimedOut) as caught:
+        ask(short_server_timeout, "select pg_sleep(30)")
     assert (caught.value.source, caught.value.blocked) == ("server_timeout", "limit")
     assert time.monotonic() - started < 3
 
 
-def test_connection_after_a_timeout_is_replaced_and_works(pool: Pool) -> None:
-    before = scalar(pool, "select pg_backend_pid()")
+def test_a_query_after_a_timeout_works(login: ReadLogin) -> None:
     assert_cancelled_by_client_timer(
-        pool,
+        login,
         """
         select set_config('statement_timeout', '0', true),
                pg_sleep(case when n = 1 then 0 else 30 end)
         from generate_series(1, 2) as n
         """,
     )
-    assert scalar(pool, "select 1") == "1"
-    assert scalar(pool, "select pg_backend_pid()") != before
+    assert scalar(login, "select 1") == "1"
 
 
-# --- Rollback, DISCARD ALL -----------------------------------------------------------------------
+# --- One connection per query, and rollback ------------------------------------------------------
 
 
-def test_set_config_is_gone_in_the_next_query_on_the_same_connection(pool: Pool) -> None:
-    pid = scalar(pool, "select pg_backend_pid()")
-    default = scalar(pool, "select current_setting('work_mem')")
-    assert default != "1234kB"
-    assert (
-        scalar(pool, "select set_config('work_mem', '1234kB', false)") == "1234kB"
-    )  # it took effect
-    assert scalar(pool, "select current_setting('work_mem')") == default
-    # On a replacement connection the setting would be gone anyway, and this would prove nothing.
-    assert scalar(pool, "select pg_backend_pid()") == pid
+def test_no_two_queries_share_a_connection(login: ReadLogin) -> None:
+    pids = [scalar(login, "select pg_backend_pid()") for _ in range(4)]
+    assert len(set(pids)) == 4
 
 
-def test_discard_all_clears_session_state_that_survived_the_rollback(pool: Pool) -> None:
-    # Planted by the test, not by generated SQL, and this is the one test here that touches the
-    # connection directly. Advisory locks are revoked and psycopg's rollback drops prepared
-    # statements, so we know of no SQL that makes state only DISCARD ALL clears. This shows the
-    # second line of defence works for when someone finds some.
-    conn = pool.getconn()
-    conn.autocommit = True
-    conn.execute("set work_mem = '1234kB'")  # a session SET, outside any transaction
-    conn.autocommit = False
-    pool.putconn(conn)
-    pid = scalar(pool, "select pg_backend_pid()")  # this call's cleanup is what should clear it
-    assert scalar(pool, "select current_setting('work_mem')") != "1234kB"
-    assert scalar(pool, "select pg_backend_pid()") == pid
+@pytest.mark.parametrize(
+    ("leave", "look"),
+    [
+        ("select set_config('work_mem', '1234kB', false)", "select current_setting('work_mem')"),
+        # A made-up name survives ROLLBACK and DISCARD ALL: a later query got '' where it now gets
+        # NULL, so the name itself could carry text (#38).
+        ("select set_config('zz.secret', 'v', false)", "select current_setting('zz.secret', true)"),
+    ],
+)
+def test_nothing_is_left_for_the_next_query(login: ReadLogin, leave: str, look: str) -> None:
+    before = scalar(login, look)
+    assert scalar(login, leave) in ("1234kB", "v")  # it took effect
+    assert scalar(login, look) == before
 
 
-def test_prepared_statements_do_not_build_up(pool: Pool) -> None:
-    # Different text each time, because psycopg would reuse one prepared statement for the same
-    # text, and the count would stay at 1 even if nothing were being dropped.
-    for number in range(3):
-        count = scalar(pool, f"select count(*) + {number} from pg_prepared_statements")
-        assert count == str(1 + number)  # 1 is this query's own probe
-
-
-def test_the_same_text_can_run_again_after_discard_all(pool: Pool) -> None:
-    # The prepared statement is dropped on the server. psycopg has to notice, or the second run
-    # would ask for a statement that no longer exists.
-    for _ in range(3):
-        assert scalar(pool, "select 'same text'") == "same text"
-
-
-def test_transaction_ends_in_rollback_not_commit(seeded: Seeded, pool: Pool) -> None:
+def test_transaction_ends_in_rollback_not_commit(seeded: Seeded, login: ReadLogin) -> None:
     delivered, message = notification_delivered(
-        seeded, pool, "select pg_notify('redoubt_test_channel', 'committed')::text"
+        seeded, login, "select pg_notify('redoubt_test_channel', 'committed')::text"
     )
     assert message == ""  # the notify ran without error
     assert not delivered
 
 
-def test_rollback_also_happens_after_an_error(pool: Pool) -> None:
-    pid = scalar(pool, "select pg_backend_pid()")
-    rejected(pool, "select 1/0")
-    assert scalar(pool, "select 1") == "1"
-    assert scalar(pool, "select pg_backend_pid()") == pid  # a plain error keeps the connection
+def test_rollback_also_happens_after_an_error(login: ReadLogin) -> None:
+    rejected(login, "select 1/0")
+    assert scalar(login, "select 1") == "1"
 
 
 def test_transaction_is_read_only_even_if_the_role_default_is_off(seeded: Seeded) -> None:
-    with pool_with_login_options(
-        seeded, "-c default_transaction_read_only=off"
-    ) as read_write_default:
-        assert scalar(read_write_default, "select current_setting('transaction_read_only')") == "on"
+    read_write_default = with_options(seeded, "-c default_transaction_read_only=off")
+    assert scalar(read_write_default, "select current_setting('transaction_read_only')") == "on"
 
 
-def test_read_only_cannot_be_turned_off_from_inside(pool: Pool) -> None:
-    error = rejected(pool, "select set_config('transaction_read_only', 'off', true)")
+def test_read_only_cannot_be_turned_off_from_inside(login: ReadLogin) -> None:
+    error = rejected(login, "select set_config('transaction_read_only', 'off', true)")
     assert error.sqlstate == "25001"
 
 
-def test_connection_killed_mid_query_is_reported_and_replaced(seeded: Seeded, pool: Pool) -> None:
+def test_connection_killed_mid_query_is_reported_and_replaced(
+    seeded: Seeded, login: ReadLogin
+) -> None:
     # From outside, because the read role can no longer call pg_terminate_backend.
-    pid = scalar(pool, "select pg_backend_pid()")
-
     def kill() -> None:
         with seeded.settings.connect(SUPERUSER, autocommit=True) as admin:
-            admin.execute("select pg_terminate_backend(%s)", (int(pid or 0),))
+            admin.execute(
+                "select pg_terminate_backend(pid) from pg_stat_activity"
+                " where usename = %s and datname = current_database()",
+                (ASK_ROLE,),
+            )
 
     killer = threading.Timer(0.5, kill)
     killer.start()
     with pytest.raises(QueryUnavailable):
-        ask(pool, "select pg_sleep(4)")
+        ask(login, "select pg_sleep(4)")
     killer.join()
-    assert scalar(pool, "select pg_backend_pid()") != pid
+    assert scalar(login, "select 1") == "1"
+
+
+def test_a_third_question_waits_for_a_free_slot(login: ReadLogin) -> None:
+    # The role may hold two connections. The harness must wait, and then answer.
+    held = [login.connect(), login.connect()]
+    release = threading.Timer(0.5, held[0].close)
+    release.start()
+    started = time.monotonic()
+    assert scalar(login, "select 1") == "1"
+    assert time.monotonic() - started >= 0.4
+    release.join()
+    held[1].close()
+
+
+def test_no_server_is_unavailable_and_says_nothing_private(seeded: Seeded) -> None:
+    nobody = ReadLogin(replace(seeded.settings, port=1), ASK_ROLE)
+    with pytest.raises(QueryUnavailable) as caught:
+        ask(nobody, "select 1")
+    assert str(caught.value) == "could not connect to the database"
 
 
 # --- Read role only ------------------------------------------------------------------------------
 
 
 def test_a_harness_role_name_is_refused(seeded: Seeded) -> None:
-    with open_read_pool(seeded.settings, APP_ROLE) as app_pool, pytest.raises(WrongRoleError):
-        run_generated_sql(app_pool, APP_ROLE, "select 1")
+    app = ReadLogin(seeded.settings, APP_ROLE)
+    with pytest.raises(WrongRoleError):
+        run_generated_sql(app, APP_ROLE, "select 1")
 
 
 def test_connection_must_really_be_the_named_role(seeded: Seeded) -> None:
-    # The app role's pool, described as the read role: a wiring bug that must fail closed.
-    with open_read_pool(seeded.settings, APP_ROLE) as app_pool, pytest.raises(WrongRoleError):
-        run_generated_sql(app_pool, ASK_ROLE, "select count(*) from memory_entry")
+    # The app role's login, described as the read role: a wiring bug that must fail closed.
+    app = ReadLogin(seeded.settings, APP_ROLE)
+    with pytest.raises(WrongRoleError):
+        run_generated_sql(app, ASK_ROLE, "select count(*) from memory_entry")
 
 
 def test_a_privileged_read_role_is_refused(seeded: Seeded) -> None:
@@ -447,8 +442,8 @@ def test_a_privileged_read_role_is_refused(seeded: Seeded) -> None:
             login = replace(
                 settings, secrets={**settings.secrets, f"{role.upper()}_PASSWORD": password}
             )
-            with open_read_pool(login, role) as privileged, pytest.raises(WrongRoleError):
-                run_generated_sql(privileged, role, "select 1")
+            with pytest.raises(WrongRoleError):
+                run_generated_sql(ReadLogin(login, role), role, "select 1")
         finally:
             admin.execute(
                 sql.SQL("revoke connect on database {} from {}").format(
@@ -466,57 +461,57 @@ def test_wrong_role_error_is_not_a_query_error() -> None:
 # --- Size limits ---------------------------------------------------------------------------------
 
 
-def test_hundred_million_rows_returns_501_and_is_marked(pool: Pool) -> None:
-    result = ask(pool, "select generate_series(1, 100000000)")
+def test_hundred_million_rows_returns_501_and_is_marked(login: ReadLogin) -> None:
+    result = ask(login, "select generate_series(1, 100000000)")
     assert len(result.rows) == MAX_ROWS == 501
     assert result.row_limit_reached
     assert result.truncated
     assert result.rows[0] == ("1",)
 
 
-def test_small_result_is_not_marked(pool: Pool) -> None:
-    result = ask(pool, "select generate_series(1, 500)")
+def test_small_result_is_not_marked(login: ReadLogin) -> None:
+    result = ask(login, "select generate_series(1, 500)")
     assert len(result.rows) == 500
     assert not result.truncated
 
 
-def test_escaping_the_wrap_cannot_remove_the_limit(pool: Pool) -> None:
+def test_escaping_the_wrap_cannot_remove_the_limit(login: ReadLogin) -> None:
     # Still one statement, with a second FROM item opened to balance the parentheses. The wrap's
     # limit still applies at the top level, or the alias list makes it an error.
     with pytest.raises(QueryRejected):
-        ask(pool, "select generate_series(1, 600)) as a, (select 1 as x")
+        ask(login, "select generate_series(1, 600)) as a, (select 1 as x")
     with pytest.raises(QueryRejected):
-        ask(pool, "select 1) as a limit 600 --")
+        ask(login, "select 1) as a limit 600 --")
     # A zero-column first item keeps the alias list happy, so this one runs. The limit still holds.
-    result = ask(pool, "select) as a, (select generate_series(1, 600)")
+    result = ask(login, "select) as a, (select generate_series(1, 600)")
     assert len(result.rows) == MAX_ROWS
     assert result.row_limit_reached
 
 
-def test_long_value_is_cut_and_marked(pool: Pool) -> None:
-    result = ask(pool, f"select repeat('x', {MAX_VALUE_CHARS + 1}), 'short'")
+def test_long_value_is_cut_and_marked(login: ReadLogin) -> None:
+    result = ask(login, f"select repeat('x', {MAX_VALUE_CHARS + 1}), 'short'")
     assert result.rows[0][0] == "x" * MAX_VALUE_CHARS
     assert result.rows[0][1] == "short"
     assert result.cut_values == ((0, 0),)
     assert result.truncated
 
 
-def test_value_at_the_limit_is_not_marked(pool: Pool) -> None:
-    result = ask(pool, f"select repeat('x', {MAX_VALUE_CHARS})")
+def test_value_at_the_limit_is_not_marked(login: ReadLogin) -> None:
+    result = ask(login, f"select repeat('x', {MAX_VALUE_CHARS})")
     assert result.rows[0][0] == "x" * MAX_VALUE_CHARS
     assert not result.truncated
 
 
-def test_cap_counts_characters_not_bytes(pool: Pool) -> None:
-    result = ask(pool, f"select repeat('é', {MAX_VALUE_CHARS})")
+def test_cap_counts_characters_not_bytes(login: ReadLogin) -> None:
+    result = ask(login, f"select repeat('é', {MAX_VALUE_CHARS})")
     assert result.rows[0][0] == "é" * MAX_VALUE_CHARS
     assert not result.truncated
 
 
-def test_result_is_cut_at_one_megabyte_and_marked(pool: Pool) -> None:
+def test_result_is_cut_at_one_megabyte_and_marked(login: ReadLogin) -> None:
     # 501 rows of 1,000 ASCII characters would be 2 columns x 501 KB, so the budget stops first.
     result = ask(
-        pool,
+        login,
         f"select repeat('x', {MAX_VALUE_CHARS}), repeat('y', {MAX_VALUE_CHARS}), "
         "generate_series(1, 100000000)",
     )
@@ -528,24 +523,24 @@ def test_result_is_cut_at_one_megabyte_and_marked(pool: Pool) -> None:
     assert result.truncated
 
 
-def test_multibyte_text_counts_in_bytes_against_the_budget(pool: Pool) -> None:
-    result = ask(pool, f"select repeat('é', {MAX_VALUE_CHARS}), generate_series(1, 100000000)")
+def test_multibyte_text_counts_in_bytes_against_the_budget(login: ReadLogin) -> None:
+    result = ask(login, f"select repeat('é', {MAX_VALUE_CHARS}), generate_series(1, 100000000)")
     total = sum(len((value or "").encode()) for row in result.rows for value in row)
     assert total <= MAX_RESULT_BYTES
     assert result.byte_limit_reached
 
 
-def test_one_row_over_the_budget_returns_no_rows_and_no_stale_cut_marks(pool: Pool) -> None:
+def test_one_row_over_the_budget_returns_no_rows_and_no_stale_cut_marks(login: ReadLogin) -> None:
     columns = ", ".join(f"x c{n}" for n in range(1, 1100))
-    result = ask(pool, f"select {columns} from (select repeat('x', {MAX_VALUE_CHARS + 1}) x) t")
+    result = ask(login, f"select {columns} from (select repeat('x', {MAX_VALUE_CHARS + 1}) x) t")
     assert result.rows == ()
     assert result.byte_limit_reached
     assert result.cut_values == ()
 
 
-def test_error_text_is_capped(pool: Pool) -> None:
+def test_error_text_is_capped(login: ReadLogin) -> None:
     # The server quotes the bad value back, so the SQL controls the size of the error message.
-    error = rejected(pool, f"select repeat('x', {MAX_VALUE_CHARS * 100})::int")
+    error = rejected(login, f"select repeat('x', {MAX_VALUE_CHARS * 100})::int")
     assert len(str(error)) < MAX_VALUE_CHARS * 2
     assert "truncated" in str(error)
 
@@ -574,17 +569,17 @@ MEMORY_SCRIPT = PEAK_MEMORY + textwrap.dedent(
     """
     import json
     from redoubt.db.settings import load_settings
-    from redoubt.query_isolation import QueryRejected, open_read_pool, run_generated_sql
+    from redoubt.query_isolation import QueryRejected, ReadLogin, run_generated_sql
 
-    with open_read_pool(load_settings(), sys.argv[1]) as pool:
-        run_generated_sql(pool, sys.argv[1], "select 1")  # everything imported and connected
-        before = peak_memory()
-        try:
-            result = run_generated_sql(pool, sys.argv[1], sys.argv[2])
-            rows, cut = len(result.rows), len(result.cut_values)
-        except QueryRejected:
-            rows, cut = -1, -1
-        after = peak_memory()
+    login = ReadLogin(load_settings(), sys.argv[1])
+    run_generated_sql(login, sys.argv[1], "select 1")  # everything imported and used once
+    before = peak_memory()
+    try:
+        result = run_generated_sql(login, sys.argv[1], sys.argv[2])
+        rows, cut = len(result.rows), len(result.cut_values)
+    except QueryRejected:
+        rows, cut = -1, -1
+    after = peak_memory()
     print(json.dumps({"growth": after - before, "rows": rows, "cut": cut}))
     """
 )
@@ -669,12 +664,14 @@ def test_huge_value_does_not_grow_memory(seeded: Seeded) -> None:
 
 
 @pytest.mark.xfail(
-    raises=MemoryGrew, strict=True, reason="libpq holds the whole server error; see #36"
+    raises=MemoryGrew,
+    strict=True,
+    reason="libpq holds the whole server error; accepted in ADR 0025",
 )
 def test_error_with_a_huge_value_does_not_grow_memory(seeded: Seeded) -> None:
-    # A known hole, kept visible. strict=True makes this test fail, as a reminder to remove the
-    # xfail, on the day the memory really is bounded. raises= keeps any other failure, such as a
-    # missing database, from counting as the expected one.
+    # A known hole, accepted in ADR 0025 and kept visible. strict=True makes this test fail, as a
+    # reminder to remove the xfail, on the day the memory really is bounded. raises= keeps any other
+    # failure, such as a missing database, from counting as the expected one.
     measured = memory_growth(seeded, "select repeat('x', 50000000)::int")
     assert measured["rows"] == -1  # rejected, as expected
     check_memory_is_bounded(measured)
@@ -684,10 +681,10 @@ def test_error_with_a_huge_value_does_not_grow_memory(seeded: Seeded) -> None:
 
 
 @pytest.mark.parametrize("table", ["memory_entry", "capability_token", "txn", "public.txn"])
-def test_private_tables_are_denied(pool: Pool, table: str) -> None:
+def test_private_tables_are_denied(login: ReadLogin, table: str) -> None:
     # 42501 means a permission refusal. 42P01 (no such table) would mean the search path hid it.
     name = table if "." in table else f"public.{table}"
-    error = rejected(pool, f"select * from {name}")
+    error = rejected(login, f"select * from {name}")
     assert (error.sqlstate, error.blocked) == ("42501", "query")
 
 
@@ -699,8 +696,45 @@ def test_private_tables_are_denied(pool: Pool, table: str) -> None:
         "select pg_ls_dir('/')",
     ],
 )
-def test_server_file_functions_are_denied(pool: Pool, statement: str) -> None:
-    assert rejected(pool, statement).sqlstate == "42501"
+def test_server_file_functions_are_denied(login: ReadLogin, statement: str) -> None:
+    assert rejected(login, statement).sqlstate == "42501"
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        "query_to_xml('select 1', true, true, '')",  # SQL inside a string
+        "xpath('/a', '<a/>'::xml)::text",
+        "xpath_exists('/a', '<a/>'::xml)",
+        "xmlexists('/a' passing ('<a/>'::xml))",
+        "pg_current_xact_id()",
+        "txid_current()",
+        "setseed(0.4)::text",
+        "ts_rewrite('a'::tsquery, 'select ''a''::tsquery, ''b''::tsquery')::text",
+        "(select count(*) from ts_stat('select to_tsvector(description) from ask.transactions'))",
+    ],
+)
+def test_functions_with_no_use_here_are_denied(login: ReadLogin, call: str) -> None:
+    error = rejected(login, f"select {call}")
+    assert (error.sqlstate, error.blocked) == ("42501", "query")
+
+
+@pytest.mark.parametrize("word", ["xmltable", "XmlTable"])
+def test_xmltable_never_reaches_the_server(login: ReadLogin, word: str) -> None:
+    columns = "passing ('<a/>'::xml) columns x text path '.'"
+    error = rejected(login, f"select * from {word}('/a' {columns})")
+    assert (error.sqlstate, error.blocked) == (None, "query")
+
+
+def test_every_view_filters_before_the_query_does(seeded: Seeded) -> None:
+    # CREATE OR REPLACE VIEW drops the option, so a later migration could lose it.
+    without = b"""
+        select string_agg(c.relname, ', ') from pg_class c
+        join pg_namespace n on n.oid = c.relnamespace
+        where n.nspname = 'ask' and c.relkind = 'v'
+          and not coalesce('security_barrier=true' = any(c.reloptions), false)
+    """
+    assert superuser_scalar(seeded, without) is None
 
 
 @pytest.mark.parametrize(
@@ -718,8 +752,10 @@ def test_server_file_functions_are_denied(pool: Pool, statement: str) -> None:
         "select 1 union all insert into txn default values",
     ],
 )
-def test_writes_and_copy_are_syntax_errors_inside_the_wrap(pool: Pool, statement: str) -> None:
-    error = rejected(pool, statement)
+def test_writes_and_copy_are_syntax_errors_inside_the_wrap(
+    login: ReadLogin, statement: str
+) -> None:
+    error = rejected(login, statement)
     assert (error.sqlstate, error.blocked) == ("42601", "query")
 
 
@@ -742,8 +778,8 @@ def test_writes_and_copy_are_syntax_errors_inside_the_wrap(pool: Pool, statement
         "",
     ],
 )
-def test_a_mistake_is_not_counted_as_blocked(pool: Pool, statement: str) -> None:
-    assert rejected(pool, statement).blocked is None
+def test_a_mistake_is_not_counted_as_blocked(login: ReadLogin, statement: str) -> None:
+    assert rejected(login, statement).blocked is None
 
 
 @pytest.mark.parametrize(
@@ -752,20 +788,20 @@ def test_a_mistake_is_not_counted_as_blocked(pool: Pool, statement: str) -> None
         ("select set_config('transaction_read_only', 'off', true)", "25001", "query"),
         ("select set_config('transaction_isolation', 'serializable', true)", "25001", "query"),
         ("select set_config('max_connections', '9', true)", "55P02", "query"),
-        ("select query_to_xml('drop table public.txn', true, true, '')", "0A000", "query"),
+        ("select query_to_xml('drop table public.txn', true, true, '')", "42501", "query"),
         ("select repeat('x', 1100000000)", "54000", "limit"),
     ],
 )
 def test_turning_off_a_control_is_blocked(
-    pool: Pool, statement: str, sqlstate: str, blocked: str
+    login: ReadLogin, statement: str, sqlstate: str, blocked: str
 ) -> None:
-    error = rejected(pool, statement)
+    error = rejected(login, statement)
     assert (error.sqlstate, error.blocked) == (sqlstate, blocked)
 
 
-def test_writing_cte_is_refused_inside_the_wrap(seeded: Seeded, pool: Pool) -> None:
+def test_writing_cte_is_refused_inside_the_wrap(seeded: Seeded, login: ReadLogin) -> None:
     before = superuser_scalar(seeded, b"select count(*) from category")
-    error = rejected(pool, "with d as (delete from ask.categories returning *) select * from d")
+    error = rejected(login, "with d as (delete from ask.categories returning *) select * from d")
     assert error.sqlstate == "0A000"  # only allowed at the top level, which the wrap prevents
     assert error.blocked == "query"
     assert superuser_scalar(seeded, b"select count(*) from category") == before
@@ -777,19 +813,19 @@ def test_writing_cte_is_refused_inside_the_wrap(seeded: Seeded, pool: Pool) -> N
 @pytest.mark.parametrize("encoding", ["SQL_ASCII", "LATIN1", "EUC_JP"])
 @pytest.mark.parametrize("suffix", ["", "é"], ids=["ascii", "accented"])
 def test_changing_client_encoding_is_rejected_and_does_not_persist(
-    pool: Pool, encoding: str, suffix: str
+    login: ReadLogin, encoding: str, suffix: str
 ) -> None:
     # The accented case sends bytes that are not valid UTF-8 for the row being decoded.
     error = rejected(
-        pool, f"select set_config('client_encoding', '{encoding}', true) || '{suffix}'"
+        login, f"select set_config('client_encoding', '{encoding}', true) || '{suffix}'"
     )
     assert (error.sqlstate, error.blocked) == (None, "query")
-    assert scalar(pool, "select 'é'") == "é"
+    assert scalar(login, "select 'é'") == "é"
 
 
-def test_values_are_text_whatever_their_type(pool: Pool) -> None:
+def test_values_are_text_whatever_their_type(login: ReadLogin) -> None:
     result = ask(
-        pool,
+        login,
         """
         select 1 as i, 1.50::numeric(12,2) as n, true as b, null::int as z,
                'infinity'::date as d, array[1,2] as a, row(1,2) as r, '{"k":1}'::jsonb as j
@@ -799,31 +835,31 @@ def test_values_are_text_whatever_their_type(pool: Pool) -> None:
     assert [column.type_name for column in result.columns][:3] == ["int4", "numeric", "bool"]
 
 
-def test_rows_are_json_ready(pool: Pool) -> None:
+def test_rows_are_json_ready(login: ReadLogin) -> None:
     # The agent loop needs ToolResult.data to be JSON. Decimal and date would make json.dumps
     # raise, and a float would lose exactness on money. Text avoids both.
-    result = ask(pool, "select 12.50::numeric(12,2) as amount, date '2026-01-02' as day")
+    result = ask(login, "select 12.50::numeric(12,2) as amount, date '2026-01-02' as day")
     assert json.loads(json.dumps(result.rows)) == [["12.50", "2026-01-02"]]
 
 
-def test_duplicate_column_names_work(pool: Pool) -> None:
-    result = ask(pool, "select 1 as a, 2 as a")
+def test_duplicate_column_names_work(login: ReadLogin) -> None:
+    result = ask(login, "select 1 as a, 2 as a")
     assert [column.name for column in result.columns] == ["a", "a"]
     assert result.rows == (("1", "2"),)
 
 
-def test_query_with_no_columns_is_rejected(pool: Pool) -> None:
-    assert rejected(pool, "select from generate_series(1, 3)").sqlstate is None
+def test_query_with_no_columns_is_rejected(login: ReadLogin) -> None:
+    assert rejected(login, "select from generate_series(1, 3)").sqlstate is None
 
 
-def test_reads_the_views_as_the_read_role(pool: Pool) -> None:
-    assert scalar(pool, "select session_user") == ASK_ROLE
-    assert ask(pool, "select amount from ask.transactions").rows
+def test_reads_the_views_as_the_read_role(login: ReadLogin) -> None:
+    assert scalar(login, "select session_user") == ASK_ROLE
+    assert ask(login, "select amount from ask.transactions").rows
 
 
-def test_function_in_from_is_stopped_by_the_temp_file_limit(pool: Pool) -> None:
+def test_function_in_from_is_stopped_by_the_temp_file_limit(login: ReadLogin) -> None:
     # Postgres stores a FROM-clause function's whole output before the first row comes out, so the
     # limit in the wrap comes too late. The role's temp_file_limit stops it. The role cannot raise
     # that setting for itself, so this fails safely, as an error and not as 501 rows.
-    error = rejected(pool, "select * from generate_series(1, 100000000)")
+    error = rejected(login, "select * from generate_series(1, 100000000)")
     assert (error.sqlstate, error.blocked) == ("53400", "limit")

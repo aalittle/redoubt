@@ -8,6 +8,7 @@ Start with the PRD, then the architecture, then the technical design.
 | [prd-questions.md](prd-questions.md) | Questions on the PRD and the decisions taken |
 | [architecture.md](architecture.md) | Processes, trust boundaries, package layout |
 | [technical-design.md](technical-design.md) | Schema, agent loop, providers, tokens, isolation, memory, trace, evals |
+| [evals.md](evals.md) | What `redoubt evals` measured, misses included |
 | [week-1-plan.md](week-1-plan.md) | Week 1 tasks and estimates |
 | [runbook.md](runbook.md) | For the owner: start it, import, categorize, review and ask |
 | [reviews/](reviews/) | Design and security review logs |
@@ -38,3 +39,9 @@ Start with the PRD, then the architecture, then the technical design.
 | [0017](adr/0017-promises-report-what-they-cannot-check.md) | The three promises report what they could not check (proposed) |
 | [0018](adr/0018-an-import-is-a-run.md) | An import is a run, and a change shows the step that proposed it (proposed) |
 | [0019](adr/0019-a-token-is-for-one-run.md) | A token is for one run, and storing a proposal checks it again (proposed) |
+| [0020](adr/0020-private-text-stays-out-of-traces.md) | After reading private text, prose is hashed and quotes are blanked (proposed) |
+| [0021](adr/0021-memory-is-written-by-its-member.md) | A note is saved only by its member, and a separate agent suggests them (proposed) |
+| [0022](adr/0022-the-router-only-steps-down.md) | The router is asked before every call, and only steps down (proposed) |
+| [0023](adr/0023-the-categorizer-has-no-tools.md) | The categorizer has no tools, and its guesses have no score (proposed) |
+| [0024](adr/0024-a-python-launcher-for-the-sandbox.md) | The sandbox's launcher is Python for now, not Go (proposed) |
+| [0025](adr/0025-accept-the-memory-a-huge-error-takes.md) | Accept the memory a huge database error can take (proposed) |

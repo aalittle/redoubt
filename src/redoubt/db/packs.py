@@ -1,11 +1,15 @@
 """How a domain pack declares its database needs, and how the harness finds packs."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from importlib.metadata import entry_points
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from redoubt.agents import PackSpec
+
+if TYPE_CHECKING:  # it imports this module
+    from redoubt.evals import Suite
 
 ENTRY_POINT_GROUP = "redoubt.packs"
 
@@ -19,6 +23,8 @@ class PackDb:
     # Builds the pack's tools and agents. Called when a command needs them, not at discovery,
     # so `redoubt db setup` never touches a pack's tool code.
     build: Callable[[], PackSpec] | None = None
+    # What `redoubt evals` measures, by name.
+    evals: "Mapping[str, Suite] | None" = None
 
 
 def discover_packs() -> list[PackDb]:

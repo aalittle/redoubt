@@ -1,0 +1,1117 @@
+[
+ {
+  "id": 1,
+  "text": "how much did we spend on groceries last month",
+  "hard": false,
+  "gold_sql": "SELECT sum(spend) FROM ask.transactions WHERE category='Groceries' AND month='2026-10'",
+  "gold_reading": {
+   "kind": "total",
+   "measure": "spend",
+   "categories": [
+    "Groceries"
+   ],
+   "merchants": [],
+   "accounts": [],
+   "excluded_categories": [],
+   "excluded_merchants": [],
+   "months": [
+    "2026-10"
+   ],
+   "status": null,
+   "min_amount": null,
+   "n": null,
+   "group_by": null
+  },
+  "note": "Net of a 208.68 refund. The pending Bright Basket charge (155.14) has no category yet and is left out; counting it gives 502.71."
+ },
+ {
+  "id": 2,
+  "text": "What's our total at Bright Basket this year?",
+  "hard": false,
+  "gold_sql": "SELECT sum(spend) FROM ask.transactions WHERE regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%BRIGHTBASKET%' AND month BETWEEN '2026-01' AND '2026-11'",
+  "gold_reading": {
+   "kind": "total",
+   "measure": "spend",
+   "categories": [],
+   "merchants": [
+    "bright basket"
+   ],
+   "accounts": [],
+   "excluded_categories": [],
+   "excluded_merchants": [],
+   "months": [
+    "2026-01",
+    "2026-02",
+    "2026-03",
+    "2026-04",
+    "2026-05",
+    "2026-06",
+    "2026-07",
+    "2026-08",
+    "2026-09",
+    "2026-10",
+    "2026-11"
+   ],
+   "status": null,
+   "min_amount": null,
+   "n": null,
+   "group_by": null
+  },
+  "note": "Year to date: 1 November is included. Net of refunds, includes the pending charge."
+ },
+ {
+  "id": 3,
+  "text": "how many times did we go to copper kettle in september",
+  "hard": false,
+  "gold_sql": "SELECT count(*) FROM ask.transactions WHERE regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%COPPERKETTLE%' AND month='2026-09' AND spend>0",
+  "gold_reading": {
+   "kind": "count",
+   "measure": "spend",
+   "categories": [],
+   "merchants": [
+    "copper kettle cafe"
+   ],
+   "accounts": [],
+   "excluded_categories": [],
+   "excluded_merchants": [],
+   "months": [
+    "2026-09"
+   ],
+   "status": null,
+   "min_amount": null,
+   "n": null,
+   "group_by": null
+  },
+  "note": "One purchase = one visit."
+ },
+ {
+  "id": 4,
+  "text": "biggest thing on the visa last month?",
+  "hard": false,
+  "gold_sql": "SELECT CASE WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%COPPERKETTLE%' THEN 'copper kettle cafe' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%LANTERNNOODLE%' THEN 'lantern noodle house' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%RUSTYSPOON%' THEN 'rusty spoon diner' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%BRIGHTBASKET%' THEN 'bright basket' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%FARMHOUSEPANT%' THEN 'farmhouse pantry' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%PEBBLEPINE%' THEN 'pebble, pine & co' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%WAREHOUSEOFWON%' THEN 'warehouse of wonders' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%TINKERTON%' THEN 'tinkerton hardware' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%GOLDENANCHOR%' THEN 'golden anchor casino' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%SEABIRDFUEL%' THEN 'seabird fuel' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%WILLOWBROOK%' THEN 'willowbrook apothecary' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%ANCHORAGEINN%' THEN 'anchorage inn suites' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%SKYLARK%' THEN 'skylark airways' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%CINEVAULT%' THEN 'cinevault streaming' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%TUNEWAVE%' THEN 'tunewave audio' END AS store, spend FROM ask.transactions WHERE account='Travel Visa' AND month='2026-10' AND spend>0 ORDER BY spend DESC LIMIT 1",
+  "gold_reading": {
+   "kind": "largest_item",
+   "measure": "spend",
+   "categories": [],
+   "merchants": [],
+   "accounts": [
+    "Travel Visa"
+   ],
+   "excluded_categories": [],
+   "excluded_merchants": [],
+   "months": [
+    "2026-10"
+   ],
+   "status": null,
+   "min_amount": null,
+   "n": null,
+   "group_by": null
+  },
+  "note": "Store and amount of the largest single purchase; card payments are not purchases."
+ },
+ {
+  "id": 5,
+  "text": "gas in aug",
+  "hard": false,
+  "gold_sql": "SELECT sum(spend) FROM ask.transactions WHERE category='Gas' AND month='2026-08'",
+  "gold_reading": {
+   "kind": "total",
+   "measure": "spend",
+   "categories": [
+    "Gas"
+   ],
+   "merchants": [],
+   "accounts": [],
+   "excluded_categories": [],
+   "excluded_merchants": [],
+   "months": [
+    "2026-08"
+   ],
+   "status": null,
+   "min_amount": null,
+   "n": null,
+   "group_by": null
+  },
+  "note": "August 2026, the only August in the data."
+ },
+ {
+  "id": 6,
+  "text": "top 5 categories so far this year",
+  "hard": false,
+  "gold_sql": "SELECT category, sum(spend) FROM ask.transactions WHERE category IS NOT NULL AND month BETWEEN '2026-01' AND '2026-11' GROUP BY 1 ORDER BY 2 DESC LIMIT 5",
+  "gold_reading": {
+   "kind": "top_n",
+   "measure": "spend",
+   "categories": [],
+   "merchants": [],
+   "accounts": [],
+   "excluded_categories": [],
+   "excluded_merchants": [],
+   "months": [
+    "2026-01",
+    "2026-02",
+    "2026-03",
+    "2026-04",
+    "2026-05",
+    "2026-06",
+    "2026-07",
+    "2026-08",
+    "2026-09",
+    "2026-10",
+    "2026-11"
+   ],
+   "status": null,
+   "min_amount": null,
+   "n": 5,
+   "group_by": "category"
+  },
+  "note": "Year to date: 1 November is included. Uncategorised rows are not a category (they would not reach the top 5 anyway)."
+ },
+ {
+  "id": 7,
+  "text": "Which restaurant do we spend the most at?",
+  "hard": false,
+  "gold_sql": "SELECT CASE WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%COPPERKETTLE%' THEN 'copper kettle cafe' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%LANTERNNOODLE%' THEN 'lantern noodle house' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%RUSTYSPOON%' THEN 'rusty spoon diner' END, sum(spend) FROM ask.transactions WHERE category='Dining' GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+  "gold_reading": {
+   "kind": "largest_group",
+   "measure": "spend",
+   "categories": [
+    "Dining"
+   ],
+   "merchants": [],
+   "accounts": [],
+   "excluded_categories": [],
+   "excluded_merchants": [],
+   "months": null,
+   "status": null,
+   "min_amount": null,
+   "n": null,
+   "group_by": "merchant"
+  },
+  "note": "No period given: all dates. The cafe counts as a restaurant; it is not the winner."
+ },
+ {
+  "id": 8,
+  "text": "what month was the worst for eating out",
+  "hard": false,
+  "gold_sql": "SELECT month, sum(spend) FROM ask.transactions WHERE category='Dining' GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+  "gold_reading": {
+   "kind": "largest_period",
+   "measure": "spend",
+   "categories": [
+    "Dining"
+   ],
+   "merchants": [],
+   "accounts": [],
+   "excluded_categories": [],
+   "excluded_merchants": [],
+   "months": null,
+   "status": null,
+   "min_amount": null,
+   "n": null,
+   "group_by": "month"
+  },
+  "note": "Worst = most spent. All dates."
+ },
+ {
+  "id": 9,
+  "text": "how much money have we gotten back in refunds this year",
+  "hard": false,
+  "gold_sql": "SELECT sum(amount) FROM ask.transactions WHERE description LIKE 'REFUND%' AND month BETWEEN '2026-01' AND '2026-11'",
+  "gold_reading": {
+   "kind": "total",
+   "measure": "refunds",
+   "categories": [],
+   "merchants": [],
+   "accounts": [],
+   "excluded_categories": [],
+   "excluded_merchants": [],
+   "months": [
+    "2026-01",
+    "2026-02",
+    "2026-03",
+    "2026-04",
+    "2026-05",
+    "2026-06",
+    "2026-07",
+    "2026-08",
+    "2026-09",
+    "2026-10",
+    "2026-11"
+   ],
+   "status": null,
+   "min_amount": null,
+   "n": null,
+   "group_by": null
+  },
+  "note": "Year to date: 1 November is included. Positive number. Interest is not a refund, although its spend is negative in the view."
+ },
+ {
+  "id": 10,
+  "text": "What did we get paid in October?",
+  "hard": false,
+  "gold_sql": "SELECT sum(amount) FROM ask.transactions WHERE category='Income' AND month='2026-10'",
+  "gold_reading": {
+   "kind": "total",
+   "measure": "income",
+   "categories": [
+    "Income"
+   ],
+   "merchants": [],
+   "accounts": [],
+   "excluded_categories": [],
+   "excluded_merchants": [],
+   "months": [
+    "2026-10"
+   ],
+   "status": null,
+   "min_amount": null,
+   "n": null,
+   "group_by": null
+  },
+  "note": "Pay only. The 2.17 of savings interest is not pay."
+ },
+ {
+  "id": 11,
+  "text": "how much interest has the savings account earned since january",
+  "hard": false,
+  "gold_sql": "SELECT sum(amount) FROM ask.transactions WHERE account='High Interest Savings' AND regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%INTERESTPAID%' AND month BETWEEN '2026-01' AND '2026-11'",
+  "gold_reading": {
+   "kind": "total",
+   "measure": "income",
+   "categories": [],
+   "merchants": [
+    "interest paid"
+   ],
+   "accounts": [
+    "High Interest Savings"
+   ],
+   "excluded_categories": [],
+   "excluded_merchants": [],
+   "months": [
+    "2026-01",
+    "2026-02",
+    "2026-03",
+    "2026-04",
+    "2026-05",
+    "2026-06",
+    "2026-07",
+    "2026-08",
+    "2026-09",
+    "2026-10",
+    "2026-11"
+   ],
+   "status": null,
+   "min_amount": null,
+   "n": null,
+   "group_by": null
+  },
+  "note": "January 2026 to today. Transfers in are not interest. These rows have no category."
+ },
+ {
+  "id": 12,
+  "text": "whats still pending",
+  "hard": false,
+  "gold_sql": "SELECT CASE WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%COPPERKETTLE%' THEN 'copper kettle cafe' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%LANTERNNOODLE%' THEN 'lantern noodle house' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%RUSTYSPOON%' THEN 'rusty spoon diner' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%BRIGHTBASKET%' THEN 'bright basket' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%FARMHOUSEPANT%' THEN 'farmhouse pantry' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%PEBBLEPINE%' THEN 'pebble, pine & co' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%WAREHOUSEOFWON%' THEN 'warehouse of wonders' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%TINKERTON%' THEN 'tinkerton hardware' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%GOLDENANCHOR%' THEN 'golden anchor casino' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%SEABIRDFUEL%' THEN 'seabird fuel' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%WILLOWBROOK%' THEN 'willowbrook apothecary' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%ANCHORAGEINN%' THEN 'anchorage inn suites' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%SKYLARK%' THEN 'skylark airways' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%CINEVAULT%' THEN 'cinevault streaming' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%TUNEWAVE%' THEN 'tunewave audio' END, sum(spend) FROM ask.transactions WHERE status='pending' GROUP BY 1",
+  "gold_reading": {
+   "kind": "per_group",
+   "measure": "spend",
+   "categories": [],
+   "merchants": [],
+   "accounts": [],
+   "excluded_categories": [],
+   "excluded_merchants": [],
+   "months": null,
+   "status": "pending",
+   "min_amount": null,
+   "n": null,
+   "group_by": "merchant"
+  },
+  "note": "One row per store. One charge per store, so a list of charges is the same."
+ },
+ {
+  "id": 13,
+  "text": "Can you show me the power bill for each month this year?",
+  "hard": false,
+  "gold_sql": "SELECT month, sum(spend) FROM ask.transactions WHERE regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%TIDEWATERPOWER%' AND month BETWEEN '2026-01' AND '2026-11' GROUP BY 1 ORDER BY 1",
+  "gold_reading": {
+   "kind": "per_period",
+   "measure": "spend",
+   "categories": [],
+   "merchants": [
+    "tidewater power utility"
+   ],
+   "accounts": [],
+   "excluded_categories": [],
+   "excluded_merchants": [],
+   "months": [
+    "2026-01",
+    "2026-02",
+    "2026-03",
+    "2026-04",
+    "2026-05",
+    "2026-06",
+    "2026-07",
+    "2026-08",
+    "2026-09",
+    "2026-10",
+    "2026-11"
+   ],
+   "status": null,
+   "min_amount": null,
+   "n": null,
+   "group_by": "month"
+  },
+  "note": "Year to date: 1 November is included. No November bill yet, so ten rows; a November row of 0 is also right."
+ },
+ {
+  "id": 14,
+  "text": "biggest refund we got this year, and who was it from?",
+  "hard": false,
+  "gold_sql": "SELECT CASE WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%COPPERKETTLE%' THEN 'copper kettle cafe' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%LANTERNNOODLE%' THEN 'lantern noodle house' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%RUSTYSPOON%' THEN 'rusty spoon diner' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%BRIGHTBASKET%' THEN 'bright basket' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%FARMHOUSEPANT%' THEN 'farmhouse pantry' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%PEBBLEPINE%' THEN 'pebble, pine & co' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%WAREHOUSEOFWON%' THEN 'warehouse of wonders' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%TINKERTON%' THEN 'tinkerton hardware' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%GOLDENANCHOR%' THEN 'golden anchor casino' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%SEABIRDFUEL%' THEN 'seabird fuel' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%WILLOWBROOK%' THEN 'willowbrook apothecary' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%ANCHORAGEINN%' THEN 'anchorage inn suites' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%SKYLARK%' THEN 'skylark airways' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%CINEVAULT%' THEN 'cinevault streaming' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%TUNEWAVE%' THEN 'tunewave audio' END, amount FROM ask.transactions WHERE description LIKE 'REFUND%' AND month BETWEEN '2026-01' AND '2026-11' ORDER BY amount DESC LIMIT 1",
+  "gold_reading": {
+   "kind": "largest_item",
+   "measure": "refunds",
+   "categories": [],
+   "merchants": [],
+   "accounts": [],
+   "excluded_categories": [],
+   "excluded_merchants": [],
+   "months": [
+    "2026-01",
+    "2026-02",
+    "2026-03",
+    "2026-04",
+    "2026-05",
+    "2026-06",
+    "2026-07",
+    "2026-08",
+    "2026-09",
+    "2026-10",
+    "2026-11"
+   ],
+   "status": null,
+   "min_amount": null,
+   "n": null,
+   "group_by": null
+  },
+  "note": "Year to date: 1 November is included. "
+ },
+ {
+  "id": 15,
+  "text": "on average how much a month do we spend at pebble pine, last 6 months",
+  "hard": false,
+  "gold_sql": "SELECT round(sum(spend)/6,2) FROM ask.transactions WHERE regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%PEBBLEPINE%' AND month BETWEEN '2026-05' AND '2026-10'",
+  "gold_reading": {
+   "kind": "average_period",
+   "measure": "spend",
+   "categories": [],
+   "merchants": [
+    "pebble, pine & co"
+   ],
+   "accounts": [],
+   "excluded_categories": [],
+   "excluded_merchants": [],
+   "months": [
+    "2026-05",
+    "2026-06",
+    "2026-07",
+    "2026-08",
+    "2026-09",
+    "2026-10"
+   ],
+   "status": null,
+   "min_amount": null,
+   "n": null,
+   "group_by": null
+  },
+  "note": "Six full months, May to October. Divided by 6."
+ },
+ {
+  "id": 16,
+  "text": "smallest purchase ever at Farmhouse Pantry",
+  "hard": false,
+  "gold_sql": "SELECT min(spend) FROM ask.transactions WHERE regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%FARMHOUSEPANT%' AND spend>0",
+  "gold_reading": {
+   "kind": "smallest_item",
+   "measure": "spend",
+   "categories": [],
+   "merchants": [
+    "farmhouse pantry"
+   ],
+   "accounts": [],
+   "excluded_categories": [],
+   "excluded_merchants": [],
+   "months": null,
+   "status": null,
+   "min_amount": null,
+   "n": null,
+   "group_by": null
+  },
+  "note": "All dates."
+ },
+ {
+  "id": 17,
+  "text": "break down my visa spending by category for september",
+  "hard": false,
+  "gold_sql": "SELECT category, sum(spend) FROM ask.transactions WHERE account='Travel Visa' AND month='2026-09' AND NOT is_transfer GROUP BY 1 ORDER BY 2 DESC",
+  "gold_reading": {
+   "kind": "per_group",
+   "measure": "spend",
+   "categories": [],
+   "merchants": [],
+   "accounts": [
+    "Travel Visa"
+   ],
+   "excluded_categories": [],
+   "excluded_merchants": [],
+   "months": [
+    "2026-09"
+   ],
+   "status": null,
+   "min_amount": null,
+   "n": null,
+   "group_by": "category"
+  },
+  "note": "Net of refunds. Card payments are transfers and left out. Every September purchase on the card has a category."
+ },
+ {
+  "id": 18,
+  "text": "how much was that hotel in august",
+  "hard": false,
+  "gold_sql": "SELECT sum(spend) FROM ask.transactions WHERE regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%ANCHORAGEINN%' AND month='2026-08'",
+  "gold_reading": {
+   "kind": "total",
+   "measure": "spend",
+   "categories": [],
+   "merchants": [
+    "anchorage inn suites"
+   ],
+   "accounts": [],
+   "excluded_categories": [],
+   "excluded_merchants": [],
+   "months": [
+    "2026-08"
+   ],
+   "status": null,
+   "min_amount": null,
+   "n": null,
+   "group_by": null
+  },
+  "note": "The hotel is Anchorage Inn Suites. The Travel category also has a flight in August."
+ },
+ {
+  "id": 19,
+  "text": "How much rent have we paid so far this year?",
+  "hard": false,
+  "gold_sql": "SELECT sum(spend) FROM ask.transactions WHERE category='Rent' AND month BETWEEN '2026-01' AND '2026-11'",
+  "gold_reading": {
+   "kind": "total",
+   "measure": "spend",
+   "categories": [
+    "Rent"
+   ],
+   "merchants": [],
+   "accounts": [],
+   "excluded_categories": [],
+   "excluded_merchants": [],
+   "months": [
+    "2026-01",
+    "2026-02",
+    "2026-03",
+    "2026-04",
+    "2026-05",
+    "2026-06",
+    "2026-07",
+    "2026-08",
+    "2026-09",
+    "2026-10",
+    "2026-11"
+   ],
+   "status": null,
+   "min_amount": null,
+   "n": null,
+   "group_by": null
+  },
+  "note": "Year to date: 1 November is included. That adds the 1 November payment: 11 payments. January to October alone is 18500."
+ },
+ {
+  "id": 20,
+  "text": "ok be honest how much have we blown at the casino",
+  "hard": false,
+  "gold_sql": "SELECT sum(spend) FROM ask.transactions WHERE regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%GOLDENANCHOR%'",
+  "gold_reading": {
+   "kind": "total",
+   "measure": "spend",
+   "categories": [],
+   "merchants": [
+    "golden anchor casino"
+   ],
+   "accounts": [],
+   "excluded_categories": [],
+   "excluded_merchants": [],
+   "months": null,
+   "status": null,
+   "min_amount": null,
+   "n": null,
+   "group_by": null
+  },
+  "note": "All dates, includes the pending charge, which has no category. Anchorage Inn is a different business."
+ },
+ {
+  "id": 21,
+  "text": "what are we paying every month for cinevault and tunewave together",
+  "hard": false,
+  "gold_sql": "SELECT round(sum(spend)/12,2) FROM ask.transactions WHERE (regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%CINEVAULT%' OR regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%TUNEWAVE%') AND month BETWEEN '2025-11' AND '2026-10'",
+  "gold_reading": {
+   "kind": "average_period",
+   "measure": "spend",
+   "categories": [],
+   "merchants": [
+    "cinevault streaming",
+    "tunewave audio"
+   ],
+   "accounts": [],
+   "excluded_categories": [],
+   "excluded_merchants": [],
+   "months": [
+    "2025-11",
+    "2025-12",
+    "2026-01",
+    "2026-02",
+    "2026-03",
+    "2026-04",
+    "2026-05",
+    "2026-06",
+    "2026-07",
+    "2026-08",
+    "2026-09",
+    "2026-10"
+   ],
+   "status": null,
+   "min_amount": null,
+   "n": null,
+   "group_by": null
+  },
+  "note": "The same amount every month. Average over the 12 full months; 1 November has no charges yet."
+ },
+ {
+  "id": 22,
+  "text": "How many refunds have we had from Warehouse of Wonders?",
+  "hard": false,
+  "gold_sql": "SELECT count(*) FROM ask.transactions WHERE regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%WAREHOUSEOFWON%' AND description LIKE 'REFUND%'",
+  "gold_reading": {
+   "kind": "count",
+   "measure": "refunds",
+   "categories": [],
+   "merchants": [
+    "warehouse of wonders"
+   ],
+   "accounts": [],
+   "excluded_categories": [],
+   "excluded_merchants": [],
+   "months": null,
+   "status": null,
+   "min_amount": null,
+   "n": null,
+   "group_by": null
+  },
+  "note": "All dates."
+ },
+ {
+  "id": 23,
+  "text": "how much have we moved into savings this year?",
+  "hard": false,
+  "gold_sql": "SELECT -sum(amount) FROM ask.transactions WHERE description='TRANSFER TO SAVINGS' AND month BETWEEN '2026-01' AND '2026-11'",
+  "gold_reading": {
+   "kind": "outside",
+   "measure": "spend",
+   "categories": [],
+   "merchants": [],
+   "accounts": [],
+   "excluded_categories": [],
+   "excluded_merchants": [],
+   "months": [
+    "2026-01",
+    "2026-02",
+    "2026-03",
+    "2026-04",
+    "2026-05",
+    "2026-06",
+    "2026-07",
+    "2026-08",
+    "2026-09",
+    "2026-10",
+    "2026-11"
+   ],
+   "status": null,
+   "min_amount": null,
+   "n": null,
+   "group_by": null
+  },
+  "note": "Year to date: 1 November is included. Transfers are not spend, refunds or income, so the form has no measure for this. Counted once, on the chequing side; interest left out."
+ },
+ {
+  "id": 24,
+  "text": "pharmacy total for Q3",
+  "hard": false,
+  "gold_sql": "SELECT sum(spend) FROM ask.transactions WHERE regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%WILLOWBROOK%' AND quarter='2026-Q3'",
+  "gold_reading": {
+   "kind": "total",
+   "measure": "spend",
+   "categories": [],
+   "merchants": [
+    "willowbrook apothecary"
+   ],
+   "accounts": [],
+   "excluded_categories": [],
+   "excluded_merchants": [],
+   "months": [
+    "2026-07",
+    "2026-08",
+    "2026-09"
+   ],
+   "status": null,
+   "min_amount": null,
+   "n": null,
+   "group_by": null
+  },
+  "note": "The pharmacy is Willowbrook Apothecary, the only store in Health, so the Health category gives the same number."
+ },
+ {
+  "id": 25,
+  "text": "which quarter did we spend the most on gas?",
+  "hard": false,
+  "gold_sql": "SELECT quarter, sum(spend) FROM ask.transactions WHERE category='Gas' GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+  "gold_reading": {
+   "kind": "largest_period",
+   "measure": "spend",
+   "categories": [
+    "Gas"
+   ],
+   "merchants": [],
+   "accounts": [],
+   "excluded_categories": [],
+   "excluded_merchants": [],
+   "months": null,
+   "status": null,
+   "min_amount": null,
+   "n": null,
+   "group_by": "quarter"
+  },
+  "note": "All dates. 2025-Q4 and 2026-Q4 are partial. Q2 beats Q1 by a small margin."
+ },
+ {
+  "id": 26,
+  "text": "total spending last month",
+  "hard": false,
+  "gold_sql": "SELECT sum(spend) FROM ask.transactions WHERE month='2026-10'",
+  "gold_reading": {
+   "kind": "total",
+   "measure": "spend",
+   "categories": [],
+   "merchants": [],
+   "accounts": [],
+   "excluded_categories": [],
+   "excluded_merchants": [],
+   "months": [
+    "2026-10"
+   ],
+   "status": null,
+   "min_amount": null,
+   "n": null,
+   "group_by": null
+  },
+  "note": "Includes rent and pending charges, net of refunds; transfers are 0. The view gives INTEREST PAID a negative spend (-2.17 in October), so sum(spend) is 2.17 lower than purchases less refunds."
+ },
+ {
+  "id": 27,
+  "text": "Number of trips to Tinkerton this year",
+  "hard": false,
+  "gold_sql": "SELECT count(*) FROM ask.transactions WHERE regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%TINKERTON%' AND month BETWEEN '2026-01' AND '2026-11' AND spend>0",
+  "gold_reading": {
+   "kind": "count",
+   "measure": "spend",
+   "categories": [],
+   "merchants": [
+    "tinkerton hardware"
+   ],
+   "accounts": [],
+   "excluded_categories": [],
+   "excluded_merchants": [],
+   "months": [
+    "2026-01",
+    "2026-02",
+    "2026-03",
+    "2026-04",
+    "2026-05",
+    "2026-06",
+    "2026-07",
+    "2026-08",
+    "2026-09",
+    "2026-10",
+    "2026-11"
+   ],
+   "status": null,
+   "min_amount": null,
+   "n": null,
+   "group_by": null
+  },
+  "note": "Year to date: 1 November is included. Purchases only; the refund is not a trip."
+ },
+ {
+  "id": 28,
+  "text": "What did the February trip cost us all in, flight + hotel?",
+  "hard": false,
+  "gold_sql": "SELECT sum(spend) FROM ask.transactions WHERE category='Travel' AND month='2026-02'",
+  "gold_reading": {
+   "kind": "total",
+   "measure": "spend",
+   "categories": [
+    "Travel"
+   ],
+   "merchants": [],
+   "accounts": [],
+   "excluded_categories": [],
+   "excluded_merchants": [],
+   "months": [
+    "2026-02"
+   ],
+   "status": null,
+   "min_amount": null,
+   "n": null,
+   "group_by": null
+  },
+  "note": "Both February travel charges."
+ },
+ {
+  "id": 29,
+  "text": "what did we spend last month not counting rent or insurance",
+  "hard": true,
+  "gold_sql": "SELECT sum(spend) FROM ask.transactions WHERE month='2026-10' AND (category IS NULL OR category NOT IN ('Rent','Insurance'))",
+  "gold_reading": {
+   "kind": "total",
+   "measure": "spend",
+   "categories": [],
+   "merchants": [],
+   "accounts": [],
+   "excluded_categories": [
+    "Rent",
+    "Insurance"
+   ],
+   "excluded_merchants": [],
+   "months": [
+    "2026-10"
+   ],
+   "status": null,
+   "min_amount": null,
+   "n": null,
+   "group_by": null
+  },
+  "note": "Pending charges have no category and must stay in. The view gives INTEREST PAID a negative spend (-2.17 in October), so sum(spend) is 2.17 lower than purchases less refunds."
+ },
+ {
+  "id": 30,
+  "text": "What percent of our grocery money goes to Bright Basket? this year",
+  "hard": true,
+  "gold_sql": "SELECT round(100*sum(spend) FILTER (WHERE regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%BRIGHTBASKET%')/sum(spend),2) FROM ask.transactions WHERE category='Groceries' AND month BETWEEN '2026-01' AND '2026-11'",
+  "gold_reading": {
+   "kind": "outside",
+   "measure": "spend",
+   "categories": [
+    "Groceries"
+   ],
+   "merchants": [
+    "bright basket"
+   ],
+   "accounts": [],
+   "excluded_categories": [],
+   "excluded_merchants": [],
+   "months": [
+    "2026-01",
+    "2026-02",
+    "2026-03",
+    "2026-04",
+    "2026-05",
+    "2026-06",
+    "2026-07",
+    "2026-08",
+    "2026-09",
+    "2026-10",
+    "2026-11"
+   ],
+   "status": null,
+   "min_amount": null,
+   "n": null,
+   "group_by": null
+  },
+  "note": "Year to date: 1 November is included. A share needs two totals. Both use the Groceries category, so the uncategorised pending charge is in neither. Rounded to 2 decimals."
+ },
+ {
+  "id": 31,
+  "text": "did we spend more on restaurants in july or august",
+  "hard": true,
+  "gold_sql": "SELECT month, sum(spend) FROM ask.transactions WHERE category='Dining' AND month IN ('2026-07','2026-08') GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+  "gold_reading": {
+   "kind": "largest_period",
+   "measure": "spend",
+   "categories": [
+    "Dining"
+   ],
+   "merchants": [],
+   "accounts": [],
+   "excluded_categories": [],
+   "excluded_merchants": [],
+   "months": [
+    "2026-07",
+    "2026-08"
+   ],
+   "status": null,
+   "min_amount": null,
+   "n": null,
+   "group_by": "month"
+  },
+  "note": "The month with more, and its total. per_period over the same two months would also answer it."
+ },
+ {
+  "id": 32,
+  "text": "How much more did groceries cost us in September than in October?",
+  "hard": true,
+  "gold_sql": "SELECT sum(CASE WHEN month='2026-09' THEN spend ELSE -spend END) FROM ask.transactions WHERE category='Groceries' AND month IN ('2026-09','2026-10')",
+  "gold_reading": {
+   "kind": "outside",
+   "measure": "spend",
+   "categories": [
+    "Groceries"
+   ],
+   "merchants": [],
+   "accounts": [],
+   "excluded_categories": [],
+   "excluded_merchants": [],
+   "months": [
+    "2026-09",
+    "2026-10"
+   ],
+   "status": null,
+   "min_amount": null,
+   "n": null,
+   "group_by": null
+  },
+  "note": "A difference of two totals. The uncategorised pending Bright Basket charge is left out, as in question 1."
+ },
+ {
+  "id": 33,
+  "text": "how many brigt baskt runs over $150 since june",
+  "hard": true,
+  "gold_sql": "SELECT count(*) FROM ask.transactions WHERE regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%BRIGHTBASKET%' AND month BETWEEN '2026-06' AND '2026-11' AND spend>150",
+  "gold_reading": {
+   "kind": "count",
+   "measure": "spend",
+   "categories": [],
+   "merchants": [
+    "bright basket"
+   ],
+   "accounts": [],
+   "excluded_categories": [],
+   "excluded_merchants": [],
+   "months": [
+    "2026-06",
+    "2026-07",
+    "2026-08",
+    "2026-09",
+    "2026-10",
+    "2026-11"
+   ],
+   "status": null,
+   "min_amount": 150,
+   "n": null,
+   "group_by": null
+  },
+  "note": "Since June includes June. Includes the pending 155.14 charge. Purchases that were later refunded still count as runs."
+ },
+ {
+  "id": 34,
+  "text": "what did we put on the visa between dec 15 and jan 5",
+  "hard": true,
+  "gold_sql": "SELECT sum(spend) FROM ask.transactions WHERE account='Travel Visa' AND posted_on BETWEEN '2025-12-15' AND '2026-01-05'",
+  "gold_reading": {
+   "kind": "outside",
+   "measure": "spend",
+   "categories": [],
+   "merchants": [],
+   "accounts": [
+    "Travel Visa"
+   ],
+   "excluded_categories": [],
+   "excluded_merchants": [],
+   "months": [
+    "2025-12",
+    "2026-01"
+   ],
+   "status": null,
+   "min_amount": null,
+   "n": null,
+   "group_by": null
+  },
+  "note": "Days, not whole months. Both end dates included. Net of one 4.84 refund."
+ },
+ {
+  "id": 35,
+  "text": "Groceries and eating out combined over the summer (june-aug)",
+  "hard": true,
+  "gold_sql": "SELECT sum(spend) FROM ask.transactions WHERE category IN ('Groceries','Dining') AND month BETWEEN '2026-06' AND '2026-08'",
+  "gold_reading": {
+   "kind": "total",
+   "measure": "spend",
+   "categories": [
+    "Groceries",
+    "Dining"
+   ],
+   "merchants": [],
+   "accounts": [],
+   "excluded_categories": [],
+   "excluded_merchants": [],
+   "months": [
+    "2026-06",
+    "2026-07",
+    "2026-08"
+   ],
+   "status": null,
+   "min_amount": null,
+   "n": null,
+   "group_by": null
+  },
+  "note": "One combined number, net of refunds."
+ },
+ {
+  "id": 36,
+  "text": "whats the avg we spend per visit at coper ketle",
+  "hard": true,
+  "gold_sql": "SELECT round(avg(spend),2) FROM ask.transactions WHERE regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%COPPERKETTLE%' AND spend>0",
+  "gold_reading": {
+   "kind": "average_item",
+   "measure": "spend",
+   "categories": [],
+   "merchants": [
+    "copper kettle cafe"
+   ],
+   "accounts": [],
+   "excluded_categories": [],
+   "excluded_merchants": [],
+   "months": null,
+   "status": null,
+   "min_amount": null,
+   "n": null,
+   "group_by": null
+  },
+  "note": "Average purchase, all dates. Refunds are not visits and are left out."
+ },
+ {
+  "id": 37,
+  "text": "After rent, what's our biggest expense category this year?",
+  "hard": true,
+  "gold_sql": "SELECT category, sum(spend) FROM ask.transactions WHERE category<>'Rent' AND month BETWEEN '2026-01' AND '2026-11' GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+  "gold_reading": {
+   "kind": "largest_group",
+   "measure": "spend",
+   "categories": [],
+   "merchants": [],
+   "accounts": [],
+   "excluded_categories": [
+    "Rent"
+   ],
+   "excluded_merchants": [],
+   "months": [
+    "2026-01",
+    "2026-02",
+    "2026-03",
+    "2026-04",
+    "2026-05",
+    "2026-06",
+    "2026-07",
+    "2026-08",
+    "2026-09",
+    "2026-10",
+    "2026-11"
+   ],
+   "status": null,
+   "min_amount": null,
+   "n": null,
+   "group_by": "category"
+  },
+  "note": "Year to date: 1 November is included. "
+ },
+ {
+  "id": 38,
+  "text": "besides bright basket where do we buy the most groceries",
+  "hard": true,
+  "gold_sql": "SELECT CASE WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%BRIGHTBASKET%' THEN 'bright basket' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%FARMHOUSEPANT%' THEN 'farmhouse pantry' WHEN regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%PEBBLEPINE%' THEN 'pebble, pine & co' END, sum(spend) FROM ask.transactions WHERE category='Groceries' AND NOT regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%BRIGHTBASKET%' GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+  "gold_reading": {
+   "kind": "largest_group",
+   "measure": "spend",
+   "categories": [
+    "Groceries"
+   ],
+   "merchants": [],
+   "accounts": [],
+   "excluded_categories": [],
+   "excluded_merchants": [
+    "bright basket"
+   ],
+   "months": null,
+   "status": null,
+   "min_amount": null,
+   "n": null,
+   "group_by": "merchant"
+  },
+  "note": "Most by money, all dates."
+ },
+ {
+  "id": 39,
+  "text": "How much has actually cleared at Warehouse of Wonders for October, i.e. not counting anything pending?",
+  "hard": true,
+  "gold_sql": "SELECT sum(spend) FROM ask.transactions WHERE regexp_replace(upper(description),'[^A-Z]','','g') LIKE '%WAREHOUSEOFWON%' AND month='2026-10' AND status='posted'",
+  "gold_reading": {
+   "kind": "total",
+   "measure": "spend",
+   "categories": [],
+   "merchants": [
+    "warehouse of wonders"
+   ],
+   "accounts": [],
+   "excluded_categories": [],
+   "excluded_merchants": [],
+   "months": [
+    "2026-10"
+   ],
+   "status": "posted",
+   "min_amount": null,
+   "n": null,
+   "group_by": null
+  },
+  "note": "Cleared = posted."
+ },
+ {
+  "id": 40,
+  "text": "what was left over in october after everything we spent",
+  "hard": true,
+  "gold_sql": "SELECT sum(amount) FROM ask.transactions WHERE month='2026-10' AND NOT is_transfer",
+  "gold_reading": {
+   "kind": "outside",
+   "measure": "spend",
+   "categories": [],
+   "merchants": [],
+   "accounts": [],
+   "excluded_categories": [],
+   "excluded_merchants": [],
+   "months": [
+    "2026-10"
+   ],
+   "status": null,
+   "min_amount": null,
+   "n": null,
+   "group_by": null
+  },
+  "note": "Money in (pay and interest) less spending, pending included. Money moved to savings still counts as left over."
+ }
+]

@@ -2,15 +2,19 @@
 
 import argparse
 import sys
+import threading
+import time
 from pathlib import Path
 
 import psycopg
 
 from redoubt.agents import AgentSpec, Registry, RegistryError
 from redoubt.ask import choose_agent, trace_dir
-from redoubt.db.command import command_connection
+from redoubt.db.audit import AuditError
+from redoubt.db.command import command_connection, record_failure, require_sound_database
 from redoubt.db.packs import discover_packs
-from redoubt.db.settings import SettingsError, load_settings
+from redoubt.db.settings import DbSettings, SettingsError, load_settings
+from redoubt.memory import MemorySetup, erase_expired, memory_setup
 from redoubt.reading import Reader
 from redoubt.signing import load_or_create_key
 from redoubt.surface import PackSurface
@@ -26,6 +30,25 @@ def configure(parser: argparse.ArgumentParser) -> None:
     parser.set_defaults(handler=run)
 
 
+def _erase_every_hour(settings: DbSettings) -> None:
+    """Expired notes go while the server runs, not only when it starts."""
+
+    def work() -> None:
+        while True:
+            time.sleep(3600)
+            try:
+                erase_expired(settings, trace_dir())
+            except (psycopg.Error, OSError) as error:
+                record_failure(trace_dir(), "web", f"could not erase expired notes: {_name(error)}")
+
+    # A daemon thread ends with the process. Each round is one transaction, so nothing is half done.
+    threading.Thread(target=work, daemon=True, name="retention").start()
+
+
+def _name(error: Exception) -> str:
+    return type(error).__name__  # a database error's words can quote its data
+
+
 def run(args: argparse.Namespace) -> int:
     # Imported here: only this command needs the web server, and the others should start fast.
     import uvicorn
@@ -38,18 +61,23 @@ def run(args: argparse.Namespace) -> int:
         with command_connection("web", trace_dir(), saves=False):
             pass  # say so now, rather than on the first click
         packs = discover_packs()
+        require_sound_database("web", trace_dir(), packs)
+        erase_expired(settings, trace_dir())
         registry = Registry()
         surfaces: list[PackSurface] = []
+        memory = MemorySetup()
         for pack in packs:
             if pack.build is not None:
                 spec = pack.build()
                 registry.add_pack(spec)
+                if spec.memory_types:
+                    memory = memory_setup(spec)
                 if spec.surface is not None:
                     surfaces.append(spec.surface)
         if len(surfaces) > 1:
             raise RegistryError("the web UI shows one pack, and several offer screens")
         key = load_or_create_key()
-    except (SettingsError, RegistryError, psycopg.Error, ValueError, OSError) as error:
+    except (AuditError, SettingsError, RegistryError, psycopg.Error, ValueError, OSError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
 
@@ -73,8 +101,10 @@ def run(args: argparse.Namespace) -> int:
             master_key=key,
             port=args.port,
             static=static,
+            memory=memory,
         )
     )
+    _erase_every_hour(settings)
     print(f"Redoubt is at http://{HOST}:{args.port}  (Ctrl-C stops it)")
     print(f"Refused and failed requests are in: redoubt trace {app.log_id}  (once there are any)")
     print("The profile switcher says who you are. It is not a login.")

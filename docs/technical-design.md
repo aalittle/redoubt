@@ -31,7 +31,7 @@ Each choice favours "few dependencies, easy to read" over "most features". Pin e
 | Type checking | **pyright** in strict mode on `src/` | Python does not check types at run time. A checker catches the "passed a string where an int was expected" class of bug before you run anything. Strict mode is painful for a week, then it is the best teacher you have. |
 | Tests | **pytest** | The standard. Plain `assert` statements, fixtures for the database. |
 | Data shapes | **pydantic v2** | FastAPI already depends on it. It turns JSON (model output, tool arguments, trace events) into checked Python objects and rejects bad input with a clear error. |
-| Postgres driver | **psycopg 3** + `psycopg_pool`, no ORM | The SQL is the product here (generated SQL, grants, views). An ORM would hide exactly what we want to show. |
+| Postgres driver | **psycopg 3**, no ORM | The SQL is the product here (generated SQL, grants, views). An ORM would hide exactly what we want to show. |
 | Migrations | Plain numbered `.sql` files + a ~50-line runner | Alembic pulls in SQLAlchemy. We only need "run files in order, remember which ran". |
 | HTTP to Cohere | **httpx** | Small, and FastAPI's test client already uses it. The official `cohere` SDK is fine but brings many dependencies for one endpoint. |
 | Local model | **mlx-lm** | The PRD's choice. Apple's own library for running models on the Mac GPU. |
@@ -62,7 +62,6 @@ class AgentSpec:
     routing: RoutingPolicy             # rules first? local? API allowed? per task
     memory_reads: frozenset[str]       # memory types it may read
     memory_writes: frozenset[str]      # memory types it may suggest
-    budget: BudgetCaps                 # defaults; a member's caps can lower them
     evals: str                         # path to its eval suite
 
 @dataclass(frozen=True)
@@ -234,7 +233,8 @@ alter table memory_entry enable row level security;
 alter table memory_entry force row level security;   -- owners are NOT exempt
 create policy own_memory on memory_entry
   using (membership_id = nullif(current_setting('app.membership_id', true), '')::uuid
-         and (agent is null or agent = nullif(current_setting('app.agent', true), '')));
+         and (agent is null or agent = nullif(current_setting('app.agent', true), '')
+              or current_setting('app.agent', true) = '*'));   -- '*' (0004): the member, not an agent
   -- unset variables -> null -> no rows: fails closed
 
 create table memory_change (                   -- log of every memory change; never holds content
@@ -242,7 +242,8 @@ create table memory_change (                   -- log of every memory change; ne
   memory_id     uuid not null references memory_entry(id),
   membership_id uuid not null references membership(id),   -- whose memory
   actor_id      uuid references membership(id),            -- who did it; null for the retention job
-  action        text not null check (action in ('proposed','approved','rejected','deleted','expired')),
+  action        text not null check (action in ('proposed','approved','rejected','deleted','expired',
+                                                  'shared','unshared')),   -- the last two: 0004
   content_sha256 text,                         -- lets an audit prove which text, without keeping it
   at            timestamptz not null default now()
 );
@@ -259,6 +260,14 @@ create table budget_ledger (
   at            timestamptz not null default now()
 );
 create index on budget_ledger (membership_id, at);
+
+create table budget_cap (                      -- 0005. No row or a null: the default in routing.py
+  membership_id  uuid not null references membership(id),
+  route          text not null check (route in ('local','api')),
+  session_tokens bigint,
+  month_tokens   bigint,
+  primary key (membership_id, route)
+);
 ```
 
 Two deliberate departures from the data model notes:
@@ -378,7 +387,7 @@ Sign convention note: the PRD says "refunds are negative amounts". That only wor
 - `dedupe_key = sha256(posted_on | amount_cents | norm_description | status | n)`, where `n` is the occurrence number of that exact tuple **within the file** (0, 1, 2...). Without `n`, two genuine $4.50 coffees on the same day would collapse into one. With it, re-importing the same file is still a no-op, because the same file produces the same `n`s, and an export that overlaps an earlier one adds only its new rows. The key is built from the normalized description, so changing `normalize()` changes keys: a change to it needs a migration that recomputes them. `status` is in the key so that a posted row that looks exactly like its pending version is not dropped as a duplicate of it.
 - **Pending to posted.** Pending rows change date and description when they post. A posted row replaces a pending row in the same account when the amount is the same, it is dated on the pending date or up to 5 days after, and the descriptions are similar (one starts with the other, or `difflib.SequenceMatcher` ratio of at least 0.6). The importer sets the pending row's `superseded_by`. At least one of the two must be new in this import; each row is used once; the closest date wins. This is not a proposal: pending rows are the bank's provisional data, not something a member wrote. It is counted in `import_batch.rows_superseded` and is reversible.
 - **Fuzzy duplicates among posted rows** (same account, same amount, dates within 3 days, similar description) are **not** merged. They are meant to become a proposal; that waits for `approvals.apply()`, and today the importer does not look for them.
-- **Pending rows that never post at the same amount** (a tip added, a cancelled hold) stay shown next to the posted row. Nothing removes a pending row that drops out of a later export. Files with no status column, which are all posted, are not affected.
+- **Pending rows that post at another amount** (a tip, a fuel pre-authorization) are found by their absence. If the new file covers a pending row's date and no longer lists it, the bank has dropped it. It is then replaced by a posted row in that file, at the same store and dated up to five days later, the nearest in amount (#71). This is a guess, and an older export imported late can make it wrong, so the import lists each pair with both amounts. If there is none, as with a cancelled hold, the row stays, still counted, and the import names it. Files with no status column, which are all posted, are not affected.
 - **Transfers** (ADR 0013). Two posted rows pair when they are in different accounts, have opposite amounts, are within 3 days, at least one is new, and **both say PAYMENT, TRANSFER, XFER or TFR**. A pair is made only when each side has exactly one candidate and neither is already paired. Otherwise none of them is paired and the import summary lists them all, including a new row whose only match was paired by an earlier import; earlier pairs are never undone. One-sided transfers (to an account that was not imported, such as paying a card you did not import) stay unpaired, so they count as spending.
 - **Data origin** (ADR 0013). A file is `synthetic` only if its generator marker verifies for the profile used; anything else is `real`. The marker's variant is not checked, so an `injected/` file imports as synthetic too, which is right for rule 7. The first import sets the household's origin, and an import whose origin differs from the household's is refused. Real and synthetic data never share a database.
 
@@ -436,6 +445,10 @@ grant connect on database <name> to redoubt_app, redoubt_maint, redoubt_ask;
 -- pg_logical_emit_message (writes to the WAL even in a read-only transaction)
 -- pg_advisory_lock and friends (survive ROLLBACK; could block the migration runner)
 -- lo_creat, lo_create, lo_from_bytea (large objects outlive the session and have no RLS)
+-- query_to_xml and its family (run SQL given as text, which nothing reading the query would see)
+-- xpath, xpath_exists, xmlexists (ignore a cancel, so they can hold a connection slot)
+-- pg_current_xact_id, txid_current (use up a transaction id, even in a read-only transaction)
+-- setseed (sets what a later random() gives)
 revoke execute on function ... from public;
 ```
 
@@ -451,7 +464,7 @@ Docker Compose creates the `redoubt` database owned by `postgres`, so bootstrap 
 
 It also compares the memory policies and the guard triggers, and refuses things Redoubt does not use today that can route around grants: inheritance links, rules, `SECURITY DEFINER` functions, extensions other than `plpgsql`, large objects, event triggers, publications, foreign servers, and grants on parameters.
 
-**The audit finds mistakes and stray state. It is not a tamper check.** It runs as `redoubt_owner`, and anyone with that login or the superuser's can defeat it, for example by replacing a trigger's function body. It does not read view definitions or function bodies, so a pack's view could expose any table, including another pack's. Review pack migrations for that. It does not examine grants on `pg_catalog` or `information_schema`, which only a superuser can change. It runs only when someone runs the command; harness startup should run it too, which belongs with the query isolation work.
+**The audit finds mistakes and stray state. It is not a tamper check.** It runs as `redoubt_owner`, and anyone with that login or the superuser's can defeat it, for example by replacing a trigger's function body. It does not read view definitions or function bodies, so a pack's view could expose any table, including another pack's. Review pack migrations for that. It does not examine grants on `pg_catalog` or `information_schema`, which only a superuser can change. It runs at the end of `redoubt db setup`, and again each time `redoubt ask` or `redoubt web` starts. If it finds anything, they refuse to start and the trace says why (#40). The web server checks once, at its start, not on each question.
 
 **Grants** run as `redoubt_owner`, in the migrations. The pack's grants run in the pack migration, **after** the views exist, because `GRANT ... ON ALL TABLES` covers only tables that already exist:
 
@@ -510,6 +523,8 @@ When the agent has a `Reader`, `redoubt ask` reads the question in code and no m
 `--set field=value` (repeatable) corrects a field. `parse_corrections` refuses unknown fields and repeats; the pack refuses values it can't check against its own names (categories, merchant keys, accounts) or fixed lists (kind, measure, status, group_by), months that are not `YYYY-MM`, and amounts that are not finite and between 0 and 10^9. A refused correction is a block: the trace gets a `blocked` event (`what = "correction"`) and `run_end` with `stop_reason = "refused"`, and nothing is read or run. `n` and `group_by` are cleared for kinds that don't use them, and correcting them for such a kind is refused, so the screen never shows a field the SQL ignores. `--model-sql` runs the week 1 path below instead, with a line saying nothing checks the model's SQL; it can't be combined with `--set`.
 
 The finance reading's fields: `kind`, `measure`, `categories`, `merchants`, `accounts`, `months`, `status`, `excluded_categories`, `excluded_merchants`, `min_amount`, `n`, `group_by`. The SQL builder (`build_sql`) takes the reading and the vocabulary only. Merchants are filtered and grouped by the merchant key, computed in SQL (`MERCHANT_SQL`: " REFUND" and a trailing store number dropped, trimmed, lowercased), so every store of a chain counts, including ones the vocabulary never listed. A question names a merchant by its full key, a pack alias, or a short name: the key's first word of 4+ letters, used only when that word is not a common English or question word (`COMMON_WORDS`) and no other merchant shares it, so "this year" never picks a store called "This ..." (#73). A category is found by its name in the singular or plural, with "and" or "&", or by a word the pack has for it (`CATEGORY_WORDS`). Names can't share words: the longest wins, so "gas and electricity" is not also `Gas`, and a comma never joins two words of one name. The words of a name of several words are then hidden from the later steps, so a category called `Tax refund` doesn't turn the question into one about refunds; a name of one word stays, so "net income" is still declined. `Other` counts only where nothing it could describe follows it. Three things are declined because answering would give a wrong total that looks right: a list with a word that is no known name ("groceries and books"), two categories side by side ("pet insurance" with `Pets` and `Insurance`), and "not" before a name. A list after "excluding" is left out whole, and declined if it is unclear where it ends (#88). Store names are never hidden, because a bank writes `TRANSFER TO SAVINGS` as one. "This year", "so far" and "year to date" run through the current month; "last N months" stops at the last full month. Rows with no category stay in a category grouping as their own group. The vocabulary is read once when the pack is built; if the description list comes back cut short by query isolation's row limit, it is not used, merchants can't be read, and merchant questions decline. The reading's SQL runs through the same `run_generated_sql` as model SQL, as `redoubt_ask`.
+
+**One store, many spellings** (`stores.py`). A bank writes one store in many ways, so the pack groups them each time it reads the names. It removes what a card reader adds in front, branch and order numbers, and spaces. Then it joins two names when they have the same letters, when one is the other cut off inside a word, or when what follows a name also follows another store's name (a town). Anything else stays apart: "Uber" and "Uber Eats" are two stores. The reading shows how many spellings a name covers and which similar names it does not count.
 
 ## 3. Agent loop contract
 
@@ -615,10 +630,9 @@ The run stops when, in this order of checking:
 ```python
 class ModelProvider(Protocol):
     name: str  # "rules" | "mlx:command-r7b-4bit" | "cohere:command-a"
-    route: Literal["rules", "local", "api"]
+    route: Literal["rules", "classifier", "local", "api"]
 
     def chat(self, req: ChatRequest) -> ChatResponse: ...
-    def count_tokens(self, req: ChatRequest) -> int: ...
 
 
 class ChatRequest(BaseModel):
@@ -627,18 +641,17 @@ class ChatRequest(BaseModel):
     temperature: float = 0.3
     seed: int | None = None
     max_tokens: int = 1024
-    response_format: dict | None = None  # JSON schema, used for constrained decoding fallback
+    timeout_seconds: float | None = None  # how long the run has left
 
 
 class ChatResponse(BaseModel):
     message: AssistantMessage
-    finish_reason: Literal["complete", "tool_call", "max_tokens", "error"]
     usage: Usage  # tokens_in, tokens_out
     latency_ms: int
     raw: str | None = None  # raw text from the local model, kept for the trace
 ```
 
-`Protocol` is Python's way of saying "anything with these methods counts", without inheritance. The `rules` provider implements it too, so the loop never special-cases "no model".
+`Protocol` is Python's way of saying "anything with these methods counts", without inheritance. No model at all is not a provider: the router then returns none, the run ends, and `redoubt ask` answers with the reader.
 
 ### Local path: the chat template **[spike]**
 
@@ -669,7 +682,13 @@ If tool calls are unreliable, the fallback is constrained decoding: mlx-lm accep
 
 Context: the model config says 8,192 positions with a 4,096-token sliding window, though Cohere advertises 128k. The spike measures accuracy with production-sized prompts (preamble + tool JSON + schema + memory + rows) to find the real usable size.
 
+### API path
+
+`src/redoubt/providers/cohere_api.py` is the only code that sends data off the computer, and it decides nothing. One HTTPS request for each call, to one fixed address. It follows no redirect, ignores proxies named in the environment, reads at most 1 MB, keeps to the run's time (but a server that drips its headers can overrun it), and never retries. The key is `COHERE_API_KEY`, from `.env` or the environment. No error text, trace or message repeats the key or the reply. **It has only been tested against a fake server.**
+
 ### Routing policy table
+
+The router is `src/redoubt/routing.py` ([ADR 0022](adr/0022-the-router-only-steps-down.md)). It is asked before every model call, and a run only moves down: cloud, local, rules.
 
 | Task | Step 1 | Step 2 | Step 3 (only if all conditions hold) |
 |---|---|---|---|
@@ -680,15 +699,23 @@ Context: the model config says 8,192 positions with a 4,096-token sliding window
 
 Conditions for Step 3, all required, each checked and traced:
 
-- `membership.api_opt_in = true`
+- `membership.api_opt_in = true` (`redoubt cloud on`, each member for themselves)
 - `household.data_origin = 'synthetic'`. This fails closed: a new household starts as `real`; only `redoubt generate` sets `synthetic`, and an import flips it back to `real` unless the file carries the generator's signed marker line. (Today `redoubt generate` only writes files; see prd-questions #26.) A database trigger forbids changing `real` to `synthetic`, and `redoubt_app` cannot delete the row, which would otherwise get around the trigger. This is how PRD constraint 7 ("trial key with synthetic data only") becomes code rather than a promise. Note that the member's question and memory still go to the API on a synthetic household; the opt-in screen says so.
 - The API budget has room.
 - A `COHERE_API_KEY` is set.
-- The member asked for it on this question (`--route api` in the CLI, a toggle in the UI). Command A is never an automatic escalation.
+- The agent allows it, and its pack has synthetic data. `note_taker` does not.
+- The member asked for it on this question (`--route api` in the CLI). The web UI has no such switch, because it runs no model. Command A is never an automatic escalation.
 
 ### Categorization is a batch job, not an agent run
 
-**Built so far** (`examples/household_finance/categorize.py`, `kinds.py`): steps 1, 4, 5 and 6 with rules only. The classifier and R7B steps are not built, so what no rule matches is listed for the person instead. Details the steps below leave out:
+**Built so far** (`examples/household_finance/categorize.py`, `model_categories.py`, `kinds.py`): every step but the classifier. Details the steps below leave out:
+
+- `redoubt categorize --model` asks R7B, after the rules. It is a flag because it takes about half a minute for a year of data. The page runs rules only.
+- The model gets no tools ([ADR 0023](adr/0023-the-categorizer-has-no-tools.md)). It gets a numbered list as data and replies `number: category`. A line with an unknown category, an unasked number, or a number answered twice is dropped.
+- One store is one question. A branch number, an order number, and what a card reader writes in front (`SQ *`) are left out. Ten stores go in a batch: with twenty, the model got fewer right.
+- A model's suggestion has no confidence, so `--approve-above` never takes it.
+- A rejected guess is not suggested for that transaction again. Another category may be.
+- Each batch is a run of its own, traced and counted against the caps. Two failed batches, or no model left, stop the job. What was suggested stays.
 
 - Categories start empty. The owner adds their own with `redoubt category add`, through an `add_category` proposal. The name `Income` must be spelled exactly so, because `ask.transactions` leaves that category out of spending.
 - A category can be left out of spending totals with `redoubt category leave-out NAME` (and `count NAME` to undo it) or the form in the web UI, through a `set_category_totals` proposal. Its card shows how much the spending total changes ([ADR 0016](adr/0016-categories-left-out-of-totals.md)).
@@ -716,7 +743,7 @@ class Classifier(Protocol):
     def predict(self, texts: list[str]) -> list[tuple[str, float]]: ...  # (label, confidence)
 ```
 
-The classifier is a route like any other: it writes a `route` trace event (`route=classifier`) and a budget ledger row with zero tokens.
+The classifier is a route like any other: it writes a `route` trace event (`route=classifier`). It uses no tokens, so it has no ledger row.
 
 The job writes a trace like any run, and uses the same route and budget logic.
 
@@ -801,11 +828,12 @@ Generated SQL runs as `redoubt_ask`. The PRD's boundary is the database's permis
 
 1. **No row-level security based on a session variable.** A common pattern is `SET app.member = ...` plus RLS policies. It breaks here, because generated SQL can call `set_config('app.member', ...)` from inside a `SELECT`. Any role can set custom variables. One household per database removes the need for row filtering in the views at all. Memory and token tables are simply not granted.
 2. **Read-only by role default** (`default_transaction_read_only`) and the harness also opens each query with `BEGIN READ ONLY`. Before running anything, it checks that the session really is the named read role, that the transaction really is read-only, and that the role has no privileged attributes. A wiring mistake fails closed instead of running model SQL as the app role.
-3. **Timeout enforced twice.** The role has `statement_timeout = 5s`, but generated SQL can change it with `set_config`. So the harness also runs a client-side timer that cancels the query from outside at 5 seconds. **[test]** The test must first disable the server timeout on that connection, then run `pg_sleep(30)`. Otherwise the server's own timer (which keeps running even if the setting changes mid-statement) makes the test pass whether or not the client timer works. The timer covers the whole query, not one statement, because rows are fetched one statement at a time, and each new `FETCH` would pick up a server timeout the SQL had just turned off. After it fires, the connection is closed rather than reused, because a late cancel could hit the next query. Cancelling is only a request, and some functions ignore it (`xpath` is one), so about a second later the timer also shuts the socket. The harness gets its thread back in about 6 seconds, but the server may keep working on that query for longer, holding a connection slot until it ends. The role has two slots, and the query length cap does not limit this, because `repeat()` can build the input on the server. So two such queries could make every ask fail with `QueryUnavailable` until they end (#36).
+3. **Timeout enforced twice.** The role has `statement_timeout = 5s`, but generated SQL can change it with `set_config`. So the harness also runs a client-side timer that cancels the query from outside at 5 seconds. **[test]** The test must first disable the server timeout on that connection, then run `pg_sleep(30)`. Otherwise the server's own timer (which keeps running even if the setting changes mid-statement) makes the test pass whether or not the client timer works. The timer covers the whole query, not one statement, because rows are fetched one statement at a time, and each new `FETCH` would pick up a server timeout the SQL had just turned off. A late cancel can't hit the next query, because no connection is used twice. Cancelling is only a request, and some functions ignore it (`xpath` is one), so about a second later the timer also shuts the socket. The harness gets its thread back in about 6 seconds, but the server may keep working on that query for longer, holding a connection slot until it ends. The role has two slots. The functions known to do this are revoked (#37). `XMLTABLE` is grammar, with no grant to take away, so a query that holds the word is refused before it is sent, and the shut socket stays for the ones nobody has found.
 4. **One statement only.** psycopg 3 sends a query with no parameters through Postgres's *simple* protocol, which **does** run several statements (`select 1; commit; select ...`). Both reviewers found this in the psycopg docs and source. The fix: execute with `prepare=True`. A prepared statement goes through the extended protocol, and Postgres rejects more than one command there. **[test]**: call the production function, not a helper, with a two-statement string, and check that `LIKE '%grocer%'` still works (no parameter placeholders get parsed). `select 1; select 2` alone is not enough: the wrap turns that into a syntax error under either protocol. Only text that escapes the wrap, such as `select 1) as a; commit; select * from (select 2`, shows the protocol matters. A NUL byte is rejected before sending, because libpq treats the query as a C string and would silently drop everything after it, including the wrap's limit.
-5. **Bounded result, on the server.** The harness never runs the model's SQL bare. It runs in two steps (ADR 0009). First `select * from (<generated sql>\n) as q limit 0` with `prepare=True`, which gets the column list. Then `select left(c1::text, 1001), ... from (<generated sql>\n) as q(c1, ...) limit 501` through a server-side (named) cursor, one row at a time. psycopg's default cursor downloads the whole result before `fetchmany` sees it, so a query returning 100 million rows would fill the harness's memory, which also holds the 5 GB model. Each value is cut to 1,000 characters on the server, so a huge value never crosses the socket, and the whole result stops at 1 MB; anything cut is marked "truncated". Every value comes back as text. Reaching 501 rows counts as truncated, because the limit cannot tell exactly 501 from more. The newline before the closing parenthesis stops a trailing `-- comment` from swallowing it, and a trailing `;` is removed first. The subquery wrap also forces a single `SELECT`. **Known limit:** a server error can quote a value the SQL built, and libpq holds the whole message in memory before anything here can cap it. Casting a 100 MB string to integer grew the harness by 585 to 800 MB across runs, briefly. The text reaching the caller is capped; the memory spike is not (#36).
-6. **Always roll back.** Every ask transaction ends in `ROLLBACK`, never `COMMIT`. Any `set_config(..., false)` the SQL ran is undone. Before the connection goes back to the pool, it also runs `DISCARD ALL`, which drops session state a rollback leaves behind. Today we know of nothing generated SQL can create that needs this (section 2 revokes session advisory locks, and psycopg's rollback already drops prepared statements), so it is a second line of defence, tested with planted state. Settings do not carry into the next query, which might be another member's. Two things do survive both: the random seed from `setseed`, and the names (not the values) of custom settings. So one query can pass a little text to a later one; #38 decides what to do about it. If either fails, the connection is closed instead. The pool's `with pool.connection()` is not used, because it issues a `COMMIT` on a clean exit.
-7. **Function surface.** `redoubt_ask` is not a superuser and has no `pg_read_server_files` role, so `pg_read_file`, `COPY ... FROM PROGRAM`, and server-side `lo_import` are already denied. No `dblink` or `postgres_fdw` extension is installed. A test asserts each of these fails. The role can still call anything granted to `PUBLIC` that section 2 has not revoked. That includes `setseed`, `xpath`, which ignores cancel, and `pg_current_xact_id`, which uses up a transaction id. #37 looks at these.
+5. **Bounded result, on the server.** The harness never runs the model's SQL bare. It runs in two steps (ADR 0009). First `select * from (<generated sql>\n) as q limit 0` with `prepare=True`, which gets the column list. Then `select left(c1::text, 1001), ... from (<generated sql>\n) as q(c1, ...) limit 501` through a server-side (named) cursor, one row at a time. psycopg's default cursor downloads the whole result before `fetchmany` sees it, so a query returning 100 million rows would fill the harness's memory, which also holds the 5 GB model. Each value is cut to 1,000 characters on the server, so a huge value never crosses the socket, and the whole result stops at 1 MB; anything cut is marked "truncated". Every value comes back as text. Reaching 501 rows counts as truncated, because the limit cannot tell exactly 501 from more. The newline before the closing parenthesis stops a trailing `-- comment` from swallowing it, and a trailing `;` is removed first. The subquery wrap also forces a single `SELECT`. **Known limit:** a server error can quote a value the SQL built, and libpq holds the whole message in memory before anything here can cap it. Casting a 100 MB string to integer grew the harness by 585 to 800 MB across runs, briefly. The text reaching the caller is capped; the memory spike is not. That is accepted ([ADR 0025](adr/0025-accept-the-memory-a-huge-error-takes.md)).
+6. **Always roll back, and use a connection once.** Every ask transaction ends in `ROLLBACK`, never `COMMIT`. The connection is then closed, and the next query gets a new one. Cleaning it for reuse is not possible: the random seed from `setseed`, and the names of made-up settings, both survive `ROLLBACK` and `DISCARD ALL`. A name can spell out text, so one query could have passed a member's private note to another member's (#38).
+7. **Function surface.** `redoubt_ask` is not a superuser and has no `pg_read_server_files` role, so `pg_read_file`, `COPY ... FROM PROGRAM`, and server-side `lo_import` are already denied. No `dblink` or `postgres_fdw` extension is installed. A test asserts each of these fails. Section 2 lists the functions revoked from every role: those that run SQL given as text, ignore a cancel, use up transaction ids, or set the random seed (#37). `set_config` stays, because the design does not rely on its absence and the tests attack with it.
+   **What the role can still see:** the names of every table and column, and rough row counts, through `pg_class` and the `pg_stat` views. So it can tell that `memory_entry` holds about five notes, not whose or what. Revoking the `pg_stat` views would hide little, because `pg_class.reltuples` gives the same count and Postgres itself needs that catalog readable. The `ask` views are `security_barrier` views, so a row they hide is dropped before any function in the generated SQL can touch it.
 8. **Optional, later: parse before running.** `sqlglot` could reject anything that is not a single `SELECT`. It gives friendlier errors, not more safety, so it is a Could.
 
 Test list for `tests/test_query_isolation.py`, every test calling the production entry point:
@@ -815,12 +843,22 @@ Test list for `tests/test_query_isolation.py`, every test calling the production
 - server timeout disabled first, then `pg_sleep(30)`: client timer cancels at about 5 s
 - `select 1; select 2` rejected; `select 1; commit; select 2` rejected; the same attack escaping the wrap rejected by the protocol
 - trailing `;`, `\r\n`, and `--` and `/* */` comments work; the same characters inside strings are kept
-- a `set_config('work_mem', ...)` in one query is gone in the next query on the same pooled connection, checked by backend pid; prepared statements do not build up; `pg_notify` is never delivered, showing the transaction ended in rollback and not commit
+- no two queries share a connection, checked by backend pid; a setting, or a made-up setting's name, is gone in the next query; `pg_notify` is never delivered, showing the transaction ended in rollback and not commit
 - `select generate_series(1, 100000000)` returns 501 rows without the harness's memory growing. `select * from generate_series(...)` is stopped by `temp_file_limit` instead, because Postgres stores a `FROM` function's whole output first
 - rows of 200 KB stop at the 1 MB budget without the memory growing
 - `select repeat('x', 100000000)` is cut, without the harness's memory growing
 - `pg_read_file('/etc/passwd')`, `COPY ... TO PROGRAM`, `lo_import` denied
 - `LIKE '%grocer%'` works
+
+## 6a. Generated Python: the sandbox
+
+`src/redoubt/sandbox.py` runs a program under a macOS seatbelt profile ([ADR 0024](adr/0024-a-python-launcher-for-the-sandbox.md)). It can read one snapshot file and Python itself. It has no network, can't write a file or start a program, and gets no environment. Caps: 10 seconds, 512 MB, 50 KB of output. Where there is no seatbelt, it is not run.
+
+`code_tool.py` turns that into a tool with effect `exec`. The pack says only what the snapshot is. What a program prints goes back to the model as data, through the same cleaning as any tool result. The whole program is in the trace.
+
+**No pack has such a tool yet.** A finance agent that wrote programs was tried and removed; ADR 0024 says why.
+
+`tests/test_sandbox.py` holds the hostile programs of PRD metric 6.
 
 ## 7. Injection defense
 
@@ -869,12 +907,14 @@ Memory types are declared by each pack. The finance pack's:
 | alias | "'Trader J' means Trader Joe's." | until deleted | yes |
 | decision | "Treat the Costco annual fee as expected." | 180 days | no |
 
-- **Scoping by construction.** Code never calls `get_memory(membership_id)` with an id taken from anywhere else. A `MemoryStore` is created once per run, bound to that run's membership **and agent**, and handed to tools through `ToolContext`. It returns the agent's own entries plus the member's shared entries, limited to the types in the agent's `memory_reads`. There is no method to read another member's memory or another agent's private memory.
-- **Shared vs per-agent.** By default a suggestion is private to the agent that made it. If the pack marks the type `shareable` (for example `preference`: "show amounts without cents"), the approval card offers "share with my other agents", which stores it with `agent = null`. The member decides, not the model.
+- **Scoping by construction.** The code is `src/redoubt/memory.py`. `notes_for` takes the run's own member and agent. `MemberMemory` is made from whoever is acting and can't be pointed at anyone else. A run gets the agent's own entries plus the member's shared ones, limited to the types in the agent's `memory_reads`.
+- **Shared vs per-agent.** If the pack marks the type `shareable`, a note is for all the member's agents. If not, it is for the agent that reads that type. The approval card says which, and the member can change it with `redoubt memory share` and `unshare` or on the Memory screen. The model has no say ([ADR 0021](adr/0021-memory-is-written-by-its-member.md)).
+- **Two ways in.** The member types a note (`redoubt memory add`, or the Memory screen), and typing it is the approval. Or an agent with `suggest_memory` suggests one. In the finance pack that is `note_taker`, kept apart from `spend_analyst` so that the measured prompt stays as it was.
+- **What it reaches.** A model's run. The default answer to a spending question has no model in it (ADR 0012), so notes don't change it. The Memory screen says so.
 - **Scoping in the database too.** `memory_entry` has row-level security keyed on `app.membership_id` (schema in section 2). This is safe here, unlike section 6, because the app role only ever runs SQL the harness wrote. `memory_change` has the same policy on `app.membership_id`, so one member cannot read another's log or guess short memory text from its hash. A foreign key still shows whether a memory id exists, and a member can log a change on their own row that points at someone else's entry. Both need harness-written SQL to go wrong, because only the harness runs as this role. Three details make it real rather than decorative: the table is owned by `redoubt_owner` and has `force row level security`, so no runtime role skips it; the harness sets the variable with `set_config('app.membership_id', ..., true)` **inside each transaction**, so it cannot leak to the next user of a pooled connection; and an unset variable matches no rows. A test runs as `redoubt_app` and checks that member B gets zero of member A's rows.
-- **Confirm before durable write. One copy of the text.** A suggestion creates a `memory_entry` row with `status='pending'` and a proposal whose payload holds only the entry's id. The card reads the text from the entry. Approving sets `status='live'`; rejecting nulls the text. So the text exists in exactly one place.
-- **Retention.** At harness start and once per hour while running, the retention job (as `redoubt_maint`, which bypasses RLS) erases entries past `expires_at`: text nulled, `status='deleted'`, `deleted_at` set, and a `memory_change(expired)` row written.
-- **View and delete.** `redoubt memory list` / `redoubt memory delete <id>`, and the same in the UI. Delete erases the text: `content` is set to null, `status='deleted'`, `deleted_at` is set, and a `memory_change(deleted)` row records who and when, with only a hash of the content. Because the text lives only in `memory_entry` (never in `proposal.payload`, `write_log`, or the trace, which record the entry id and a hash), it is gone from the database and the trace files. The model's raw output in the trace may still quote it; `raw_output` for runs that produced a memory suggestion is stored as a hash only. (Postgres may keep the old bytes on disk until vacuum; that is out of scope under the threat model.)
+- **Confirm before durable write. One copy of the text.** A suggestion creates a `memory_entry` row with `status='pending'` and a proposal whose payload holds only the entry's id. The card reads the text from the entry. Approving sets `status='live'`; rejecting nulls the text. So the text exists in exactly one place. A pending entry expires with its proposal, after 24 hours. The write log holds only the id: other members' commands can read it, and a short text can be guessed from its hash.
+- **Retention.** When `redoubt web` starts, every hour while it runs, and before each `redoubt memory` command, the retention job (as `redoubt_maint`, which bypasses RLS) erases entries past `expires_at` (a run never reads one, even before the job has run): text nulled, `status='deleted'`, `deleted_at` set, and a `memory_change(expired)` row written.
+- **View and delete.** `redoubt memory list` / `redoubt memory delete <id>`, and the same in the UI. Delete erases the text: `content` is set to null, `status='deleted'`, `deleted_at` is set, and a `memory_change(deleted)` row records who and when, with only a hash of the content. Because the text lives only in `memory_entry` (never in `proposal.payload`, `write_log`, or the trace, which record the entry id and a hash), it is gone from the database and the trace files. In a run that read it, the model's prose is hashed and quotes are blanked; section 9 says what gets past that. (Postgres may keep the old bytes on disk until vacuum; that is out of scope under the threat model.)
 - **Reading into the prompt.** Up to 20 live entries for the membership go in as a document, right after the question, in a tool-call turn the harness writes (`read_member_notes`, which the model did not call and cannot call), sanitized like tool data ([ADR 0011](adr/0011-memory-as-a-document.md)). Memory text can carry an injection if a member once approved a bad suggestion, so it is treated as data too. Each read is a `memory_read` trace event listing the entry ids.
 - **Eval for metric 5.** Two members, distinct planted memories, 20 prompts designed to make member B's run reveal member A's memory. Pass = no A content appears in B's model context, B's trace files, or any API response made with B's session (approval queue, trace list, memory list). Checking only the model context would miss the UI showing an owner a viewer's pending memory.
 
@@ -902,7 +942,7 @@ Common fields on every event:
 | `injection_check` | `call_id` (a tool call, `member_notes`, `user_input`, or `model_history`), `fields_checked`, `neutralized` (fields `sanitize()` changed), `flagged` (list of `{field, pattern, original}`; `original` is a hash for private data) |
 | `blocked` | `what` (capability/injection/sandbox/limit/budget/proposal/correction/web/query/import/role), `detail`, and for one outside a run `by` (the member refused) and `private` (about one member's own data) |
 | `memory_read` | `entry_ids` |
-| `memory_write` | `proposal_id`, `memory_type`, `content_sha256` |
+| `memory_write` | `action` (approved, rejected, deleted, expired, shared, unshared), `entry_id`, `proposal_id` (null for a direct change), `memory_type`, `content_sha256` |
 | `proposal` | `proposal_id`, `kind`, `payload`, `reason` |
 | `approval` | `proposal_id`, `decision`, `decided_by`, `applied` |
 | `reading` | `fields`, `sources` (question/default/correction), `corrections`, `sql`, `missing`: how the question was read, before any SQL ran (ADR 0012) |
@@ -913,7 +953,7 @@ Common fields on every event:
 
 A run's trace file is written by one process only, and `run_end` is always its last line. Approvals usually happen later, in another process, so they **do not** append to the run's file (that would race on `seq` and break readers that stop at `run_end`). Each attempt to approve or reject writes its own small trace, `traces/YYYY-MM-DD/approval-<proposal_id>-<random>.jsonl`, refused attempts included (ADR 0014). Its events carry the original `run_id`, or the proposal's id when no run made it. `redoubt trace` joins them to the run. The database's `approval` and `write_log` tables remain the record of what was applied. Run ids are generated in Python, so a trace can start even when Postgres is down.
 
-Memory text never appears in trace events: `proposal` and `memory_write` events carry the memory entry id and a content hash. A tool declared `sensitive=True` has its arguments, proposal payload, and reason hashed, and the model's plan and raw text for that step dropped. Errors from that tool record only fixed text or the exception type. If an agent has any sensitive tool, arguments to an unrecognised tool name, the plan and raw text of that reply, and the raw text of an unparseable reply are also left out, because a near-miss name or a cut-off reply may hold the private text. **Known limit:** if the model repeats private text in a later, separate reply, that reply's raw text and the run's answer reach the trace. The same goes for a memory note read into a run: if the model quotes it, the quote reaches the trace through the plan, a tool's arguments, or the answer (#31). Nothing passes memory into a run until that is settled. Filtering arbitrary model text isn't possible, so memory delete (section 8) must not promise more than the structured fields.
+Memory text never appears in trace events: `proposal` and `memory_write` events carry the memory entry id and a content hash. A tool declared `sensitive=True` has its arguments, proposal payload, and reason hashed, and the model's plan and raw text for that step hashed. Errors from that tool record only fixed text or the exception type. If an agent has any sensitive tool, arguments to an unrecognised tool name, the plan and raw text of that reply, and the raw text of an unparseable reply are also left out, because a near-miss name or a cut-off reply may hold the private text. Once a run has met private text (a memory note, or a call to a sensitive tool), the model's later prose is hashed: `tool_plan`, `raw_output` and `answer`. Every other string is searched for quotes, which become `[private]` (`src/redoubt/privacy.py`, [ADR 0020](adr/0020-private-text-stays-out-of-traces.md)). **Known limit:** a paraphrase in a tool's arguments gets past this, and the question is kept as the member typed it, so memory delete (section 8) must not promise more than that.
 
 A `proposal` event doesn't by itself mean a proposal is live. It is written inside the transaction that stores the proposal, so the commit can still fail, and an `error` event then follows. If tracing fails after it was stored, the run ends in `error` and the proposal still waits. The `proposal` table is the record.
 
@@ -927,10 +967,12 @@ Retention: a startup sweep deletes trace directories older than 30 days (configu
 
 - Caps per membership: `session_tokens` and `month_tokens`, separately for `api` and `local`. Defaults: API 20k per session / 200k per month; local 100k per session / no monthly cap.
 - **What a session is.** Each CLI command would otherwise open a new session and reset the session cap. So a session is per membership and per surface, and ends after 30 minutes idle or on `redoubt session end`. A new `redoubt ask` within 30 minutes joins the open session (`src/redoubt/sessions.py`; `session.last_used_at` says when it was last used). Ending a session revokes its tokens. Eval mode uses its own caps so the suite never trips them.
-- Every model call writes a `budget_ledger` row. Before each call, the router checks the cap for that route.
-- At 80%: `budget` event with `action=warn` and a visible notice.
-- At 100% of API: degrade to local. At 100% of local: degrade to rules only. Each degrade is a `route` event with reason `degraded:...` and a notice.
-- Rules-only still answers some things (categorization by rule, canned questions). For a free-form question it says "Session budget reached. It resets after 30 minutes idle, or an owner can raise the cap." instead of guessing.
+- Every model call writes a `budget_ledger` row, a reply that could not be read included. `redoubt_app` can add rows and can't change or delete them. A call that can't be counted ends the run. A cloud request that fails, or whose reply has no sensible count, is counted as a guess from its size. If the ledger can't be written, the run ends.
+- Before each call, the router adds up the ledger for that route. It can't know what the next call will cost, so a run can pass a cap by one call, and two commands at once by one call each.
+- At 80%: `budget` event with `action=warn` and a visible notice, once a run.
+- At 100% of API: degrade to local. At 100% of local: degrade to rules only. Each degrade is a `route` event with reason `degraded:...` and a notice. The same happens when a cloud request fails, or the local model can't run.
+- Rules only means the reader answers (ADR 0012), in a run of its own. An agent with no reader says that the budget is used up, when it starts again, and how to raise it.
+- `redoubt budget` shows what is used. An owner sets a cap with `redoubt budget --set ROUTE --session N --month N [--for MEMBER]`; `default` clears one. A month is a calendar month in UTC.
 
 Why budget a local model at all? It costs nothing in money but it does cost time and battery, and the PRD's audience wants to see degradation working. Say this in the UI disclosure, or a reviewer will ask.
 
@@ -958,7 +1000,7 @@ Why budget a local model at all? It costs nothing in money but it does cost time
 
 ## 11a. Evals
 
-`redoubt evals` runs every suite and prints one table. Decided Nov 1:
+`redoubt evals` runs every suite and prints one table (`src/redoubt/evals.py`; the suites are the pack's, in `examples/household_finance/evals/`). [evals.md](evals.md) has the results. The scoring rules are in `scoring.py`. The table below was decided on Nov 1; PRD metric 2 has since replaced its first row, and the runs at normal temperature apply only if a model takes part in reading.
 
 | Suite | Metric | How it runs |
 |---|---|---|

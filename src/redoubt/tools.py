@@ -19,8 +19,9 @@ from redoubt.messages import FunctionSpec, ToolSpec
 Effect = Literal["read", "propose_write", "exec"]
 Scope = Literal["household", "membership"]
 Role = Literal["owner", "viewer"]
-# Why a failed call counts as blocked: the SQL was not allowed, or it hit a limit.
-BlockedBy = Literal["query", "limit"]
+# Why a failed call counts as blocked: the SQL was not allowed, it hit a limit, or the
+# sandbox stopped a program.
+BlockedBy = Literal["query", "limit", "sandbox"]
 
 _TOOL_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
 

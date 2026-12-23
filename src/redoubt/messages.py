@@ -5,7 +5,8 @@ docs/technical-design.md section 3. Issue #6 extends this module; this is the pa
 translator needs.
 """
 
-from typing import Annotated, Any, Literal
+from collections.abc import Iterable
+from typing import Annotated, Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -82,3 +83,27 @@ class ToolSpec(_Shape):
 
     type: Literal["function"] = "function"
     function: FunctionSpec
+
+
+MAX_DEPTH = 32  # far deeper than any tool's arguments, far shallower than Python can walk
+
+
+def too_deep(value: object) -> bool:
+    """Whether lists and objects are nested past MAX_DEPTH.
+
+    Text that json.loads can read may still be too deep for json.dumps, or for our own functions
+    that call themselves on each level. One level of the loop is one level of the value, so this
+    cannot run out of stack itself.
+    """
+    level = [value]
+    for _ in range(MAX_DEPTH):
+        level = [child for item in level for child in _children(item)]
+        if not level:
+            return False
+    return True
+
+
+def _children(value: object) -> Iterable[object]:
+    if isinstance(value, dict):
+        return cast(dict[object, object], value).values()
+    return cast(list[object], value) if isinstance(value, list) else ()
