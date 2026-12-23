@@ -7,9 +7,12 @@ from dataclasses import dataclass
 from uuid import UUID
 
 import psycopg
+from psycopg.pq import TransactionStatus
 from psycopg.rows import TupleRow
 
 from redoubt.tools import Role
+
+THE_MEMBER = "*"  # not an agent: the member, looking at everything of their own
 
 
 class MemberError(Exception):
@@ -21,6 +24,17 @@ class Member:
     id: UUID
     name: str
     role: Role
+
+
+def as_member(conn: psycopg.Connection[TupleRow], member: UUID, agent: str) -> None:
+    """Say who is acting, for row-level security, until this transaction ends. Outside one it would
+    be forgotten at once, and every personal row would be hidden."""
+    if conn.info.transaction_status != TransactionStatus.INTRANS:
+        raise RuntimeError("as_member needs an open transaction")
+    conn.execute(
+        "select set_config('app.membership_id', %s, true), set_config('app.agent', %s, true)",
+        (str(member), agent),
+    )
 
 
 def list_members(conn: psycopg.Connection[TupleRow]) -> list[Member]:

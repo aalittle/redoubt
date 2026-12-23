@@ -12,7 +12,7 @@ import threading
 from collections import Counter
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, suppress
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -54,6 +54,7 @@ from redoubt.db.errors import (
 from redoubt.db.settings import DbSettings
 from redoubt.injection import strip_controls, strip_controls_value
 from redoubt.members import Member, list_members
+from redoubt.memory import MAX_TEXT, Entry, MemberMemory, MemorySetup, MemoryUnavailable
 from redoubt.reading import Reader
 from redoubt.sessions import SessionError
 from redoubt.signing import derive_key
@@ -85,6 +86,7 @@ class Services:
     master_key: bytes
     port: int
     static: Mapping[str, StaticFile]
+    memory: MemorySetup = field(default_factory=MemorySetup)
 
 
 def _storable(text: str) -> str:
@@ -139,6 +141,12 @@ class AskBody(_Body):
     question: Text = Field(min_length=1, max_length=2000)
     corrections: dict[Text, Text] = Field(default_factory=dict[str, str])
     corrects: UUID | None = None  # the run these corrections are for
+
+
+class NoteBody(_Body):
+    type: Text = Field(max_length=100)
+    text: Text = Field(min_length=1, max_length=MAX_TEXT)
+    private: bool = False  # for one agent only
 
 
 class _NoDatabase(Exception):
@@ -232,6 +240,7 @@ def create_app(services: Services) -> Guard:
     # FastAPI's own docs pages load scripts from a CDN, so they are off.
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     surface = services.surface
+    types = services.memory.types
     log = ServerLog(services.trace_root)
 
     @contextmanager
@@ -432,6 +441,46 @@ def create_app(services: Services) -> Guard:
             lines = surface.importer.run(conn, member, services.trace_root, data, body.values)
         return strip_controls_value({"lines": list(lines)})
 
+    # --- memory: always this member's own, whatever the address says ---
+
+    def memory_of(conn: Connection, request: Request) -> MemberMemory:
+        return MemberMemory(conn, member_of(conn, request).id, services.trace_root)
+
+    @app.get("/api/memory")
+    def memory(request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        with database() as conn:
+            entries = memory_of(conn, request).list()
+        return strip_controls_value(
+            {"entries": [_entry(e) for e in entries], "types": [asdict(t) for t in types]}
+        )
+
+    @app.post("/api/memory")
+    def add_memory(body: NoteBody, request: Request) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+        agent = services.memory.agent_for(body.type, private=body.private)
+        with database() as conn:
+            own = memory_of(conn, request)
+            return _outcome(own.add(services.kinds, body.type, body.text, agent))
+
+    @app.post("/api/memory/{entry}/{action}")
+    def change_memory(  # pyright: ignore[reportUnusedFunction]
+        entry: UUID,
+        action: Literal["delete", "share", "unshare"],
+        body: _Body,
+        request: Request,
+    ) -> dict[str, Any]:
+        with database() as conn:
+            own = memory_of(conn, request)
+            if action == "delete":
+                own.delete(entry)
+            elif action == "share":
+                own.share(entry, types)
+            else:
+                name = next((e.type for e in own.list() if e.id == entry), None)
+                if name is None:
+                    raise MemoryUnavailable("there is no such memory, or that is done already")
+                own.unshare(entry, services.memory.agent_for(name, private=True) or "")
+        return {"status": "done"}
+
     # --- asking, and traces ---
 
     @app.post("/api/ask")
@@ -499,7 +548,7 @@ def create_app(services: Services) -> Guard:
     def refused(_: Request, error: Exception) -> JSONResponse:
         return _error(400, str(error))
 
-    for kind in (SurfaceError, ProposalError):
+    for kind in (SurfaceError, ProposalError, MemoryUnavailable):
         app.add_exception_handler(kind, refused)
 
     @app.exception_handler(HTTPException)
@@ -553,6 +602,12 @@ def _member(member: Member) -> dict[str, str]:
     return {"id": str(member.id), "name": strip_controls(member.name), "role": member.role}
 
 
+def _entry(entry: Entry) -> dict[str, Any]:
+    expires = None if entry.expires_at is None else entry.expires_at.isoformat()
+    changed = {"id": str(entry.id), "created_at": entry.created_at.isoformat()}
+    return {**asdict(entry), **changed, "expires_at": expires}
+
+
 def _proposal(proposal: PendingProposal) -> dict[str, Any]:
     return strip_controls_value(
         {
@@ -562,6 +617,7 @@ def _proposal(proposal: PendingProposal) -> dict[str, Any]:
             "summary": [list(line) for line in proposal.summary],
             "reason": proposal.reason,
             "by_model": proposal.by_model,
+            "personal": proposal.personal,
             "source": proposal.source,
             "proposed_by": proposal.proposed_by,
             "affected_rows": proposal.affected_rows,

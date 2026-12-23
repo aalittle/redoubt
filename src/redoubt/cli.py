@@ -31,6 +31,7 @@ from redoubt.db.migrate import MigrationError, run_migrations
 from redoubt.db.packs import discover_packs
 from redoubt.db.settings import SettingsError, load_settings
 from redoubt.members import MemberError, find_member
+from redoubt.memory_command import add_memory_commands
 from redoubt.review import add_member_option, add_review_commands
 from redoubt.sessions import Connection, SessionError, end_sessions
 from redoubt.signing import load_or_create_key
@@ -78,6 +79,7 @@ def build_parser() -> argparse.ArgumentParser:
     trace.add_argument("run_id")
 
     add_review_commands(commands)
+    add_memory_commands(commands)
     configure_web(commands.add_parser("web", help="open the web UI, on this machine only"))
 
     # The harness may not import a pack, so packs add commands through installed entry points.

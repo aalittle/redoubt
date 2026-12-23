@@ -64,6 +64,7 @@ uv run redoubt categorize               # suggestions from rules; changes no tra
 uv run redoubt suggestions [--approve-above 0.9]
 uv run redoubt correct TXN CATEGORY
 uv run redoubt ask "..." [--as MEMBER]   # --model-sql needs the model in ~/.redoubt/models/
+uv run redoubt memory list|add TYPE TEXT|delete ID|share ID|unshare ID [--as MEMBER]
 uv run redoubt session end [--as MEMBER]   # end your sessions and revoke their tokens
 uv run redoubt trace <run_id>           # a proposal's id works too
 uv run python web/build.py   # builds the page into web/out/; again after any change in web/src/

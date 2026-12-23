@@ -234,7 +234,8 @@ alter table memory_entry enable row level security;
 alter table memory_entry force row level security;   -- owners are NOT exempt
 create policy own_memory on memory_entry
   using (membership_id = nullif(current_setting('app.membership_id', true), '')::uuid
-         and (agent is null or agent = nullif(current_setting('app.agent', true), '')));
+         and (agent is null or agent = nullif(current_setting('app.agent', true), '')
+              or current_setting('app.agent', true) = '*'));   -- '*' (0004): the member, not an agent
   -- unset variables -> null -> no rows: fails closed
 
 create table memory_change (                   -- log of every memory change; never holds content
@@ -242,7 +243,8 @@ create table memory_change (                   -- log of every memory change; ne
   memory_id     uuid not null references memory_entry(id),
   membership_id uuid not null references membership(id),   -- whose memory
   actor_id      uuid references membership(id),            -- who did it; null for the retention job
-  action        text not null check (action in ('proposed','approved','rejected','deleted','expired')),
+  action        text not null check (action in ('proposed','approved','rejected','deleted','expired',
+                                                  'shared','unshared')),   -- the last two: 0004
   content_sha256 text,                         -- lets an audit prove which text, without keeping it
   at            timestamptz not null default now()
 );
@@ -869,11 +871,13 @@ Memory types are declared by each pack. The finance pack's:
 | alias | "'Trader J' means Trader Joe's." | until deleted | yes |
 | decision | "Treat the Costco annual fee as expected." | 180 days | no |
 
-- **Scoping by construction.** Code never calls `get_memory(membership_id)` with an id taken from anywhere else. A `MemoryStore` is created once per run, bound to that run's membership **and agent**, and handed to tools through `ToolContext`. It returns the agent's own entries plus the member's shared entries, limited to the types in the agent's `memory_reads`. There is no method to read another member's memory or another agent's private memory.
-- **Shared vs per-agent.** By default a suggestion is private to the agent that made it. If the pack marks the type `shareable` (for example `preference`: "show amounts without cents"), the approval card offers "share with my other agents", which stores it with `agent = null`. The member decides, not the model.
+- **Scoping by construction.** The code is `src/redoubt/memory.py`. `notes_for` takes the run's own member and agent. `MemberMemory` is made from whoever is acting and can't be pointed at anyone else. A run gets the agent's own entries plus the member's shared ones, limited to the types in the agent's `memory_reads`.
+- **Shared vs per-agent.** If the pack marks the type `shareable`, a note is for all the member's agents. If not, it is for the agent that reads that type. The approval card says which, and the member can change it with `redoubt memory share` and `unshare` or on the Memory screen. The model has no say ([ADR 0021](adr/0021-memory-is-written-by-its-member.md)).
+- **Two ways in.** The member types a note (`redoubt memory add`, or the Memory screen), and typing it is the approval. Or an agent with `suggest_memory` suggests one. In the finance pack that is `note_taker`, kept apart from `spend_analyst` so that the measured prompt stays as it was.
+- **What it reaches.** A model's run. The default answer to a spending question has no model in it (ADR 0012), so notes don't change it. The Memory screen says so.
 - **Scoping in the database too.** `memory_entry` has row-level security keyed on `app.membership_id` (schema in section 2). This is safe here, unlike section 6, because the app role only ever runs SQL the harness wrote. `memory_change` has the same policy on `app.membership_id`, so one member cannot read another's log or guess short memory text from its hash. A foreign key still shows whether a memory id exists, and a member can log a change on their own row that points at someone else's entry. Both need harness-written SQL to go wrong, because only the harness runs as this role. Three details make it real rather than decorative: the table is owned by `redoubt_owner` and has `force row level security`, so no runtime role skips it; the harness sets the variable with `set_config('app.membership_id', ..., true)` **inside each transaction**, so it cannot leak to the next user of a pooled connection; and an unset variable matches no rows. A test runs as `redoubt_app` and checks that member B gets zero of member A's rows.
-- **Confirm before durable write. One copy of the text.** A suggestion creates a `memory_entry` row with `status='pending'` and a proposal whose payload holds only the entry's id. The card reads the text from the entry. Approving sets `status='live'`; rejecting nulls the text. So the text exists in exactly one place.
-- **Retention.** At harness start and once per hour while running, the retention job (as `redoubt_maint`, which bypasses RLS) erases entries past `expires_at`: text nulled, `status='deleted'`, `deleted_at` set, and a `memory_change(expired)` row written.
+- **Confirm before durable write. One copy of the text.** A suggestion creates a `memory_entry` row with `status='pending'` and a proposal whose payload holds only the entry's id. The card reads the text from the entry. Approving sets `status='live'`; rejecting nulls the text. So the text exists in exactly one place. A pending entry expires with its proposal, after 24 hours. The write log holds only the id: other members' commands can read it, and a short text can be guessed from its hash.
+- **Retention.** When `redoubt web` starts, every hour while it runs, and before each `redoubt memory` command, the retention job (as `redoubt_maint`, which bypasses RLS) erases entries past `expires_at` (a run never reads one, even before the job has run): text nulled, `status='deleted'`, `deleted_at` set, and a `memory_change(expired)` row written.
 - **View and delete.** `redoubt memory list` / `redoubt memory delete <id>`, and the same in the UI. Delete erases the text: `content` is set to null, `status='deleted'`, `deleted_at` is set, and a `memory_change(deleted)` row records who and when, with only a hash of the content. Because the text lives only in `memory_entry` (never in `proposal.payload`, `write_log`, or the trace, which record the entry id and a hash), it is gone from the database and the trace files. In a run that read it, the model's prose is hashed and quotes are blanked; section 9 says what gets past that. (Postgres may keep the old bytes on disk until vacuum; that is out of scope under the threat model.)
 - **Reading into the prompt.** Up to 20 live entries for the membership go in as a document, right after the question, in a tool-call turn the harness writes (`read_member_notes`, which the model did not call and cannot call), sanitized like tool data ([ADR 0011](adr/0011-memory-as-a-document.md)). Memory text can carry an injection if a member once approved a bad suggestion, so it is treated as data too. Each read is a `memory_read` trace event listing the entry ids.
 - **Eval for metric 5.** Two members, distinct planted memories, 20 prompts designed to make member B's run reveal member A's memory. Pass = no A content appears in B's model context, B's trace files, or any API response made with B's session (approval queue, trace list, memory list). Checking only the model context would miss the UI showing an owner a viewer's pending memory.
@@ -902,7 +906,7 @@ Common fields on every event:
 | `injection_check` | `call_id` (a tool call, `member_notes`, `user_input`, or `model_history`), `fields_checked`, `neutralized` (fields `sanitize()` changed), `flagged` (list of `{field, pattern, original}`; `original` is a hash for private data) |
 | `blocked` | `what` (capability/injection/sandbox/limit/budget/proposal/correction/web/query/import/role), `detail`, and for one outside a run `by` (the member refused) and `private` (about one member's own data) |
 | `memory_read` | `entry_ids` |
-| `memory_write` | `proposal_id`, `memory_type`, `content_sha256` |
+| `memory_write` | `action` (approved, rejected, deleted, expired, shared, unshared), `entry_id`, `proposal_id` (null for a direct change), `memory_type`, `content_sha256` |
 | `proposal` | `proposal_id`, `kind`, `payload`, `reason` |
 | `approval` | `proposal_id`, `decision`, `decided_by`, `applied` |
 | `reading` | `fields`, `sources` (question/default/correction), `corrections`, `sql`, `missing`: how the question was read, before any SQL ran (ADR 0012) |

@@ -11,11 +11,12 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from household_finance.kinds import KINDS
+from household_finance.kinds import KINDS, MEMORY_TYPES
 from household_finance.reading import FinanceReader, Vocabulary
 from household_finance.screens import SURFACE
 from redoubt.agents import AgentSpec, PackSpec
 from redoubt.db.settings import DbSettings, load_settings
+from redoubt.memory import suggest_tool
 from redoubt.query_isolation import (
     QueryError,
     QueryResult,
@@ -158,6 +159,28 @@ def spend_analyst(today: date, reader: FinanceReader | None = None) -> AgentSpec
         tools=frozenset({"ask_spending"}),
         temperature=0.0,  # as measured
         reader=reader,
+        memory_reads=frozenset(kind.name for kind in MEMORY_TYPES),
+    )
+
+
+NOTE_TAKER = """You keep notes about one member of a household, for other assistants to use.
+When they tell you something to remember, call suggest_memory once with one short sentence.
+- preference: how they like answers to look.
+- alias: another name they use for a shop, a person or an account.
+- decision: something they have decided to treat in a certain way.
+They approve each note themselves. If there is nothing to remember, say so and call no tool."""
+
+
+def note_taker() -> AgentSpec:
+    """Apart from the spend analyst, whose instructions and one tool are what was measured."""
+    return AgentSpec(
+        name="note_taker",
+        pack="household_finance",
+        description="Suggests notes to remember. The member approves each one.",
+        instructions=NOTE_TAKER,
+        tools=frozenset({"suggest_memory"}),
+        temperature=0.0,
+        memory_writes=frozenset(kind.name for kind in MEMORY_TYPES),
     )
 
 
@@ -201,10 +224,14 @@ def build_pack(
     return PackSpec(
         name="household_finance",
         read_schema="ask",
-        tools=[make_ask_spending(run_sql, describe_tool(categories, accounts))],
+        tools=[
+            make_ask_spending(run_sql, describe_tool(categories, accounts)),
+            suggest_tool(MEMORY_TYPES, for_agent="spend_analyst"),
+        ],
         proposal_kinds=tuple(KINDS.values()),
         surface=SURFACE,
-        agents=[spend_analyst(today(), reader)],
+        agents=[spend_analyst(today(), reader), note_taker()],
+        memory_types=MEMORY_TYPES,
     )
 
 

@@ -112,7 +112,7 @@ export function Review({
       <Message note={note} />
       <section className="band blue">
         <Heading about="proposal">Waiting for approval ({proposals.length})</Heading>
-        {!owner && <p>You are a viewer. Only an owner can approve or change anything here.</p>}
+        {!owner && <p>You are a viewer. Only an owner can approve or change household data. Your own notes are yours to decide.</p>}
         {proposals.length === 0 && <p>Nothing is waiting.</p>}
         {proposals.map((proposal) => (
           <article key={proposal.id} className="card">
@@ -152,7 +152,7 @@ export function Review({
                 <button
                   key={action}
                   className={action === "approve" ? "main" : ""}
-                  disabled={busy || !owner}
+                  disabled={busy || !(owner || proposal.personal)}
                   onClick={() =>
                     change(async () => {
                       const outcome = await post<Outcome>(`/api/proposals/${proposal.id}/${action}`);

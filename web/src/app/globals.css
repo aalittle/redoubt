@@ -106,6 +106,7 @@ nav button:disabled::before { opacity: 0.4; }
 nav .ask { --of: var(--red); }
 nav .import { --of: var(--amber); }
 nav .review { --of: var(--blue); }
+nav .memory { --of: var(--green); }
 nav button + button::after { content: ""; order: -1; width: 28px; height: 6px; margin-right: 0; border-radius: 3px; background: var(--of); }
 .who { display: flex; align-items: center; gap: 8px; }
 .who label { display: flex; align-items: center; gap: 8px; }

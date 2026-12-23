@@ -3,12 +3,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { get, post, setToken, type Pack, type Session } from "../api";
 import { Import } from "../Import";
+import { Memory } from "../Memory";
 import { Review } from "../Review";
 import { Info, Message, useAction } from "../shared";
 import { Strip } from "../Strip";
 import { Talk, type Target, type Wanted } from "../Talk";
 
-const SCREENS = ["Ask", "Import", "Review"] as const;
+const SCREENS = ["Ask", "Import", "Review", "Memory"] as const;
 type Screen = (typeof SCREENS)[number];
 
 export default function Page() {
@@ -139,6 +140,7 @@ export default function Page() {
           </div>
         )}
         {pack && member && screen === "Review" && <Review pack={pack} owner={owner} onChanged={reload} onSteps={openSteps} />}
+        {pack && member && screen === "Memory" && <Memory onChanged={reload} />}
         {pack?.importer && screen === "Import" && (
           <Import importer={pack.importer} first={first ?? false} owner={owner || (first ?? false)} onChanged={reload} />
         )}

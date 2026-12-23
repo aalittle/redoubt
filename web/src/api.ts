@@ -22,6 +22,7 @@ export type Proposal = {
   summary: [string, string][];
   reason: string;
   by_model: boolean;
+  personal: boolean; // the member's own, so they decide it whatever their role
   source: string;
   proposed_by: string;
   affected_rows: number | null;

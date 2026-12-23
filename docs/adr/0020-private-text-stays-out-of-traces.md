@@ -13,7 +13,7 @@ No filter can recognise a paraphrase. A rule that hashes everything can, but it 
 Private text is a member's memory, and what a `sensitive` tool was given or returned. Two rules apply once a run has met any:
 
 1. **Prose is hashed.** The model's plan, raw output and answer, for the rest of the run. Prose is where a paraphrase would be. The person still sees the answer; only the trace holds a hash.
-2. **Everything else is searched for quotes**, in `TraceWriter.emit`, so a new event can't forget it. Two words in a row from a private text are a quote, or a whole one-word text. Each is replaced by `[private]`. Case and punctuation don't count. SQL therefore stays readable around the gap.
+2. **Everything else is searched for quotes**, in `TraceWriter.emit`, so a new event can't forget it. Two words in a row from a private text are a quote, or a whole one-word text. Each is replaced by `[private]`. Case, punctuation, underscores and how Unicode spells an accent don't count. In Japanese, Chinese and Thai, each letter counts as a word. SQL therefore stays readable around the gap.
 
 A crash in such a run leaves only the exception's type.
 
@@ -29,5 +29,6 @@ Not searched: words from a fixed set, such as a stop reason, and `user_input`.
 
 - **A paraphrase in a tool's arguments still reaches the trace.** So does a single word from a longer note, or a word spelled out letter by letter. Deleting a memory can't promise more than this.
 - The member's own question is kept as typed. If they told the agent the fact in a question, the trace of that question holds it until the trace is deleted.
+- Two numbers that could be part of a date or a time are not a quote. So a phone number written in groups of two digits gets past, and so does a number whose digits are grouped another way.
 - Two ordinary words can match by chance, and a harmless phrase is then blanked.
 - A `sha256` of a short answer can be guessed by trying candidates. It shows whether two texts are the same. It is not encryption.

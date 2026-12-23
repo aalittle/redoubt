@@ -27,6 +27,7 @@ from redoubt.loop import MemoryNote, RunResult, run_agent
 from redoubt.messages import AssistantMessage
 from redoubt.privacy import HIDDEN, PrivateText
 from redoubt.providers.base import ChatRequest, ChatResponse, ModelOutputError
+from redoubt.providers.r7b_template import parse_model_output
 from redoubt.tools import Proposal, Role, Tool, ToolContext, ToolError, ToolResult
 from redoubt.trace import ErrorEvent, ModelCall, RunEnd, RunStart, ToolCallEvent, read_trace
 
@@ -247,6 +248,71 @@ def test_a_crash_after_private_text_leaves_only_its_type(tmp_path: Path) -> None
     assert [e.message for e in events if isinstance(e, ErrorEvent)] == ["KeyError"]
 
 
+def test_a_reply_in_the_wrong_shape_leaves_only_its_reason(tmp_path: Path) -> None:
+    """With the real parser. On the first turn no text is known to be private yet."""
+    shapes = (
+        '[{"tool_call_id": "0", "tool_name": "private", "parameters": "her doctor"}]',
+        '[{"tool_call_id": "0", "tool_name": "private", "her doctor": 1}]',
+        '[{"tool_call_id": "0", "tool_name": "private", "parameters": {"text": "her doctor"',
+        '{"text": "her doctor"}',
+    )
+    for number, shape in enumerate(shapes):
+        with pytest.raises(ModelOutputError) as caught:
+            parse_model_output(f"<|START_ACTION|>{shape}<|END_ACTION|>", "c")
+        assert "doctor" in caught.value.raw
+        raw, events, _ = run(tmp_path / str(number), caught.value, answer(), memory=())
+        assert "doctor" not in raw
+        errors = [e.message for e in events if isinstance(e, ErrorEvent)]
+        assert errors == [caught.value.reason]
+
+
+def test_the_parser_does_not_quote_a_misshapen_reply() -> None:
+    shape = '[{"tool_call_id": "0", "tool_name": "x", "parameters": "her doctor"}]'
+    with pytest.raises(ModelOutputError) as caught:
+        parse_model_output(f"<|START_ACTION|>{shape}<|END_ACTION|>", "c")
+    assert "doctor" not in caught.value.detail and "parameters" in caught.value.detail
+
+
+def test_an_earlier_call_in_the_same_reply_is_covered(tmp_path: Path) -> None:
+    text = json.dumps({"text": "Dr Quillfeather"})
+    reply = calls(("echo", text), ("private", text))
+    raw, _, _ = run(tmp_path, reply, answer(), memory=())
+    assert "Quillfeather" not in raw
+
+
+def test_arguments_that_cannot_be_read_are_hashed_after_private_text(tmp_path: Path) -> None:
+    """A paraphrase in them. A quote would be found either way."""
+    broken = calls(("echo", '{"text": "her doctor'))
+    raw, _, _ = run(tmp_path, broken, answer())
+    assert "doctor" not in raw
+
+
+def test_a_store_that_crashes_on_a_private_payload_leaves_its_type(tmp_path: Path) -> None:
+    def propose(_: ToolContext, args: Text) -> Proposal:
+        return Proposal("note", {"text": args.text}, "why")
+
+    def store(*_: Any) -> Any:
+        raise KeyError("her doctor")
+
+    owner: frozenset[Role] = frozenset({"owner"})
+    tool: AnyTool = Tool(
+        "keep", "K.", Text, "propose_write", "household", owner, propose, sensitive=True
+    )
+    context = make_context()
+    with open_trace(tmp_path, context.run_id) as trace:
+        result = run_agent(
+            make_agent({"keep": tool}),
+            {"keep": tool},
+            FakeProvider(call("keep", "x y")),
+            "q",
+            context,
+            trace,
+            allow_all,
+            store=store,
+        )
+    assert "doctor" not in trace.path.read_text() and "doctor" not in str(result)
+
+
 @pytest.mark.parametrize(
     ("private", "text", "expected"),
     [
@@ -255,6 +321,14 @@ def test_a_crash_after_private_text_leaves_only_its_type(tmp_path: Path) -> None
         ("Marigold", "at marigold.", f"at {HIDDEN}."),  # a one-word text
         ("ok", "ok then", "ok then"),  # too short to mean anything
         ("since 2026-01-05", "month = '2026-01'", "month = '2026-01'"),
+        ("Card number is 4111 1111 1111 1111", "x = '4111 1111 1111 1111'", f"x = '{HIDDEN}'"),
+        ("call 555-867-5309", "phone 555-867-5309", f"phone {HIDDEN}"),
+        ("Dr Wu", "name = 'Dr Wu'", f"name = '{HIDDEN}'"),
+        ("Marigold Clinic", "select 1 as marigold_clinic_visits", f"select 1 as {HIDDEN}_visits"),
+        ("at Cafe\u0301 Zoe\u0308", "'Caf\u00e9 Zo\u00eb'", f"'{HIDDEN}'"),
+        ("at Caf\u00e9 Zo\u00eb", "'Cafe\u0301 Zoe\u0308'!", f"'{HIDDEN}'!"),
+        ("\u6771\u4eac\u306e\u533b\u8005", "x = '\u4eac\u306e\u533b'", f"x = '{HIDDEN}'"),
+        ("at 2026-01-05 10:05:33", "'2026-01-05 10:05:33'", "'2026-01-05 10:05:33'"),
         ({"a key": 1, "b": ["two words"]}, "a key, or two words", f"{HIDDEN}, or {HIDDEN}"),
         ("one two three", "one two three four", f"{HIDDEN} four"),
         ("", "anything", "anything"),
