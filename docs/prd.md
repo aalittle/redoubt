@@ -97,7 +97,7 @@ Tagged Must, Should, or Could. Musts fit the 40-hour plan; Shoulds land if time 
 9. **Injection defense \[Must\]:** tool results enter the context marked as data, and a check runs before they do.
 10. **Evals \[Must\]:** one command runs the suites behind the success metrics and prints the numbers.
 11. **Sandbox \[Must, week 4\]:** per the sandbox decision above.
-12. **Categorize \[Should\]:** Command R7B proposes a category and confidence; low confidence goes to a review queue.
+12. **Categorize \[Should\]:** Command R7B proposes a category and confidence; low confidence goes to a review queue. For a household with no categories, it first suggests which ones its transactions need, from a starter list.
 13. **Rules \[Should\]:** a correction produces a proposed rule; rules run before any model.
 14. **Web UI \[Should\]:** thin React and TypeScript two-pane view over the same trace.
 15. **Flag unusual charges \[Could\].**

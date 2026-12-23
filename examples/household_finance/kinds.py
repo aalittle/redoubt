@@ -4,6 +4,7 @@ Each kind is a payload model, one apply function, and one function that describe
 approval card. The harness runs them; nothing else in the pack may write these tables.
 """
 
+import json
 from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -18,7 +19,7 @@ from household_finance.generator.profiles import format_cents
 from household_finance.importer import normalize
 from household_finance.stores import group_stores, store_name
 from redoubt.agents import MemoryType
-from redoubt.approvals import ApplyContext, ApplyError, Change, ProposalKind
+from redoubt.approvals import ApplyContext, ApplyError, Change, NotNow, ProposalKind
 from redoubt.memory import memory_kind
 
 Connection = psycopg.Connection[TupleRow]
@@ -245,24 +246,32 @@ def _shop_names(conn: Connection) -> dict[str, str]:
     }
 
 
-def open_shops(conn: Connection) -> list[OpenStore]:
+def open_shops(conn: Connection, shops: dict[str, str] | None = None) -> list[OpenStore]:
     """For suggesting categories: every spelling of a store is one, and its refunds with it."""
-    shops = _shop_names(conn)
-    found = _as_stores(_open_rows(conn), lambda row: shops.get(store_name(row[0]), row[0].upper()))
+    shop_of = _shop_names(conn) if shops is None else shops
+    found = _as_stores(
+        _open_rows(conn), lambda row: shop_of.get(store_name(row[0]), row[0].upper())
+    )
     return sorted(found, key=lambda store: (-store.transactions, store.store))
 
 
-def _still_open(conn: Connection, payload: AddSuggestedCategories) -> list[list[OpenStore]]:
-    """For each category in the list, its stores that still need one. An import since may have
-    shown that two names are one store. The name in the list then finds that store, once."""
+def _still_open(
+    conn: Connection, payload: AddSuggestedCategories
+) -> tuple[list[list[OpenStore]], list[OpenStore]]:
+    """For each category in the list, its stores that still need one. And the stores in none.
+
+    An import since may have shown that two names are one store. The name in the list then finds
+    that store, once. A name that is still a store's own is never taken for another's.
+    """
     shops = _shop_names(conn)
-    waiting = {store.store: store for store in open_shops(conn)}
+    own = set(shops.values())
+    waiting = {store.store: store for store in open_shops(conn, shops)}
     found: list[list[OpenStore]] = []
     for category in payload.categories:
-        names = [shops.get(name.lower(), name) for name in category.stores]
+        names = [n if n in own else shops.get(n.lower(), n) for n in category.stores]
         # dict.fromkeys drops repeats and keeps the order; pop makes a store count only once
         found.append([waiting.pop(name) for name in dict.fromkeys(names) if name in waiting])
-    return found
+    return found, list(waiting.values())
 
 
 def suggest_for(conn: Connection, job: UUID, store: OpenStore, category: str) -> int:
@@ -286,6 +295,12 @@ def suggest_for(conn: Connection, job: UUID, store: OpenStore, category: str) ->
     ).rowcount
 
 
+def _taken(conn: Connection, payload: AddSuggestedCategories) -> list[str]:
+    """Names in the list that the household has a category for by now."""
+    existing = {name.lower() for name in category_ids(conn)}
+    return [category.name for category in payload.categories if category.name.lower() in existing]
+
+
 def apply_suggested_categories(
     conn: Connection, context: ApplyContext, payload: AddSuggestedCategories
 ) -> Sequence[Change]:
@@ -295,11 +310,15 @@ def apply_suggested_categories(
     person like any other. Suggestions are a review queue, not household data, so only the new
     categories are reported as changes.
     """
+    taken = _taken(conn, payload)
+    if taken:  # not a failure: that would close the list, and the model's work with it
+        raise NotNow(f"you already have {', '.join(taken)}; rename or drop it in the list first")
     names = AddCategory(names=[category.name for category in payload.categories])
     changes = apply_add_category(conn, context, names)
     # As the jobs do, so that two can't suggest for one transaction.
     conn.execute("lock table category_suggestion in share row exclusive mode")
-    for category, stores in zip(payload.categories, _still_open(conn, payload), strict=True):
+    found, _ = _still_open(conn, payload)
+    for category, stores in zip(payload.categories, found, strict=True):
         for store in stores:
             suggest_for(conn, payload.job, store, category.name)
     return changes
@@ -417,9 +436,8 @@ def describe_suggested_categories(
     """Counted from the data as it is now, never by the model. Every store is named: a cut list is
     where a bad guess would hide."""
     lines: list[tuple[str, str]] = []
-    placed: set[str] = set()
-    for category, stores in zip(payload.categories, _still_open(conn, payload), strict=True):
-        placed.update(store.store for store in stores)
+    found, left = _still_open(conn, payload)
+    for category, stores in zip(payload.categories, found, strict=True):
         count = sum(store.transactions for store in stores)
         money = [
             f"{format_cents(abs(cents))} {way}"
@@ -429,19 +447,28 @@ def describe_suggested_categories(
             )
             if cents
         ]
-        named = "; ".join(store.store for store in stores)  # a store's name can hold a comma
-        text = f"{_count(count, 'transaction')}, {' and '.join(money)}: {named}"
+        size = f"{_count(len(stores), 'store')}, {_count(count, 'transaction')}"
+        text = f"{size}, {' and '.join(money)}: {_named(stores)}"
         lines.append((category.name, text if stores else "nothing is waiting for it any more"))
-    left = [store.store for store in open_shops(conn) if store.store not in placed]
     if left:
-        text = f"{_count(len(left), 'store')}, left for you to set: {'; '.join(left)}"
+        text = f"{_count(len(left), 'store')}, left for you to set: {_named(left)}"
         lines.append(("Not placed", text))
+    taken = _taken(conn, payload)
+    if taken:
+        text = f"you already have {', '.join(taken)}. Rename or drop it in the list first"
+        lines.append(("Can't be approved yet", text))
     lines.append(
         ("If you approve", "the categories are added, and each store waits in review as a guess")
     )
     if any(category.name == CARD_PAYMENTS for category in payload.categories):
         lines.append(("Then", f"leave {CARD_PAYMENTS} out of totals: paying a card isn't spending"))
     return lines
+
+
+def _named(stores: Sequence[OpenStore]) -> str:
+    """Bank text, so a name that holds the separator is quoted, or it would look like several."""
+    names = [store.store for store in stores]
+    return "; ".join(json.dumps(n, ensure_ascii=False) if ";" in n else n for n in names)
 
 
 def _count(number: int, word: str) -> str:

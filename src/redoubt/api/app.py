@@ -41,6 +41,7 @@ from redoubt.approvals import (
     create_proposal,
     list_pending,
     reject,
+    take_place_of,
 )
 from redoubt.ask import ReadingResult, identify, run_reading
 from redoubt.db.bootstrap import APP_ROLE
@@ -426,13 +427,11 @@ def create_app(services: Services) -> Guard:
                     affected_rows=draft.affected_rows,
                 )
             if draft.replaces is not None:
-                note = f"replaced by {proposal}"
-                old = reject(
-                    conn, services.kinds, draft.replaces, member.id, services.trace_root, note
+                outcome = take_place_of(
+                    conn, services.kinds, draft.replaces, proposal, member.id, services.trace_root
                 )
-                if old.status not in ("done", "already"):
-                    why = f"the old one is not closed: {old.message}"
-                    raise HTTPException(409, f"the new proposal is waiting, but {why}")
+                if outcome.status != "done":
+                    raise HTTPException(409, outcome.message)
         return {"proposal": str(proposal)}
 
     @app.post("/api/import")

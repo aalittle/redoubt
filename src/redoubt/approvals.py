@@ -472,6 +472,25 @@ def reject(
     return _decide(conn, kinds, proposal_id, decided_by, trace_root, "rejected", note)
 
 
+def take_place_of(
+    conn: Connection, kinds: Kinds, old: UUID, new: UUID, decided_by: UUID, trace_root: Path
+) -> Outcome:
+    """Close `old` because `new`, just stored, is a changed version of it.
+
+    Only one change can win. If someone decided or changed `old` first, `new` is the one that is
+    closed, so that two versions never both wait to be applied.
+    """
+    note = f"replaced by {new}"
+    outcome = reject(conn, kinds, old, decided_by, trace_root, note)
+    if outcome.status == "done":
+        return outcome
+    undone = reject(conn, kinds, new, decided_by, trace_root, "someone else was first")
+    why = "it was changed or decided while you were changing it; look at it again"
+    if undone.status != "done":
+        why = f"it was not closed ({outcome.message}), and the changed version {new} is waiting too"
+    return Outcome("refused", why)
+
+
 def _decide(
     conn: Connection,
     kinds: Kinds,

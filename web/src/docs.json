@@ -1,7 +1,7 @@
 {
   "profile": { "text": "Says who you are, so each member sees their own runs and only an owner can approve. It is a switch, not a login: anyone at this computer can pick any name.", "doc": "docs/adr/0004-household-auth-stand-in.md" },
   "proposal": { "text": "A change someone asked for. Nothing is written until an owner approves it, and what is stored can't be edited in between.", "doc": "docs/technical-design.md#approval-flow-end-to-end" },
-  "queue": { "text": "Transactions with no category. A rule may suggest one. A suggestion changes nothing until you approve it, and each approval is one all-or-nothing change.", "doc": "docs/technical-design.md#categorization-is-a-batch-job-not-an-agent-run" },
+  "queue": { "text": "Transactions with no category. A rule or the local model may suggest one. A suggestion changes nothing until you approve it, and each approval is one all-or-nothing change.", "doc": "docs/technical-design.md#categorization-is-a-batch-job-not-an-agent-run" },
   "import": { "text": "Reads one bank export. Rows already imported are skipped, so importing the same file twice is safe. The file stays on this computer.", "doc": "docs/technical-design.md#dedupe-and-transfers" },
   "reading": { "text": "How the question was understood, field by field, and where each value came from. Ordinary code writes the SQL from these fields. No model does.", "doc": "docs/adr/0012-show-the-reading.md" },
   "sql": { "text": "The exact query that produced the answer. It ran as a role that can only read the finance views.", "doc": "docs/technical-design.md#6-query-isolation" },

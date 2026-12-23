@@ -73,7 +73,7 @@ def _width(char: str) -> int:
     return 2 if unicodedata.east_asian_width(char) in "WF" else 1
 
 
-def _field(label: str, value: object) -> list[str]:
+def labelled(label: str, value: object) -> list[str]:
     """One labelled value, as JSON, wrapped here rather than by the terminal.
 
     Text padded with spaces to the terminal's width would otherwise wrap into what looks like
@@ -102,22 +102,22 @@ def card(proposal: PendingProposal, full: bool = False) -> list[str]:
     author = "written by the model, not checked" if proposal.by_model else "written by Redoubt"
     lines = [
         f"Proposal {proposal.id}",
-        *_field("Kind", proposal.kind),
+        *labelled("Kind", proposal.kind),
         f"  Rows it changes: {rows}",
-        *_field("From", proposal.source),
-        *_field("Proposed by", proposal.proposed_by),
+        *labelled("From", proposal.source),
+        *labelled("Proposed by", proposal.proposed_by),
         f"  Expires: {proposal.expires_at.astimezone():%Y-%m-%d %H:%M}",
         "  What would be applied:",
     ]
     for label, text in proposal.summary:
-        lines += _field(f"  {one_line(label)}", text)
+        lines += labelled(f"  {one_line(label)}", text)
     long = len(json.dumps(proposal.payload)) > LONG_PAYLOAD
     if proposal.summary and long and not full:
         lines.append("    (the exact payload is long: see it with `redoubt proposals --full`)")
     else:
         for name, value in proposal.payload.items():
-            lines += _field(f"  {one_line(name)}", value)
-    return [*lines, *_field(f"Reason ({author})", proposal.reason)]
+            lines += labelled(f"  {one_line(name)}", value)
+    return [*lines, *labelled(f"Reason ({author})", proposal.reason)]
 
 
 def run_proposals(args: argparse.Namespace) -> int:

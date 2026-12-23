@@ -94,7 +94,9 @@ def _suggest(conn: Connection, job_id: UUID, trace: TraceWriter) -> JobResult:
     with conn.transaction():
         # One job at a time, or two could each leave a suggestion for the same transaction.
         conn.execute("lock table category_suggestion in share row exclusive mode")
-        conn.execute("delete from category_suggestion where status = 'pending'")
+        # The model's guesses stay, because this job can't make them again. A rule that matches
+        # takes a guess's place below.
+        conn.execute("delete from category_suggestion where status = 'pending' and source = 'rule'")
         rules = [
             Rule(*row)
             for row in conn.execute(
@@ -123,6 +125,10 @@ def _suggest(conn: Connection, job_id: UUID, trace: TraceWriter) -> JobResult:
                 continue
             used[rule.id] += 1
             conn.execute(
+                "delete from category_suggestion where txn_id = %s and status = 'pending'",
+                (txn_id,),
+            )
+            conn.execute(
                 "insert into category_suggestion"
                 " (txn_id, job_id, category_id, source, rule_id, confidence)"
                 " values (%s, %s, %s, 'rule', %s, 1.0)",
@@ -143,8 +149,8 @@ def _suggest(conn: Connection, job_id: UUID, trace: TraceWriter) -> JobResult:
 
 
 def run_job(conn: Connection, member: Member, trace_root: Path, surface: str = "cli") -> JobResult:
-    """Suggest a category for every shown transaction that has none. Safe to repeat: suggestions
-    still waiting from an earlier job are replaced, and decided ones are kept."""
+    """Suggest a category for every shown transaction that has none. Safe to repeat: what rules
+    suggested earlier is replaced. Decided suggestions and the model's guesses are kept."""
     if member.role != "owner":
         raise refused(member, trace_root, "only an owner may categorize household data")
     job_id = uuid4()
@@ -424,7 +430,7 @@ def configure_category(parser: argparse.ArgumentParser) -> None:
     add.set_defaults(handler=_command(run))
 
     # Imported here: they build on this module.
-    from household_finance.new_categories import rename_pair, run_revise, run_suggest
+    from household_finance.new_categories import run_revise, run_suggest
 
     suggest = actions.add_parser(
         "suggest", help="ask the local model which categories your transactions need"
@@ -433,9 +439,7 @@ def configure_category(parser: argparse.ArgumentParser) -> None:
     suggest.set_defaults(handler=_command(run_suggest))
     revise = actions.add_parser("revise", help="change a suggested list before approving it")
     revise.add_argument("proposal", type=UUID, metavar="ID")
-    revise.add_argument(
-        "--rename", type=rename_pair, action="append", default=[], metavar="OLD=NEW"
-    )
+    revise.add_argument("--rename", action="append", default=[], metavar="OLD=NEW")
     revise.add_argument("--drop", action="append", default=[], metavar="NAME")
     _add_member(revise)
     revise.set_defaults(handler=_command(run_revise))

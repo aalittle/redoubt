@@ -18,6 +18,7 @@ import redoubt
 from household_finance.categorize import CategorizeError, Connection, refused
 from household_finance.kinds import OpenStore, open_stores, suggest_for
 from redoubt.agents import AgentSpec, PackSpec
+from redoubt.approvals import ProposalError
 from redoubt.ask import Caller, identify, run_question
 from redoubt.db.errors import database_errors_traced
 from redoubt.loop import RunResult
@@ -171,11 +172,13 @@ def ask_in_batches(
     find: Callable[[Connection], Sequence[OpenStore]],
     what: str,
     save: Callable[[ModelResult, Sequence[OpenStore], dict[int, str], Note], None],
+    finish: Callable[[ModelResult], None] = lambda _: None,
 ) -> ModelResult:
     """Ask which of `categories` fits each store that `find` gives.
 
     `save` gets each batch's usable answers. It must call `note` with what it did, before it
-    commits: what can't be traced must not be kept.
+    commits: what can't be traced must not be kept. `finish` runs once after the last batch, still
+    as part of the job, so the job's trace says so if it fails.
     """
     if member.role != "owner":
         raise refused(member, root, "only an owner may categorize household data")
@@ -217,8 +220,12 @@ def ask_in_batches(
                     asked = f"batch {result.run_id}: {len(answers)} of {len(batch)} stores answered"
                     save(job, batch, answers, partial(_note, trace, asked))
                     job.unsure += len(batch) - len(answers)
+                finish(job)
         except psycopg.Error:
             _end(trace, started, "error", "the database failed")
+            raise
+        except (CategorizeError, ProposalError) as error:
+            _end(trace, started, "error", str(error))
             raise
         _end(trace, started, "error" if job.stopped else "suggested", job.stopped)
     return job

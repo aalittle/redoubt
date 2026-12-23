@@ -1988,6 +1988,26 @@ def test_a_viewer_can_not_change_the_suggested_list(world: World, owner: Browser
     old = propose(world.conn, member, world.traces, kind, payload, "r", "test", 1)
     owner.become(world.add_viewer())
     reply = owner.post("/api/forms/suggested", {"values": {f"{old}/Food": "Mine"}})
-    assert reply.status_code in (400, 403)
+    assert reply.status_code == 400 and "only an owner" in reply.json()["error"]
     rows = world.conn.execute("select id, status from proposal").fetchall()
     assert rows == [(old, "pending")]
+
+
+def test_a_change_in_the_browser_loses_to_a_faster_one(
+    world: World, owner: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = {"job": str(uuid4()), "categories": [{"name": "Food", "stores": ["FRESH MART"]}]}
+    member = next(m for m in list_members(world.conn) if m.id == world.owner())
+    kind = "add_suggested_categories"
+    old = propose(world.conn, member, world.traces, kind, payload, "r", "test", 1)
+    real = app_module.create_proposal
+
+    def after_someone_approved(*args: Any, **more: Any) -> UUID:
+        with world.settings.connect(APP_ROLE, autocommit=True) as conn:
+            assert approve(conn, KINDS, old, member.id, world.traces).status == "done"
+        return real(*args, **more)
+
+    monkeypatch.setattr(app_module, "create_proposal", after_someone_approved)
+    reply = owner.post("/api/forms/suggested", {"values": {f"{old}/Food": "Mine"}})
+    assert reply.status_code == 409 and "look at it again" in reply.json()["error"]
+    assert owner.http.get("/api/proposals").json()["proposals"] == []

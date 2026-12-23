@@ -25,9 +25,10 @@ function grouped(items: QueueItem[]): Group[] {
 const stored = (payload: Proposal["payload"]): [string, string][] =>
   Object.entries(payload).map(([name, value]) => [name, asText(value)]);
 
-const LONG_PAYLOAD = 1000; // characters, as in the terminal's card
+/** A payload with lists inside it reads badly, so if the pack describes it, that goes first. */
 const folded = (proposal: Proposal) =>
-  proposal.summary.length > 0 && JSON.stringify(proposal.payload).length > LONG_PAYLOAD;
+  proposal.summary.length > 0 &&
+  Object.values(proposal.payload).some((value) => typeof value === "object" && value !== null);
 
 const choices = (items: QueueItem[], choice: (item: QueueItem) => string) =>
   items.map((item) => ({ id: item.id, current: item.current, choice: choice(item) }));
@@ -122,8 +123,8 @@ export function Review({
           <article key={proposal.id} className="card">
             <h3>{proposal.kind.replaceAll("_", " ")}</h3>
             <dl>
-              {/* First exactly what would be written, then what the pack says about it. A long
-                  payload that has a summary goes below it, folded, as in the terminal. */}
+              {/* First exactly what would be written, then what the pack says about it. One with
+                  lists inside is folded below what the pack says. */}
               {[...(folded(proposal) ? [] : stored(proposal.payload)), ...proposal.summary].map(
                 ([name, value], index) => (
                   <div key={index}>

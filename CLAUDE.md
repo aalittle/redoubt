@@ -58,6 +58,8 @@ docker compose up -d
 uv run redoubt db setup     # roles, database, migrations; safe to repeat
 uv run redoubt demo-load    # fictional household into an empty database
 uv run redoubt import FILE --account NAME --profile PROFILE [--kind credit]   # one bank CSV into one account
+uv run redoubt category suggest         # the local model proposes categories from what was imported
+uv run redoubt category revise ID [--rename OLD=NEW] [--drop NAME]   # change that list before approving
 uv run redoubt category add NAME...     # these two propose; approve them to take effect
 uv run redoubt rule add PATTERN CATEGORY
 uv run redoubt categorize [--model]     # suggestions from rules, then the local model; changes no transaction
