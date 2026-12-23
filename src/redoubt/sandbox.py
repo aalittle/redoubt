@@ -97,6 +97,14 @@ def profile(python: Path, home: Path, snapshot: Path) -> str:
 ; not the names in it. "/" is the one folder the loader has to read.
 (allow file-read-metadata {" ".join(f"(literal {_quoted(p)})" for p in parents)})
 (allow file-read* (literal "/"))
+; "deny default" leaves these open. The first gives every other program's environment, which can
+; hold passwords. The rest give the Mac's serial number, memory shared with programs outside, the
+; list of mounted disks, and the path of a file from its number.
+(deny process-info*)
+(deny iokit-get-properties)
+(deny syscall-unix (syscall-number
+  SYS_shmget SYS_semget SYS_msgget
+  SYS_getfsstat SYS_getfsstat64 SYS_fsgetpath SYS_fsgetpath_ext))
 """
 
 
@@ -207,7 +215,8 @@ class _Usage(ctypes.Structure):
 
 def memory_of(pid: int) -> int:
     """What Activity Monitor calls Memory. It counts compressed pages, which the resident size does
-    not, so a program can't hide behind them. 0 once the process has ended."""
+    not. A program that calls the kernel through C can still hide memory from it (ADR 0024). 0 once
+    the process has ended."""
     usage = _Usage()
     if ctypes.CDLL("/usr/lib/libproc.dylib").proc_pid_rusage(pid, 0, ctypes.byref(usage)) != 0:
         return 0

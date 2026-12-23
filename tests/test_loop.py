@@ -32,9 +32,11 @@ from redoubt.loop import (
     Decision,
     Limits,
     RunResult,
+    _parse_arguments,  # pyright: ignore[reportPrivateUsage]
     run_agent,
 )
 from redoubt.messages import (
+    MAX_DEPTH,
     AssistantMessage,
     FunctionCall,
     SystemMessage,
@@ -1098,6 +1100,13 @@ def test_arguments_nested_too_deep_get_the_one_repair(harness: Harness, depth: i
     deep = '{"text": ' + "[" * depth + "]" * depth + "}"
     result, _ = harness.run(calls(("echo", deep)), calls(("echo", '{"text": "hi"}')), answer())
     assert (result.stop_reason, harness.ran.names) == ("answered", ["echo"])
+
+
+@pytest.mark.parametrize(("depth", "kept"), [(MAX_DEPTH, True), (MAX_DEPTH + 1, False)])
+def test_the_limit_on_nesting_is_exact(depth: int, kept: bool) -> None:
+    # The object is one level. Without our own limit, both of these are read.
+    text = '{"a": ' + "[" * (depth - 1) + "]" * (depth - 1) + "}"
+    assert (_parse_arguments(text) is not None) is kept
 
 
 def test_ordinary_decimals_still_work(harness: Harness) -> None:
