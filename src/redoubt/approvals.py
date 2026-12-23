@@ -178,6 +178,8 @@ class _Row:
 def _require_idle(conn: Connection) -> None:
     """Inside someone else's transaction, `conn.transaction()` is only a savepoint. We would report
     and trace something as done, and the caller could still roll it back."""
+    if conn.closed:  # its status is then "unknown", which is no bug of the caller's
+        raise psycopg.OperationalError("the connection is closed")
     if conn.info.transaction_status != TransactionStatus.IDLE:
         raise RuntimeError("proposals need a connection with no open transaction")
 
@@ -221,6 +223,8 @@ def create_proposal(
     private = known is None or known.scope != "household"
     if run is not None:
         private = private or run.tool.sensitive
+        # Checked before anything is traced or stored. The tool's declaration decides what the loop
+        # already traced, so the two must agree on whose data this is.
         if (proposed_by, source) != (run.context.membership_id, run.context.agent):
             raise ValueError("a run proposes only as its own member and agent")  # a caller's bug
 
@@ -231,6 +235,8 @@ def create_proposal(
 
     if known is None:
         raise refuse(f"no installed pack declares the proposal kind {kind!r}")
+    if run is not None and run.tool.scope != known.scope:
+        raise refuse(f"a tool for {run.tool.scope} data may not propose a {known.scope} change")
     if not _may_decide(known, _role(conn, proposed_by), proposed_by, proposed_by):
         raise refuse("only an owner may propose a change to household data")
     # Strip before storing, so the text a person approves is the text that is applied.
@@ -314,11 +320,7 @@ def _check_run(
         return result.jti, result.reason
     if run.tool.effect != "propose_write":
         return result.jti, f"the tool {run.tool.name} may not propose changes"
-    open_run = conn.execute(
-        "select 1 from run where id = %s and session_id = %s and agent = %s and ended_at is null",
-        (run.context.run_id, run.context.session_id, run.context.agent),
-    ).fetchone()
-    return result.jti, None if open_run else "no such run is in progress"
+    return result.jti, None
 
 
 def list_pending(conn: Connection, kinds: Kinds, member: UUID) -> list[PendingProposal]:

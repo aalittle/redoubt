@@ -261,6 +261,7 @@ class _Run:
         # With a private tool or memory around, a near-miss name or a cut-off reply may hold
         # private text.
         self.has_sensitive = bool(memory) or any(tool.sensitive for tool in tools.values())
+        self.stored: list[UUID] = []  # proposals now waiting, whatever happens to the run
         self.tokens_in = 0
         self.tokens_out = 0
 
@@ -434,6 +435,13 @@ class _Run:
             except ProposalError as exc:
                 recorded = "ProposalError" if tool.sensitive else _short(exc.traced)
                 return self.tool_failed(call, tool, _short(str(exc)), recorded)
+            except AccessError:  # in our own words, and safe
+                raise
+            except Exception as exc:
+                if tool.sensitive:  # its text can quote the private payload
+                    raise _Stop("error", f"internal error: {type(exc).__name__}") from None
+                raise
+            self.stored.append(stored)  # before anything else can fail
             proposal = replace(proposal, id=stored)
         else:
             payload = json.dumps(proposal.payload, default=str)
@@ -725,6 +733,11 @@ def _emit_quietly(trace: TraceWriter, where: str, message: str) -> None:
         trace.emit(ErrorEvent, where=where, message=message, recoverable=False)
 
 
+def _waiting(run: _Run) -> str:
+    """A stored proposal has its own trace event and needs a decision, even if the run failed."""
+    return f"A proposed change was saved and is waiting: {', '.join(map(str, run.stored))}"
+
+
 def _finish(run: _Run) -> None:
     """End the run's access, then write run_end. A proposal only survives a run that ended by
     proposing."""
@@ -734,7 +747,8 @@ def _finish(run: _Run) -> None:
             run.end(result.stop_reason, run.tokens_in, run.tokens_out)
         except Exception as exc:  # the tokens expire by themselves, so the answer still stands
             _emit_quietly(run.trace, where="access", message=_describe_safely(exc))
-    waiting = [str(p.id) for p in result.proposals] if run.store is not None else []
+    if run.stored and result.stop_reason != "awaiting_approval":
+        result.error = f"{result.error or result.stop_reason}. {_waiting(run)}"
     if result.stop_reason != "awaiting_approval":
         result.proposals = []
     try:
@@ -757,8 +771,8 @@ def _finish(run: _Run) -> None:
         # No record means it did not happen, so the caller must not act on this run's outcome.
         result.stop_reason = "error"
         result.error = f"the trace could not be written: {type(exc).__name__}"
-        if waiting:  # stored already, with its own trace event, and still needs a decision
-            result.error += f". A proposed change is waiting: {', '.join(waiting)}"
+        if run.stored:
+            result.error += f". {_waiting(run)}"
         result.answer = None
         result.proposals = []
         result.outcomes = []

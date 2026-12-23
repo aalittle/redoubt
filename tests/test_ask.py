@@ -183,7 +183,7 @@ def test_an_answer_after_a_failed_query_is_not_shown_as_grounded(
     code, out, err, _ = ask(pack, provider, tmp_path)
     assert code == 1
     assert out == ""
-    assert "the last query failed: timed out waiting for a database connection" in err
+    assert "the last tool call failed: timed out waiting for a database connection" in err
 
 
 def test_database_down_and_the_model_answers_anyway_names_the_real_cause(

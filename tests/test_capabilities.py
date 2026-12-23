@@ -5,6 +5,8 @@ redoubt_app. Only the model is scripted. The tool and the kind are made up.
 """
 
 import base64
+import hmac
+import io
 import json
 from collections.abc import Callable, Iterator
 from dataclasses import replace
@@ -18,7 +20,7 @@ import pytest
 from fakes import FakeProvider, answer, calls
 from psycopg import errors
 from psycopg.rows import TupleRow
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
 
 import redoubt.ask
 from redoubt.access import RunAccess
@@ -34,7 +36,7 @@ from redoubt.approvals import (
     list_pending,
 )
 from redoubt.ask import Caller, identify, report, run_question
-from redoubt.capabilities import LIFETIME, Token, check, mint, renew, token_key
+from redoubt.capabilities import LIFETIME, Token, check, mint, renew, revoke, token_key
 from redoubt.cli import main
 from redoubt.db.audit import AuditError, audit_database
 from redoubt.db.bootstrap import APP_ROLE, OWNER_ROLE
@@ -46,15 +48,17 @@ from redoubt.messages import AssistantMessage
 from redoubt.providers.base import ChatRequest, ChatResponse
 from redoubt.sessions import end_sessions, open_session
 from redoubt.signing import derive_key
-from redoubt.tools import Proposal, Role, Tool, ToolContext, ToolResult
+from redoubt.tools import Proposal, Role, Tool, ToolContext, ToolError, ToolResult
 from redoubt.trace import (
     Blocked,
     CapabilityCheck,
     CapabilityToken,
     ErrorEvent,
+    InjectionCheck,
     Notice,
     ProposalEvent,
     RunEnd,
+    ToolResultEvent,
     TraceError,
     TraceEvent,
     TraceWriter,
@@ -150,6 +154,7 @@ class World:
         return identify(self.conn, find_member(self.conn, name), "cli")
 
     def context(self, caller: Caller | None = None, **changes: Any) -> ToolContext:
+        """Someone in a run that has begun."""
         caller = caller or self.caller()
         context = ToolContext(
             run_id=uuid4(),
@@ -159,7 +164,19 @@ class World:
             agent="helper",
             pack="notes",
         )
-        return replace(context, **changes)
+        context = replace(context, **changes)
+        self.conn.execute(
+            "insert into run (id, session_id, agent, trace_path) values (%s, %s, %s, '')"
+            " on conflict do nothing",
+            (context.run_id, context.session_id, context.agent),
+        )
+        return context
+
+    def running(self) -> ToolContext:
+        """The run in progress, for a token made while it works."""
+        ann = self.caller()
+        run = self.one("select id from run where agent = 'helper' order by started_at limit 1")
+        return self.context(ann, run_id=run)
 
     def ask(self, provider: FakeProvider, caller: Caller | None = None) -> RunResult:
         agent = AgentSpec("helper", "notes", "A test agent.", "Help.", frozenset(self.tools))
@@ -350,7 +367,7 @@ def edited_claims(world: World, access: list[RunAccess]) -> None:
 
 def signed_for_the_cookie(world: World, access: list[RunAccess]) -> None:
     other = derive_key(MASTER, "redoubt/cookie/v1")
-    token = mint(world.conn, other, world.context(), world.tools["rename"])
+    token = mint(world.conn, other, world.running(), world.tools["rename"])
     assert token is not None
     swap(access, "rename", token)
 
@@ -379,6 +396,16 @@ def other_agent(world: World, access: list[RunAccess]) -> None:
     swap(access, "rename", token)
 
 
+def other_run(world: World, access: list[RunAccess]) -> None:
+    token = mint(world.conn, KEY, world.context(), world.tools["rename"])
+    assert token is not None
+    swap(access, "rename", token)
+
+
+def run_over(world: World, access: list[RunAccess]) -> None:
+    world.conn.execute("update run set ended_at = now()")
+
+
 def revoked(world: World, access: list[RunAccess]) -> None:
     world.conn.execute("update capability_token set revoked_at = now()")
 
@@ -397,7 +424,7 @@ def demoted(world: World, access: list[RunAccess]) -> None:
 
 def expired_and_revoked(world: World, access: list[RunAccess]) -> None:
     long_ago = datetime.now(UTC) - 2 * LIFETIME
-    token = mint(world.conn, KEY, world.context(), world.tools["rename"], long_ago)
+    token = mint(world.conn, KEY, world.running(), world.tools["rename"], long_ago)
     assert token is not None
     swap(access, "rename", token)
     world.conn.execute("update capability_token set revoked_at = now()")
@@ -412,11 +439,13 @@ ATTACKS: dict[Attack, str] = {
     other_member: "another member",
     other_session: "another session",
     other_agent: "another agent",
+    other_run: "another run",
+    run_over: "run has ended",
     revoked: "was revoked",
     session_over: "session has ended",
     session_ended_by_command: "was revoked",
     demoted: "a viewer may not",
-    expired_and_revoked: "expired",
+    expired_and_revoked: "was revoked",
 }
 
 
@@ -465,7 +494,7 @@ def test_a_token_that_only_expired_is_renewed_and_traced(
 ) -> None:
     def expire() -> None:
         long_ago = datetime.now(UTC) - 2 * LIFETIME
-        token = mint(world.conn, KEY, world.context(), world.tools["rename"], long_ago)
+        token = mint(world.conn, KEY, world.running(), world.tools["rename"], long_ago)
         assert token is not None
         swap(access, "rename", token)
 
@@ -548,33 +577,25 @@ def propose(world: World, context: ToolContext, token: Token | None, tool: str =
         )
 
 
-def started(world: World, context: ToolContext) -> ToolContext:
-    world.conn.execute(
-        "insert into run (id, session_id, agent, trace_path) values (%s, %s, %s, '')",
-        (context.run_id, context.session_id, context.agent),
-    )
-    return context
-
-
 def test_a_proposal_from_a_run_needs_a_token_and_an_open_run(world: World) -> None:
-    context = started(world, world.context())
+    context = world.context()
     token = mint(world.conn, KEY, context, world.tools["rename"])
     look = mint(world.conn, KEY, context, world.tools["look"])
     with pytest.raises(ProposalError, match="holds no token"):
         propose(world, context, None)
     with pytest.raises(ProposalError, match="may not propose"):
         propose(world, context, look, "look")  # a real token, for a tool that only reads
-    with pytest.raises(ProposalError, match="no such run"):
+    with pytest.raises(ProposalError, match="another run"):
         propose(world, replace(context, run_id=uuid4()), token)
     assert propose(world, context, token)
     world.conn.execute("update run set ended_at = now()")
-    with pytest.raises(ProposalError, match="no such run"):
+    with pytest.raises(ProposalError, match="run has ended"):
         propose(world, context, token)
     assert world.one("select count(*) from proposal") == 1
 
 
 def test_an_expired_token_stores_nothing(world: World) -> None:
-    context = started(world, world.context())
+    context = world.context()
     old = mint(world.conn, KEY, context, world.tools["rename"], datetime.now(UTC) - LIFETIME)
     with pytest.raises(ProposalError, match="expired"):
         propose(world, context, old)
@@ -620,20 +641,205 @@ def test_a_check_that_cannot_be_done_ends_the_run(world: World) -> None:
     assert world.events[-1].type == "run_end"
 
 
-def test_a_stored_proposal_is_named_when_the_trace_cannot_be_finished(
-    world: World, monkeypatch: pytest.MonkeyPatch
+def fail_trace(
+    monkeypatch: pytest.MonkeyPatch, broken: Callable[[type[Any], list[type[Any]]], bool]
 ) -> None:
-    real = TraceWriter.emit
+    """Make the trace refuse the events that `broken` picks, given the ones before."""
+    real, before = TraceWriter.emit, list[type[Any]]()
 
     def emit(self: TraceWriter, event_type: Any, **fields: Any) -> Any:
-        if event_type is RunEnd:
+        if broken(event_type, before):
             raise TraceError("disk full")
+        before.append(event_type)
         return real(self, event_type, **fields)
 
     monkeypatch.setattr(TraceWriter, "emit", emit)
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        lambda event, before: event is RunEnd,
+        lambda event, before: event is ToolResultEvent,
+        lambda event, before: event is InjectionCheck,
+        lambda event, before: ProposalEvent in before,  # the disk fills up
+    ],
+    ids=["run_end", "tool_result", "injection_check", "everything after"],
+)
+def test_a_stored_proposal_is_named_when_the_run_then_fails(
+    world: World, monkeypatch: pytest.MonkeyPatch, broken: Any
+) -> None:
+    fail_trace(monkeypatch, broken)
     result = world.ask(FakeProvider(RENAME))
     assert result.stop_reason == "error" and result.error is not None
     assert str(world.one("select id from proposal")) in result.error
+    out, err = io.StringIO(), io.StringIO()
+    assert report(result, world.path, out, err) == 1
+    assert str(world.one("select id from proposal")) in err.getvalue()
+
+
+def test_a_token_whose_issue_cannot_be_traced_is_revoked(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fail_trace(monkeypatch, lambda event, before: event is CapabilityToken)
+    assert world.ask(FakeProvider()).stop_reason == "error"
+    assert world.one("select count(*) from capability_token") == 1
+    assert world.live_tokens() == 0
+
+
+def test_a_lost_connection_while_storing_is_told_even_after_another_failure(world: World) -> None:
+    def handler(_: ToolContext, args: Rename) -> Proposal:
+        world.conn.close()
+        return Proposal("rename", {"name": args.name}, "r", 1)
+
+    world.tools["rename"] = replace(world.tools["rename"], handler=handler)
+    result = world.ask(FakeProvider(call("bad", text="a"), RENAME))
+    out, err = io.StringIO(), io.StringIO()
+    assert report(result, world.path, out, err) == 1
+    assert "could not store the proposal" in err.getvalue()
+    assert "may or may not have been saved" in err.getvalue()
+
+
+# --- private text ---
+
+
+def test_a_crash_while_storing_private_data_leaves_only_its_type(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Lookup(Note):
+        @field_validator("text")
+        @classmethod
+        def known(cls, value: str) -> str:
+            return {"a": "b"}[value]  # pydantic lets a KeyError through, and it quotes the key
+
+    monkeypatch.setitem(KINDS, "note", ProposalKind("note", Lookup, "membership", apply_note))
+    result = world.ask(FakeProvider(call("note", text="SECRET")))
+    assert result.error == "internal error: KeyError"
+    assert "SECRET" not in world.text
+
+
+def test_private_text_in_an_error_is_not_quoted_by_the_injection_scan(world: World) -> None:
+    def handler(_: ToolContext, args: Note) -> Proposal:
+        raise ToolError("see https://SECRET.example/")
+
+    world.tools["note"] = replace(world.tools["note"], handler=handler)
+    world.ask(FakeProvider(call("note", text="x"), answer()))
+    assert "injection" in [b.what for b in world.of(Blocked)]  # it was scanned, and flagged
+    assert "SECRET" not in world.text
+
+
+def test_a_sensitive_tool_keeps_a_household_payload_out_of_the_trace(world: World) -> None:
+    world.tools["rename"] = replace(world.tools["rename"], sensitive=True)
+    result = world.ask(FakeProvider(call("rename", name="SECRET")))
+    assert result.stop_reason == "awaiting_approval"
+    assert "SECRET" not in world.text
+
+
+def test_a_tool_that_proposes_must_be_declared_safely(world: World) -> None:
+    with pytest.raises(ValueError, match="only owners"):
+        replace(world.tools["rename"], roles=EVERYONE)
+    with pytest.raises(ValueError, match="must be sensitive"):
+        replace(world.tools["note"], sensitive=False)
+
+
+def test_a_household_tool_cannot_propose_a_members_own_data(world: World) -> None:
+    def handler(_: ToolContext, args: Rename) -> Proposal:
+        return Proposal("note", {"text": args.name}, "r")
+
+    world.tools["rename"] = replace(world.tools["rename"], handler=handler)
+    world.ask(FakeProvider(RENAME, answer()))
+    assert world.one("select count(*) from proposal") == 0
+    assert "household data may not propose a membership" in world.of(Blocked)[0].detail
+
+
+# --- locks, and the exact format ---
+
+
+def test_a_token_cannot_be_revoked_between_its_check_and_the_write(world: World) -> None:
+    context, tool = world.context(), world.tools["rename"]
+    token = mint(world.conn, KEY, context, tool)
+    assert token is not None
+    with world.settings.connect(APP_ROLE, autocommit=True) as other:
+        other.execute("set lock_timeout = '200ms'")
+        with world.conn.transaction():
+            assert check(world.conn, KEY, token.text, context, tool).allowed
+            with pytest.raises(errors.LockNotAvailable):
+                revoke(other, [token.jti])
+        revoke(other, [token.jti])
+    assert not check(world.conn, KEY, token.text, context, tool).allowed
+
+
+def test_no_token_from_a_session_that_ended_or_is_ending(world: World) -> None:
+    context, tool = world.context(), world.tools["look"]
+    with world.settings.connect(APP_ROLE) as other:
+        other.execute("update session set ended_at = now()")
+        world.conn.execute("set lock_timeout = '200ms'")
+        with pytest.raises(errors.LockNotAvailable):  # it waits to see how that turns out
+            mint(world.conn, KEY, context, tool)
+        other.commit()
+    assert mint(world.conn, KEY, context, tool) is None
+
+
+def test_ending_sessions_is_all_or_nothing(world: World) -> None:
+    context = world.context()
+    token = mint(world.conn, KEY, context, world.tools["look"])
+    assert token is not None
+    with world.settings.connect(APP_ROLE) as other:
+        assert check(other, KEY, token.text, context, world.tools["look"]).allowed  # holds a lock
+        world.conn.execute("set lock_timeout = '200ms'")
+        with pytest.raises(errors.LockNotAvailable):
+            end_sessions(world.conn, context.membership_id)
+    assert world.one("select ended_at is null from session where id = %s", context.session_id)
+
+
+def test_a_token_is_for_one_effect(world: World) -> None:
+    context, tool = world.context(), world.tools["look"]
+    token = mint(world.conn, KEY, context, tool)
+    assert token is not None
+    other = replace(tool, effect="exec")
+    assert "another tool" in check(world.conn, KEY, token.text, context, other).reason
+
+
+def test_only_an_expired_token_can_be_renewed(world: World) -> None:
+    context, tool = world.context(), world.tools["look"]
+    token = mint(world.conn, KEY, context, tool)
+    assert token is not None
+    later = datetime.now(UTC) + LIFETIME
+    assert renew(world.conn, KEY, token.text, context, tool, later) is not None
+    revoke(world.conn, [token.jti])
+    assert renew(world.conn, KEY, token.text, context, tool, later) is None
+
+
+def test_the_format_is_the_one_in_the_design(world: World) -> None:
+    token = mint(world.conn, KEY, world.context(), world.tools["look"])
+    assert token is not None
+    prefix, body, signature = token.text.split(".")
+    made = hmac.new(KEY, f"rdbt1.{body}".encode(), "sha256").digest()  # the prefix is signed too
+    assert prefix == "rdbt1"
+    assert signature == base64.urlsafe_b64encode(made).decode().rstrip("=")
+
+
+def test_a_run_proposes_only_as_itself(world: World) -> None:
+    context = world.context()
+    token = mint(world.conn, KEY, context, world.tools["rename"])
+    assert token is not None
+    run = AgentRun(context, world.tools["rename"], token.text, KEY)
+    who: dict[str, Any] = {"proposed_by": context.membership_id, "source": "helper"}
+    for wrong in ({"proposed_by": world.caller("bo").membership_id}, {"source": "another"}):
+        with (
+            TraceWriter(world.root / f"{uuid4()}.jsonl", uuid4()) as trace,
+            pytest.raises(ValueError, match="own member and agent"),
+        ):
+            fields: dict[str, Any] = {"kind": "rename", "payload": {"name": "N"}, "reason": "r"}
+            fields |= who | wrong
+            create_proposal(world.conn, KINDS, trace, **fields, run=run)
+
+
+def test_a_run_records_where_it_was_asked(world: World) -> None:
+    ann = find_member(world.conn, "ann")
+    world.ask(FakeProvider(answer()), identify(world.conn, ann, "web"))
+    start = world.events[0]
+    assert start.type == "run_start" and start.surface == "web"
 
 
 # --- sessions ---

@@ -376,6 +376,7 @@ def report(result: RunResult, path: Path, out: TextIO, err: TextIO) -> int:
             print("See it:     redoubt proposals", file=out)
             print(f"Approve it: redoubt approve {proposal.id}", file=out)
             print(f"Reject it:  redoubt reject {proposal.id}", file=out)
+            print("With several members, add --as and your name to each.", file=out)
         print(f"\nTrace: {result.run_id}", file=out)
         return 0
     last = result.outcomes[-1] if result.outcomes else None
@@ -394,12 +395,12 @@ def report(result: RunResult, path: Path, out: TextIO, err: TextIO) -> int:
         print(f"\nTrace: {result.run_id}", file=out)
         return 0
 
-    if last is not None and last.error is not None:
-        reason = f"the last query failed: {last.error}"
-    elif result.stop_reason == "answered":
-        reason = "the model answered without a database result, so there is no answer to show"
-    else:
+    if result.stop_reason != "answered":  # why the run stopped, not an earlier failure
         reason = result.error or result.stop_reason
+    elif last is not None and last.error is not None:
+        reason = f"the last tool call failed: {last.error}"
+    else:
+        reason = "the model answered without a database result, so there is no answer to show"
     print(f"error: {one_line(reason)}", file=err)
     print(f"Trace: {result.run_id} ({path})", file=err)
     return 1

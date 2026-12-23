@@ -139,6 +139,7 @@ create table session (
 
 create table capability_token (
   jti           uuid primary key,              -- token id, also inside the signed token
+  run_id        uuid not null references run(id),   -- added by 0003: a token is for one run
   membership_id uuid not null references membership(id),
   session_id    uuid not null references session(id),
   agent         text not null,                -- tokens are per (membership, agent, tool, effect)
@@ -749,11 +750,11 @@ payload = {
 
 ### Minting
 
-When a run starts, for each tool in **that agent's** tool list whose `roles` include the member's role, mint one token for `(agent, tool, effect)`. A tool outside the agent's list gets no token, even if the member's role would allow it. Viewers get read tools plus the membership-scoped memory tools (`suggest_memory`), which is how decision 2 (viewers keep their own memory) works. Viewers get no tool that proposes changes to household data. The role and the session are read from the database, not taken from the caller. A token that has only expired is renewed. Issuing, withholding, renewing and revoking a token are each a `capability_token` trace event. The run's tokens are revoked when it ends, before `run_end`.
+When a run starts, for each tool in **that agent's** tool list whose `roles` include the member's role, mint one token for `(run, agent, tool, effect)`. The run is in the token's row, not in the signed payload. A tool outside the agent's list gets no token, even if the member's role would allow it. Viewers get read tools plus the membership-scoped memory tools (`suggest_memory`), which is how decision 2 (viewers keep their own memory) works. Viewers get no tool that proposes changes to household data. The role and the session are read from the database, not taken from the caller. A token that has only expired is renewed. Issuing, withholding, renewing and revoking a token are each a `capability_token` trace event. The run's tokens are revoked when it ends, before `run_end`.
 
 ### Check, on every tool call
 
-Verify signature → not expired → row exists and not revoked → session not ended → the claims match the row → `mid`, `sid` and the agent match the current run → `tool` and `eff` match the call → the member's role, as it is now, may use the tool. Any failure: trace a `capability_check` event with `allowed=false` and the reason, and the call does not run.
+Verify signature → row exists and not revoked → session and run not ended → the claims match the row → `mid`, `sid`, the agent and the run are the current ones → `tool` and `eff` match the call → the member's role, as it is now, may use the tool → not expired. Expiry comes last, so "expired" in a trace means nothing else was wrong. Any failure: trace a `capability_check` event with `allowed=false` and the reason, and the call does not run.
 
 ### Approval flow, end to end
 
@@ -792,7 +793,7 @@ Approval rules:
 - A stored proposal can't be edited, only given a new status (ADR 0014). It must read back exactly as stored, and change exactly the number of rows the card showed, or it is not applied.
 - Each proposal `kind` is a `ProposalKind` the pack declares: a payload model that forbids unknown fields, a scope (`household`: any owner approves; `membership`: only the proposer), one apply function, and optionally a function that describes the payload in plain words for the card. The harness calls it by kind; it does not know what a category is. A proposal whose kind no installed pack declares can't be approved, and only its proposer sees it.
 
-**Built so far:** proposals from a person's command, a job, or an agent's run (`src/redoubt/approvals.py`, `redoubt proposals`, `approve`, `reject`). Tokens are in `src/redoubt/capabilities.py`, and `src/redoubt/access.py` ties them to a run. `create_proposal` checks a run's token again, in the transaction that stores the proposal (ADR 0019). No installed agent has a tool that proposes yet. The memory kinds are not built.
+**Built so far:** proposals from a person's command, a job, or an agent's run (`src/redoubt/approvals.py`, `redoubt proposals`, `approve`, `reject`). Tokens are in `src/redoubt/capabilities.py`, and `src/redoubt/access.py` ties them to a run. A tool that proposes household changes must be for owners only, and one that proposes a member's own data must be `sensitive`; otherwise it can't be declared. `create_proposal` checks a run's token again, in the transaction that stores the proposal (ADR 0019). No installed agent has a tool that proposes yet. The memory kinds are not built.
 
 ## 6. Query isolation
 

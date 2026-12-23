@@ -37,4 +37,4 @@ Start with the PRD, then the architecture, then the technical design.
 | [0016](adr/0016-categories-left-out-of-totals.md) | A category can be left out of totals, and every answer says so (proposed) |
 | [0017](adr/0017-promises-report-what-they-cannot-check.md) | The three promises report what they could not check (proposed) |
 | [0018](adr/0018-an-import-is-a-run.md) | An import is a run, and a change shows the step that proposed it (proposed) |
-| [0019](adr/0019-tokens-belong-to-a-session-and-are-checked-twice.md) | A run's tokens end with the run, and storing a proposal checks one again (proposed) |
+| [0019](adr/0019-a-token-is-for-one-run.md) | A token is for one run, and storing a proposal checks it again (proposed) |
