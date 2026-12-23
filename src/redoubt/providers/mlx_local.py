@@ -62,7 +62,7 @@ class _MlxBackend:
         if not (model_dir / "config.json").is_file():
             raise ProviderError(
                 f"no model at {model_dir}. Download Command R7B 4-bit into ~/.redoubt/models/ "
-                "(see docs/spikes/r7b.md)"
+                "with scripts/prepare.sh"
             )
         try:
             loaded: Any = self._mlx_lm.load(str(model_dir))

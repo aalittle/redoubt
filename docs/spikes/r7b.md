@@ -12,7 +12,7 @@ Issue #3 (load and render). Issues #4, #5, #18, #21, #23, #25, #26 and #57 add t
 | Licence | CC-BY-NC-4.0 (non-commercial). Cohere's original repo is gated ("auto") and adds Cohere's acceptable use policy; this MLX copy is not gated. The terms apply either way. |
 | Stored at | `~/.redoubt/models/` (outside the repo) |
 
-To download (the prepare script, #14, will do this):
+To download, run `scripts/prepare.sh`. What it runs is the same as:
 
 ```bash
 uv run python -c "from huggingface_hub import snapshot_download; snapshot_download('mlx-community/c4ai-command-r7b-12-2024-4bit', revision='2ae601b3d780410caacd2148c6c96e620144f22d', local_dir='$HOME/.redoubt/models/c4ai-command-r7b-12-2024-4bit')"
