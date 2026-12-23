@@ -232,7 +232,8 @@ Today's date is {today}.
 - Call the analyze tool once, with a program that prints the answer.
 - The variable rows is ready to use: a list with one dict for each transaction. Read no file.
 - Its keys are posted_on (already a datetime.date), month ('2026-08'), description,
-  category, account, spend and amount (numbers), status ('posted' or 'pending') and is_transfer (True or False).
+  category, account, spend and amount (numbers), status ('posted' or 'pending')
+  and is_transfer (True or False).
 - spend is positive for purchases, negative for refunds, and 0 for income and transfers.
 - Use only Python's standard library, such as statistics and collections.
 - Then say what the program printed. Never work a number out yourself.
