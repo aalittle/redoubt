@@ -850,6 +850,14 @@ Test list for `tests/test_query_isolation.py`, every test calling the production
 - `pg_read_file('/etc/passwd')`, `COPY ... TO PROGRAM`, `lo_import` denied
 - `LIKE '%grocer%'` works
 
+## 6a. Generated Python: the sandbox
+
+`src/redoubt/sandbox.py` runs a program under a macOS seatbelt profile ([ADR 0024](adr/0024-a-python-launcher-for-the-sandbox.md)). It can read one snapshot file and Python itself. It has no network, can't write a file or start a program, and gets no environment. Caps: 10 seconds, 512 MB, 50 KB of output. Where there is no seatbelt, it is not run.
+
+`code_tool.py` turns that into a tool with effect `exec`. The pack says only what the snapshot is. For finance it is `ask.transactions` as a CSV file, read as `redoubt_ask`, so a program sees no more than generated SQL can. The agent is `data_analyst`: `redoubt ask --agent data_analyst "..."`. What a program prints goes back to the model as data, through the same cleaning as any tool result. The whole program is in the trace.
+
+`tests/test_sandbox.py` holds the hostile programs of PRD metric 6. No test measures how often `data_analyst` is right.
+
 ## 7. Injection defense
 
 Two layers. Only the second one is a guarantee.
