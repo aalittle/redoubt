@@ -108,6 +108,9 @@ def test_the_strip_explains_each_promise_and_each_kind_of_refusal() -> None:
 
 def test_the_page_never_claims_that_nothing_left_the_computer() -> None:
     """Network traffic is not recorded, so nobody could check it."""
-    for path in SOURCES:
-        for line in re.findall(r"[^.\"]*nothing left[^.\"]*", path.read_text()):
-            assert "does not say that nothing left" in line, path
+    for path in [*SOURCES, WEB / "src" / "docs.json"]:
+        text = path.read_text().lower().replace("does not say that nothing left", "")
+        assert (
+            re.findall(r"(?:nothing|never|no data)\W+(?:\w+\W+)?(?:left|leaves|leave)\b", text)
+            == []
+        ), path

@@ -1,6 +1,6 @@
 // What the strip may say. No React here, so tests/test_promises_page.py can run it as it is.
 //
-// The rule: a tick needs a complete, successful answer in which nothing was left unchecked.
+// The rule: a tick needs a complete, successful answer in which everything was checked.
 // Anything else, including an answer in a form we don't expect, is "Can't confirm". What was
 // found is still shown when something else could not be checked, as "at least".
 
@@ -32,19 +32,31 @@ const isCount = (value: unknown): value is number => Number.isInteger(value) && 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** The answer, or null if any part of it is missing or not what we expect. */
-export function factsFrom(reply: unknown): Facts | null {
-  if (!isObject(reply)) return null;
+const isBlock = (item: unknown) =>
+  isObject(item) &&
+  [item.at, item.what, item.detail].every((part) => typeof part === "string") &&
+  [item.by, item.run_id].every((part) => part === null || typeof part === "string");
+const isDecided = (item: unknown) =>
+  isObject(item) &&
+  [item.id, item.kind, item.decision, item.decided_by, item.decided_at].every((part) => typeof part === "string") &&
+  isCount(item.changes);
+
+/** The answer, or null if any part of it is missing, not what we expect, or about someone else:
+ * another tab can switch the profile that this one is showing. */
+export function factsFrom(reply: unknown, member: string): Facts | null {
+  if (!isObject(reply) || reply.member !== member) return null;
   const { changes, runs, blocks, not_checked } = reply;
   if (!isObject(changes) || !isObject(runs) || !isObject(blocks) || !isObject(runs.by_route)) return null;
   const counts = [changes.waiting, changes.decided_total, changes.imports, runs.total, blocks.total, not_checked];
   const routes = Object.values(runs.by_route);
   if (![...counts, ...routes].every(isCount) || typeof blocks.more !== "boolean") return null;
-  if (!Array.isArray(changes.decided) || !Array.isArray(blocks.items)) return null;
+  if (!Array.isArray(changes.decided) || !changes.decided.every(isDecided)) return null;
+  if (!Array.isArray(blocks.items) || !blocks.items.every(isBlock)) return null;
   // Numbers that disagree with each other can't be trusted either.
   if ((routes as number[]).reduce((sum, n) => sum + n, 0) !== runs.total) return null;
   if (blocks.items.length > (blocks.total as number)) return null;
   if (blocks.total !== 0 && blocks.items.length === 0) return null;
+  if (changes.decided.length > (changes.decided_total as number)) return null;
   return reply as Facts;
 }
 
@@ -76,22 +88,23 @@ export function judge(facts: Facts | null, unknown = CANT): Record<Name, Verdict
       : verdict(
           "fine",
           0,
-          changes.decided_total > 0 ? `None waiting, ${changes.decided_total} decided today` : "None waiting",
-          "None waiting",
+          changes.decided_total > 0 ? `No change waiting, ${changes.decided_total} decided today` : "No change waiting",
+          "0 waiting",
         );
-  const ran = `of your ${many(runs.total, "run", "runs")} today did`;
+  // "You can see", because an owner also sees runs from the terminal, and nobody sees everyone's.
+  const ran = `of the ${many(runs.total, "run", "runs")} you can see today did`;
   const answered =
     cloud > 0
       ? verdict("broken", cloud, `${cloud} ${ran}`, `${cloud} of ${runs.total} did`)
       : runs.total > 0
         ? verdict("fine", 0, `0 ${ran}`, `0 of ${runs.total} did`)
-        : verdict("fine", 0, "You have no runs today", "No runs");
+        : verdict("fine", 0, "No runs you can see today", "No runs");
   let blocked: Verdict;
   if (blocks.total > 0) {
     const least = blocks.more || !sure ? "At least " : "";
     blocked = verdict("blocked", blocks.total, `${least}${blocks.total} blocked today`, `${blocks.total}${least && "+"} today`);
   } else {
-    blocked = verdict("fine", 0, "Nothing blocked today", "None today");
+    blocked = verdict("fine", 0, "Nothing blocked that you can see", "None seen");
   }
   if (blocks.more) {
     // Something was refused and the trace of it was not kept, so a total of 0 is not "nothing".

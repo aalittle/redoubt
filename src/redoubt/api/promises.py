@@ -88,6 +88,8 @@ def report(
             blocks.append((event.ts, shown))
     blocks.sort(key=lambda pair: pair[0], reverse=True)
     result = {
+        # Another tab can switch the profile, so the page checks that this is about who it shows.
+        "member": str(member.id),
         "since": since.isoformat(),
         "changes": {
             "waiting": len(waiting),

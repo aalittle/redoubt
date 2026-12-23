@@ -23,6 +23,9 @@ const RECENT = 5; // earlier runs shown until asked for the rest
 /** An answer is kept only here, in the page. The trace holds the steps, never the result's rows. */
 type Turn = { run: Run; answer: Answer; changes: number };
 
+/** A run to open at one refusal in it, by the time of that event. `at` tells two requests apart. */
+export type Wanted = { id: string; event: string; at: number };
+
 /** The conversation on the left, and the trace of the open run on the right. */
 export function Talk({
   shown,
@@ -33,7 +36,7 @@ export function Talk({
   shown: boolean;
   looks: number;
   changes: number;
-  wanted: { id: string; at: number } | null; // a run to open at what was blocked in it
+  wanted: Wanted | null;
 }) {
   const [question, setQuestion] = useState("");
   const [runs, setRuns] = useState<Run[]>([]);
@@ -49,6 +52,7 @@ export function Talk({
   const moveTo = useRef<"open" | "list" | null>(null); // where the keyboard goes after a redraw
   const loaded = useRef(false);
   const { busy, note, act, clear } = useAction();
+  const opening = useAction(); // its own, so that it can't make a running question look finished
 
   const refresh = useCallback(async () => {
     const { runs: latest } = await get<{ runs: Run[] }>("/api/runs");
@@ -86,14 +90,14 @@ export function Talk({
   useEffect(() => {
     if (!wanted) return;
     let gone = false;
-    void act(async () => {
+    void opening.act(async () => {
       // It may be older than the list goes back, so read it by itself.
       const path = `/api/runs/${encodeURIComponent(wanted.id)}`;
       const run = runFrom(wanted.id, (await get<{ sections: Section[] }>(path)).sections);
       if (gone) return;
       setRuns((old) => (old.some((other) => other.id === run.id) ? old : [...old, run]));
       show(run.id);
-      point("blocked");
+      point("blocked", undefined, wanted.event);
     });
     return () => {
       gone = true;
@@ -101,13 +105,14 @@ export function Talk({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wanted]);
   /** Point at one step of the open run. `at` is new each time, so the same link works twice. */
-  const point = (type: string, field?: string) => {
+  const point = (type: string, field?: string, ts?: string) => {
     setPane("trace");
-    setStep({ type, field, at: Date.now() });
+    setStep({ type, field, ts, at: Date.now() });
   };
 
   const ask = (text: string, corrections: Record<string, string>, typed: boolean) =>
     act(async () => {
+      opening.clear();
       setSaid("");
       const at = new Date().toISOString();
       const before = openNow.current;
@@ -190,6 +195,7 @@ export function Talk({
                 <li key={run.id}>
                   <button className="run" 
                     onClick={() => {
+                      opening.clear();
                       clear(); // it was about something else
                       moveTo.current = "open";
                       show(run.id);
@@ -211,7 +217,7 @@ export function Talk({
             void ask(question, {}, true);
           }}
         >
-          <Message note={note} />
+          <Message note={note ?? opening.note} />
           <label>
             <span>Question</span>
             <input

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { afterPost, get } from "./api";
+import { Failed, getQuietly, listeners, type News } from "./api";
 import { CANT, factsFrom, judge, NAMES, type Facts, type Name, type Verdict } from "./promises";
 import { Info, plural, when } from "./shared";
 
@@ -21,17 +21,22 @@ const ROUTES: Record<string, string> = {
 };
 
 /** Three promises, always in view, each with its proof one click away. `idle` says why there is
- * nobody to check for yet; then nothing is asked of the server. */
+ * nobody to check for yet; then nothing is asked of the server. `onLost` is called when the server
+ * says this browser is someone else, or nobody, so that the page can find out who. */
 export function Strip({
+  member,
   idle,
   looks,
   onRun,
   onReview,
+  onLost,
 }: {
+  member: string | null;
   idle: string | null;
   looks: number;
-  onRun: (id: string) => void;
+  onRun: (id: string, at: string) => void;
   onReview: () => void;
+  onLost: () => void;
 }) {
   const [facts, setFacts] = useState<Facts | null>(null);
   const [checking, setChecking] = useState(idle === null);
@@ -40,7 +45,9 @@ export function Strip({
   const [open, setOpen] = useState<Name | null>(null);
   const [said, setSaid] = useState("");
   const newest = useRef(0);
+  const lost = useRef(false); // set once the page was told, so that it is told once
   const heading = useRef<HTMLHeadingElement>(null);
+  const pressed = useRef(false); // "Check again" was pressed
   const buttons = useRef<Partial<Record<Name, HTMLButtonElement | null>>>({});
 
   /** `quiet` leaves the last answer up while it asks. Only for the timer, when nothing is known to
@@ -50,13 +57,21 @@ export function Strip({
     if (!quiet) setChecking(true);
     let found: Facts | null = null;
     let wrong = "";
+    let gone = false;
     try {
-      found = factsFrom(await get<unknown>("/api/promises", AbortSignal.timeout(GIVE_UP)));
-      if (!found) wrong = "The server’s answer was not complete.";
+      const reply = await getQuietly("/api/promises", AbortSignal.timeout(GIVE_UP));
+      found = member === null ? null : factsFrom(reply, member);
+      if (!found) wrong = "The server’s answer was not complete, or not about this profile.";
     } catch (error) {
       wrong = error instanceof Error ? error.message : String(error);
+      gone = error instanceof Failed && error.status === 401;
     }
     if (mine !== newest.current) return; // a later check is on its way, and knows more
+    if (found) lost.current = false;
+    else if (gone || wrong.startsWith("The server’s answer")) {
+      if (!lost.current) onLost();
+      lost.current = true;
+    }
     setFacts(found);
     setProblem(wrong);
     setChecking(false);
@@ -67,7 +82,8 @@ export function Strip({
         ? NAMES.map((name) => `${SAID[name].short}: ${now[name].text}.`).join(" ")
         : "None of the three promises can be confirmed.",
     );
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [member]);
 
   useEffect(() => {
     if (idle !== null) return;
@@ -75,11 +91,21 @@ export function Strip({
   }, [check, idle, looks]);
   useEffect(() => {
     if (idle !== null) return;
-    const changed = () => void check(false);
-    afterPost.add(changed);
-    const timer = setInterval(() => void check(true), AGAIN);
+    const heard = (news: News) => {
+      if (news === "after") {
+        void check(false);
+        return;
+      }
+      newest.current += 1; // an answer from before the change says nothing about after it
+      setChecking(true);
+    };
+    listeners.add(heard);
+    // Not when there is nobody to ask for: the server records each of those as a refusal.
+    const timer = setInterval(() => {
+      if (!lost.current) void check(true);
+    }, AGAIN);
     return () => {
-      afterPost.delete(changed);
+      listeners.delete(heard);
       clearInterval(timer);
       newest.current += 1; // an answer that comes after this is for nobody
     };
@@ -89,8 +115,11 @@ export function Strip({
   }, [open]);
   // A failed check takes the list away, and maybe the button the keyboard was on.
   useEffect(() => {
-    if (open && !facts && document.activeElement === document.body) heading.current?.focus();
-  }, [open, facts]);
+    if (checking || document.activeElement !== document.body) return;
+    if (open && !facts) heading.current?.focus();
+    else if (pressed.current) buttons.current.approval?.focus(); // "Check again" is gone: it worked
+    pressed.current = false;
+  }, [open, facts, checking]);
 
   const close = () => {
     if (open) buttons.current[open]?.focus();
@@ -98,7 +127,7 @@ export function Strip({
   };
   const settled = checking || idle !== null ? null : facts;
   const verdicts = judge(settled, idle !== null ? "Not checked yet" : checking ? "Checking…" : CANT);
-  const failed = idle === null && !checking && !facts;
+  const failed = idle === null && !facts && problem !== ""; // also while it is asked again
   return (
     <section
       className={failed ? "promises failed" : "promises"}
@@ -138,8 +167,14 @@ export function Strip({
       {failed && (
         <div className="cant">
           <strong>None of these can be confirmed.</strong> <span>{problem}</span>
-          <button className="small" onClick={() => void check(false)}>
-            Check again
+          <button
+            className="small"
+            onClick={() => {
+              pressed.current = true;
+              void check(false);
+            }}
+          >
+            {checking ? "Checking…" : "Check again"}
           </button>
         </div>
       )}
@@ -165,10 +200,10 @@ export function Strip({
                 checking={checking}
                 at={at}
                 onReview={onReview}
-                onRun={(id) => {
+                onRun={(id, when) => {
                   // On a narrow screen the proof would cover the steps it leads to.
                   if (window.matchMedia("(max-width: 899px)").matches) setOpen(null);
-                  onRun(id);
+                  onRun(id, when);
                 }}
               />
             ) : (
@@ -209,13 +244,16 @@ function Proof({
   verdict: Verdict;
   checking: boolean;
   at: Date | null;
-  onRun: (id: string) => void;
+  onRun: (id: string, at: string) => void;
   onReview: () => void;
 }) {
   const { changes, runs, blocks } = facts;
   return (
     <div className="columns">
       <div>
+        {checking && at && (
+          <p className="note">Checking again. Below is the answer from {at.toLocaleTimeString()}, and it may no longer hold.</p>
+        )}
         {verdict.why.length > 0 && (
           <div className="note">
             {verdict.state === "unknown" ? "This can’t be confirmed. " : "There may be more. "}
@@ -243,7 +281,7 @@ function Proof({
                 <span>{plural(item.changes, "row")} written</span>
               </li>
             ))}
-            {changes.waiting + changes.decided_total === 0 && <li>Nothing waiting, and nothing decided today.</li>}
+            {changes.waiting + changes.decided_total === 0 && <li>No change is waiting, and none was decided today.</li>}
             {changes.decided_total > changes.decided.length && (
               <li className="quiet">Only the newest {changes.decided.length} are shown.</li>
             )}
@@ -257,7 +295,7 @@ function Proof({
                 <span>{plural(count, "run")}</span>
               </li>
             ))}
-            {runs.total === 0 && <li>You have no runs today.</li>}
+            {runs.total === 0 && <li>There are no runs that you can see today.</li>}
           </ul>
         )}
         {name === "blocked" && (
@@ -273,13 +311,13 @@ function Proof({
                   </span>
                 </div>
                 {item.run_id && (
-                  <button className="small" onClick={() => onRun(item.run_id as string)}>
+                  <button className="small" onClick={() => onRun(item.run_id as string, item.at)}>
                     Show the steps
                   </button>
                 )}
               </li>
             ))}
-            {blocks.total === 0 && <li>No refusals found today.</li>}
+            {blocks.total === 0 && <li>No refusals that you can see today.</li>}
             {blocks.total > blocks.items.length && (
               <li className="quiet">Only the newest {blocks.items.length} are shown.</li>
             )}
@@ -290,8 +328,8 @@ function Proof({
         <p>
           <strong>What this doesn’t cover.</strong> {LIMITS[name]}
         </p>
-        {name === "approval" && changes.imports > 0 && <p>Files imported today: {changes.imports}.</p>}
-        <p className="quiet">{checking ? "Checking again…" : at && `Checked at ${at.toLocaleTimeString()}. Counts start at midnight.`}</p>
+        {name === "approval" && changes.imports > 0 && <p>Files imported today, demo data included: {changes.imports}.</p>}
+        <p className="quiet">{at && `Checked at ${at.toLocaleTimeString()}. Counts start at midnight.`}</p>
       </div>
     </div>
   );
@@ -314,11 +352,11 @@ const REFUSED: Record<string, string> = {
 
 const LIMITS: Record<Name, string> = {
   approval:
-    "Importing a file adds its rows at once, so totals can change. And Redoubt can’t see a change made straight in the database, without Redoubt.",
+    "Importing a file adds its rows at once, so totals can change. Demo data is loaded at once too, categories included. Suggestions in Review are not counted: they change nothing until you choose. And Redoubt can’t see a change made straight in the database.",
   cloud:
-    "Only your own runs are counted. Network traffic is not recorded, so this does not say that nothing left your computer.",
+    "Only runs you may see are counted: your own, and for an owner also those from the terminal. Network traffic is not recorded, so this does not say that nothing left your computer.",
   blocked:
-    "Only what Redoubt refused and recorded. It can’t list something it failed to notice. For another member’s private data, you see less.",
+    "Only what Redoubt refused and recorded. It can’t list something it failed to notice. What was refused inside another member’s questions is not shown or counted here, nor, for a viewer, inside those from the terminal.",
 };
 
 const sentence = (text: string) => {

@@ -16,6 +16,7 @@ The numbers also cross members. A refused attempt can concern another member's p
 4. A `blocked` event outside a run carries `by`, the member refused, and `private`, true when it concerns one member's own data or a proposal that can't be found.
 5. A member sees: blocks in the runs they may already open; every block that is not private; and private blocks of their own, with one fixed sentence in place of the reason. The recorded reason tells "no such proposal" apart from "someone else's", which the person refused was not told.
 6. Runs are counted for the member asking, by the same rule as the run list. The page must say whose they are.
+7. The reply names its member, and the page treats a reply about anyone else as no answer. The profile belongs to the browser, so another tab can switch it.
 
 ## Alternatives
 
