@@ -459,6 +459,23 @@ def test_the_posted_row_may_have_come_in_an_earlier_file(built_settings: DbSetti
     assert (summary.rows_superseded, shown) == (1, ["5.00", "60.00"])
 
 
+def test_only_a_row_in_this_file_can_be_the_posted_version(built_settings: DbSettings) -> None:
+    # The bank no longer lists the 12/14 row either, so nothing says that the two belong together.
+    later = "12/14/2026,CORNER CAFE,8.00,posted"
+    covers = f"{BOOKS}\n12/12/2026,BOOKSHOP,9.00,posted"
+    summary, shown = _then(built_settings, PENDING_50, later, covers)
+    assert (summary.rows_superseded, len(summary.dropped_pending)) == (0, 1)
+    assert "50.00" in shown
+
+
+def test_another_accounts_file_says_nothing_about_this_one(built_settings: DbSettings) -> None:
+    _then(built_settings, PENDING_50)
+    header = ",".join(str(name) for name in PROFILES["synthetic_visa"].columns.values())
+    data = f"{header}\n{BOOKS}\n{TIPPED}\n".encode()
+    summary = _import(built_settings, data, "synthetic_visa", "Another card")
+    assert (summary.rows_superseded, summary.dropped_pending) == (0, [])
+
+
 def test_two_pending_rows_never_become_one_posted_row(built_settings: DbSettings) -> None:
     pending = f"{PENDING_50}\n12/10/2026,CORNER CAFE,40.00,pending"
     summary, shown = _then(built_settings, pending, f"{BOOKS}\n{TIPPED}")

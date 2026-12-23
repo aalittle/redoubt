@@ -43,18 +43,21 @@ def ask(settings: DbSettings, root: Path, *programs: str) -> tuple[str, list[Tra
 
 
 TOTAL = """
-import csv, decimal
-print(sum(decimal.Decimal(r["spend"]) for r in csv.DictReader(open(SNAPSHOT))))
+print(sum(r["spend"] for r in rows), sum(r["is_transfer"] for r in rows))
+print(sum(r["posted_on"].year == 2026 for r in rows))
 """
 
 
 def test_a_program_sees_every_transaction(built_settings: DbSettings, tmp_path: Path) -> None:
     told, events = ask(built_settings, tmp_path, TOTAL)
     with built_settings.connect("redoubt_ask") as conn:
-        row = conn.execute("select sum(spend)::text from ask.transactions").fetchone()
-    assert row is not None and row[0] in told
+        row = conn.execute(
+            "select sum(spend)::text, count(*) filter (where is_transfer),"
+            " count(*) filter (where year = 2026) from ask.transactions"
+        ).fetchone()
+    assert row is not None and f"{row[0]} {row[1]}\\n{row[2]}\\n" in told
     call = next(e for e in events if isinstance(e, ToolCallEvent))
-    assert call.effect == "exec" and "DictReader" in str(call.arguments)  # the whole program
+    assert call.effect == "exec" and "is_transfer" in str(call.arguments)  # the whole program
 
 
 @pytest.mark.parametrize(
