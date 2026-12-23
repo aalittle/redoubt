@@ -14,6 +14,7 @@ import textwrap
 import threading
 import time
 import uuid
+from collections.abc import Iterator
 from dataclasses import replace
 from typing import Any
 
@@ -249,6 +250,17 @@ def test_client_timer_survives_sql_that_disables_the_server_timeout(login: ReadL
     )
 
 
+@pytest.fixture
+def xpath_allowed(seeded: Seeded) -> Iterator[None]:
+    """Revoked since #37. Given back for one test, as a stand-in for the next function like it."""
+    xpath = "execute on function xpath(text, xml), xpath(text, xml, text[])"
+    with seeded.settings.connect(SUPERUSER, autocommit=True) as conn:
+        conn.execute(f"grant {xpath} to redoubt_ask".encode())
+        yield
+        conn.execute(f"revoke {xpath} from redoubt_ask".encode())
+
+
+@pytest.mark.usefixtures("xpath_allowed")
 def test_call_returns_even_if_the_query_ignores_the_cancel(
     seeded: Seeded, login: ReadLogin
 ) -> None:
@@ -687,6 +699,43 @@ def test_server_file_functions_are_denied(login: ReadLogin, statement: str) -> N
 
 
 @pytest.mark.parametrize(
+    "call",
+    [
+        "query_to_xml('select 1', true, true, '')",  # SQL inside a string
+        "xpath('/a', '<a/>'::xml)::text",
+        "xpath_exists('/a', '<a/>'::xml)",
+        "xmlexists('/a' passing ('<a/>'::xml))",
+        "pg_current_xact_id()",
+        "txid_current()",
+        "setseed(0.4)::text",
+        "ts_rewrite('a'::tsquery, 'select ''a''::tsquery, ''b''::tsquery')::text",
+        "(select count(*) from ts_stat('select to_tsvector(description) from ask.transactions'))",
+    ],
+)
+def test_functions_with_no_use_here_are_denied(login: ReadLogin, call: str) -> None:
+    error = rejected(login, f"select {call}")
+    assert (error.sqlstate, error.blocked) == ("42501", "query")
+
+
+@pytest.mark.parametrize("word", ["xmltable", "XmlTable"])
+def test_xmltable_never_reaches_the_server(login: ReadLogin, word: str) -> None:
+    columns = "passing ('<a/>'::xml) columns x text path '.'"
+    error = rejected(login, f"select * from {word}('/a' {columns})")
+    assert (error.sqlstate, error.blocked) == (None, "query")
+
+
+def test_every_view_filters_before_the_query_does(seeded: Seeded) -> None:
+    # CREATE OR REPLACE VIEW drops the option, so a later migration could lose it.
+    without = b"""
+        select string_agg(c.relname, ', ') from pg_class c
+        join pg_namespace n on n.oid = c.relnamespace
+        where n.nspname = 'ask' and c.relkind = 'v'
+          and not coalesce('security_barrier=true' = any(c.reloptions), false)
+    """
+    assert superuser_scalar(seeded, without) is None
+
+
+@pytest.mark.parametrize(
     "statement",
     [
         "insert into ask.categories (name) values ('x')",
@@ -737,7 +786,7 @@ def test_a_mistake_is_not_counted_as_blocked(login: ReadLogin, statement: str) -
         ("select set_config('transaction_read_only', 'off', true)", "25001", "query"),
         ("select set_config('transaction_isolation', 'serializable', true)", "25001", "query"),
         ("select set_config('max_connections', '9', true)", "55P02", "query"),
-        ("select query_to_xml('drop table public.txn', true, true, '')", "0A000", "query"),
+        ("select query_to_xml('drop table public.txn', true, true, '')", "42501", "query"),
         ("select repeat('x', 1100000000)", "54000", "limit"),
     ],
 )
