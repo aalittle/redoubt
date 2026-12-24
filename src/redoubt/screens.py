@@ -8,7 +8,7 @@ the page is told why. See docs/adr/0028-packs-describe-screens.md.
 """
 
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -45,7 +45,7 @@ class _Run:
 @contextmanager
 def _traced(
     screen: Screen, pack: str, what: str, root: Path, now: datetime, caller: Caller
-) -> Iterator[_Run]:
+) -> Generator[_Run]:
     """A trace with a start and an end. Whatever goes wrong inside is recorded, and `problem` then
     says so in words that quote no data."""
     started = time.monotonic()
