@@ -17,6 +17,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validat
 
 from household_finance.generator.profiles import format_cents
 from household_finance.importer import normalize
+from household_finance.sections import guessed, placed
 from household_finance.stores import group_stores, store_name
 from household_finance.unusual import DOUBLE, Flagged
 from redoubt.agents import MemoryType
@@ -73,6 +74,16 @@ def rule_pattern(text: str) -> str:
 CategoryName = Annotated[str, AfterValidator(category_name)]
 
 
+def section_name(text: str) -> str:
+    name = normalize(text)
+    if not 1 <= len(name) <= 40:
+        raise ValueError("a section's name has 1 to 40 characters")
+    return name
+
+
+SectionName = Annotated[str, AfterValidator(section_name)]
+
+
 class AddCategory(BaseModel):
     model_config = ConfigDict(extra="forbid")
     names: list[CategoryName] = Field(min_length=1)
@@ -119,6 +130,14 @@ class SetCategoryTotals(BaseModel):
         if self.category == INCOME:
             raise ValueError(f"{INCOME} is never part of spending, so there is nothing to set")
         return self
+
+
+class SetCategorySection(BaseModel):
+    """Which heading a category is listed under. ADR 0038."""
+
+    model_config = ConfigDict(extra="forbid")
+    category: CategoryName
+    section: SectionName
 
 
 class SetPurchaseTotals(BaseModel):
@@ -388,6 +407,17 @@ def apply_set_category_totals(
     return [Change("category", str(row[0]), before, after)]
 
 
+def apply_set_category_section(
+    conn: Connection, context: ApplyContext, payload: SetCategorySection
+) -> Sequence[Change]:
+    number = _category_id(conn, payload.category)
+    before = placed(conn).get(payload.category)
+    if payload.section == (before or guessed(payload.category)):
+        raise ApplyError(f"{payload.category!r} is already under {payload.section}")
+    conn.execute("update category set section = %s where id = %s", (payload.section, number))
+    return [Change("category", str(number), {"section": before}, {"section": payload.section})]
+
+
 def why_not_left_out(conn: Connection, txn: UUID) -> str | None:
     """Why this row can't be left out of totals, or None if it can."""
     row = conn.execute(
@@ -635,6 +665,20 @@ def _count(number: int, word: str) -> str:
     return f"{number} {word}{'' if number == 1 else 's'}"
 
 
+def describe_set_category_section(
+    conn: Connection, payload: SetCategorySection
+) -> list[tuple[str, str]]:
+    if payload.category not in category_ids(conn):
+        return [("Effect", "none: there is no category with this exact name")]
+    now = placed(conn).get(payload.category) or guessed(payload.category)
+    if now == payload.section:
+        return [("Effect", f"none: it is already under {now}")]
+    return [
+        ("Now under", now),
+        ("Effect", "only where it is listed when you choose a category; no total changes"),
+    ]
+
+
 def describe_set_category_totals(
     conn: Connection, payload: SetCategoryTotals
 ) -> list[tuple[str, str]]:
@@ -749,6 +793,13 @@ KINDS: dict[str, ProposalKind[Any]] = {
             "household",
             apply_set_category_totals,
             describe_set_category_totals,
+        ),
+        ProposalKind(
+            "set_category_section",
+            SetCategorySection,
+            "household",
+            apply_set_category_section,
+            describe_set_category_section,
         ),
         ProposalKind(
             "set_purchase_totals",

@@ -1286,6 +1286,7 @@ def test_a_category_is_left_out_of_totals_from_the_browser(world: World, owner: 
 
     category = form()["fields"][0]
     assert category["options"] == ["Savings"]  # Income is never part of spending
+    assert category["sections"] == []  # one name needs no headings
     values = {"category": "Savings", "totals": "Leave it out"}
     assert owner.post("/api/forms/totals", {"values": {**values, "totals": "x"}}).status_code == 400
     made = owner.post("/api/forms/totals", {"values": values})

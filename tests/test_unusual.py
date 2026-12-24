@@ -193,6 +193,14 @@ PAIR = table(
 )
 
 
+def _said_on(*days: int) -> str:
+    """How the days of one purchase, made again on each of these, are put into words."""
+    rows = [(f"2026-12-{day:02}", "GYM", "Visa", "posted", "1", "50.00") for day in days]
+    block = flags().block({TWICE: table(*rows), MONTHLY: table(), EXPECTED: table()})
+    assert isinstance(block, Notices)
+    return block.items[0].detail.partition(", to Visa")[0]
+
+
 def test_home_says_why_each_one_was_flagged() -> None:
     block = flags().block({TWICE: PAIR, MONTHLY: PRICES, EXPECTED: table()})
     assert isinstance(block, Notices)
@@ -202,6 +210,9 @@ def test_home_says_why_each_one_was_flagged() -> None:
     assert rise.question == MONTHLY and rise.values["cents"] == "1899"
     assert double.label == "GYM charged $50.00 twice"
     assert double.detail.startswith("On December 5 and December 6, to Visa.")
+    assert _said_on(5, 5) == "Both on December 5" and _said_on(5, 5, 5) == "All on December 5"
+    assert _said_on(5, 5, 6) == "On December 5 and December 6"
+    assert _said_on(5, 6, 7) == "On December 5, December 6 and December 7"
     assert "still pending" in double.detail
     assert "Nothing else is." in flags().limit(block)
 

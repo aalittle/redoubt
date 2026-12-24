@@ -2,9 +2,9 @@
 // a decision means the same in both places.
 
 import { useEffect, useState } from "react";
-import { post, postQuietly, type NextTime, type Outcome, type QueueItem } from "./api";
+import { post, postQuietly, type NextTime, type OptionSection, type Outcome, type QueueItem } from "./api";
 import { about, agreed, suggestion, ticked, toReject, toSend, type Also, type Group } from "./groups";
-import { plural } from "./shared";
+import { Options, plural } from "./shared";
 
 const choices = (items: QueueItem[], choice: (item: QueueItem) => string) =>
   items.map((item) => ({ id: item.id, current: item.current, choice: choice(item) }));
@@ -45,6 +45,7 @@ export function GroupRow({
   off,
   setOff,
   options,
+  sections,
   disabled,
   onSave,
   onReject,
@@ -55,6 +56,7 @@ export function GroupRow({
   off: ReadonlySet<string>;
   setOff: (off: ReadonlySet<string>) => void;
   options: string[];
+  sections: OptionSection[];
   disabled: boolean;
   onSave: (items: QueueItem[], choice: string, also: Also) => void;
   onReject: (ids: string[]) => void;
@@ -131,9 +133,7 @@ export function GroupRow({
           onChange={(e) => setChoice(e.target.value)}
         >
           <option value="">Choose…</option>
-          {options.map((option) => (
-            <option key={option}>{option}</option>
-          ))}
+          <Options options={options} sections={sections} />
         </select>
         <button
           disabled={disabled || choice === "" || items.length === 0 || looking}

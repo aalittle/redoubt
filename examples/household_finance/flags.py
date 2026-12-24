@@ -176,8 +176,12 @@ def _notice(flag: Flag) -> Notice:
     else:
         times = {2: "twice"}.get(len(flag.charges), f"{len(flag.charges)} times")
         label = f"{store} charged {amount} {times}"
-        days = " and ".join(_day(charge.on) for charge in flag.charges)
-        detail = f"On {days}, to {flag.charges[0].account}. No refund of that amount has come."
+        days = sorted({charge.on for charge in flag.charges})
+        if len(days) == 1:
+            on = f"{'Both' if len(flag.charges) == 2 else 'All'} on {_day(days[0])}"
+        else:
+            on = f"On {', '.join(_day(day) for day in days[:-1])} and {_day(days[-1])}"
+        detail = f"{on}, to {flag.charges[0].account}. No refund of that amount has come."
         if any(charge.pending for charge in flag.charges):
             detail += " One is still pending, so it may be one charge listed twice."
     return Notice(

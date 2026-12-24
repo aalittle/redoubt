@@ -6,7 +6,7 @@ import { asText, Fields, filled, Heading, Message, plural, sentence, useAction, 
 import type { Target } from "./Talk";
 
 const PAGE = 50;
-const NO_QUEUE: Queue = { items: [], choices: [], first: [] };
+const NO_QUEUE: Queue = { items: [], choices: [], sections: [], first: [] };
 
 const stored = (payload: Proposal["payload"]): [string, string][] =>
   Object.entries(payload).map(([name, value]) => [name, asText(value)]);
@@ -191,6 +191,7 @@ export function Review({
                 off={off}
                 setOff={setOff}
                 options={queue.choices}
+                sections={queue.sections}
                 disabled={busy || !owner}
                 onSave={(items, choice, also) => change(() => save(items, choice, pack.wording.item, also))}
                 onReject={(ids) => change(() => reject(ids))}

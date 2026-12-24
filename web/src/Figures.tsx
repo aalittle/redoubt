@@ -496,10 +496,10 @@ function Looks({
                 <strong>{item.label}</strong>
                 <p className="quiet">{item.detail}</p>
               </div>
-              <span>
+              <div className="both">
                 <button className="small" onClick={() => onPress(item.question)}>
                   See the rows
-                </button>{" "}
+                </button>
                 {asked.has(key) ? (
                   <button className="small" onClick={onReview}>
                     Waiting in Review
@@ -519,7 +519,7 @@ function Looks({
                     {item.action}
                   </button>
                 )}
-              </span>
+              </div>
             </li>
           );
         })}
@@ -530,7 +530,7 @@ function Looks({
   );
 }
 
-const EMPTY: Queue = { items: [], choices: [], first: [] };
+const EMPTY: Queue = { items: [], choices: [], sections: [], first: [] };
 
 /** The few decisions most worth making, here beside the figures they change. */
 function Decisions({
@@ -595,6 +595,7 @@ function Decisions({
             off={off}
             setOff={setOff}
             options={queue.choices}
+            sections={queue.sections}
             disabled={busy || !owner}
             onSave={(items, choice, also) => change(() => save(items, choice, pack.wording.item, also))}
             onReject={(ids) => change(() => reject(ids))}
@@ -607,6 +608,8 @@ function Decisions({
     </section>
   );
 }
+
+const WHOLE = 16; // characters: a date, an amount or a short name stays on one line
 
 /** What a number was made from: the rows, how it was asked, and the query. */
 function Rows({
@@ -680,7 +683,9 @@ function Rows({
               {found.table.rows.map((row, index) => (
                 <tr key={index}>
                   {read(row).map((cell, at) => (
-                    <td key={at}>{asText(cell)}</td>
+                    <td key={at} className={asText(cell).length > WHOLE ? "long" : ""}>
+                      {asText(cell)}
+                    </td>
                   ))}
                   {action && sent >= 0 && (
                     <td>

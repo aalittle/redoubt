@@ -38,6 +38,7 @@ from household_finance.kinds import (
 from household_finance.new_categories import renamed, waiting
 from household_finance.news import FinanceNews
 from household_finance.record import HOW, FinanceRecord, stored_rules
+from household_finance.sections import known, sections
 from redoubt.approvals import Outcome
 from redoubt.members import Member
 from redoubt.surface import (
@@ -110,7 +111,8 @@ class CategoryQueue:
             Leading(group, f"{format_cents(cents)} in all")
             for group, cents in sorted(at_stake.items(), key=lambda pair: (-pair[1], pair[0]))
         ]
-        return QueueView(items, sorted(category_ids(conn)), first)
+        names = sorted(category_ids(conn))
+        return QueueView(items, names, first, sections(conn, names))
 
     def refresh(self, conn: Connection, member: Member, trace_root: Path) -> str:
         try:
@@ -241,7 +243,9 @@ class TotalsForm:
         names = tuple(name for name in sorted(category_ids(conn)) if name != INCOME)
         help_text = f"For card payments and moves to savings, not real spending. {now}".strip()
         return [
-            FormField("category", "Category", help_text, options=names),
+            FormField(
+                "category", "Category", help_text, options=names, sections=sections(conn, names)
+            ),
             FormField("totals", "In totals", options=(LEAVE_OUT, COUNT), default=LEAVE_OUT),
         ]
 
@@ -253,15 +257,44 @@ class TotalsForm:
         return Draft("set_category_totals", payload, 1)
 
 
+class SectionForm:
+    name = "section"
+    title = "Move a category to another section"
+
+    def fields(self, conn: Connection) -> Sequence[FormField]:
+        names = tuple(sorted(category_ids(conn)))
+        if not names:
+            return []
+        help_text = "Only where it is listed when you choose one. No total changes."
+        return [
+            FormField(
+                "category", "Category", help_text, options=names, sections=sections(conn, names)
+            ),
+            FormField("section", "Section", options=known(conn)),
+            FormField("new", "Or a new section", "Used in place of the one above.", required=False),
+        ]
+
+    def draft(self, conn: Connection, values: Mapping[str, str]) -> Draft:
+        section = values.get("new", "").strip() or values.get("section", "")
+        # Written as it is already, so that "car" doesn't make a second Car.
+        same = {name.casefold(): name for name in known(conn)}
+        payload = {
+            "category": values.get("category", ""),
+            "section": same.get(section.casefold(), section),
+        }
+        return Draft("set_category_section", payload, 1)
+
+
 class RuleForm:
     name = "rule"
     title = "Add a rule"
 
     def fields(self, conn: Connection) -> Sequence[FormField]:
+        names = tuple(sorted(category_ids(conn)))
         return [
             FormField("pattern", "Description", "At least 3 characters. Case is ignored."),
             FormField("match", "Match", options=get_args(MatchKind), default="contains"),
-            FormField("category", "Category", options=tuple(sorted(category_ids(conn)))),
+            FormField("category", "Category", options=names, sections=sections(conn, names)),
             FormField("priority", "Priority", "Lower runs first.", default="100"),
         ]
 
@@ -389,6 +422,7 @@ SURFACE = PackSurface(
         SuggestedForm(),
         CategoryForm(),
         TotalsForm(),
+        SectionForm(),
         RuleForm(),
         RemoveRuleForm(),
         ExpectedForm(),

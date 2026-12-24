@@ -312,6 +312,7 @@ td { font-weight: 600; }
 .lines { padding: 0; list-style: none; }
 .lines > li { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 10px 0; border-top: 2px solid var(--line); overflow-wrap: anywhere; }
 .lines button { flex-shrink: 0; }
+.lines .both { display: flex; flex-shrink: 0; gap: 8px; }
 .bars { padding: 0; list-style: none; }
 .bars li { display: grid; grid-template-columns: minmax(110px, 180px) minmax(0, 1fr) minmax(96px, auto); align-items: center; gap: 12px; padding: 5px 0; }
 .bars .amount { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -323,6 +324,8 @@ td { font-weight: 600; }
 .behind > * + * { margin-top: 14px; }
 .behind .scroll { max-height: 420px; overflow-y: auto; }
 .behind th { position: sticky; top: 0; background: var(--paper); }
+.behind th, .behind td { vertical-align: middle; white-space: nowrap; }
+.behind td.long { min-width: 160px; white-space: normal; }
 .behind summary { cursor: pointer; font-weight: 800; }
 
 /* The "i" beside each element */
@@ -342,6 +345,7 @@ td { font-weight: 600; }
   .who { margin-left: auto; }
   .who label span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .groups > li { grid-template-columns: 1fr; }
+  .lines > li:has(.both) { flex-wrap: wrap; }
   .bars li { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; }
   .bars .bar { grid-column: 1 / -1; grid-row: 2; }
   .three { grid-template-columns: repeat(3, minmax(0, 1fr)); }

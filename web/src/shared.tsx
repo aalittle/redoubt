@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import type { Field } from "./api";
+import type { Field, OptionSection } from "./api";
 import docs from "./docs.json";
 
 const REPO = "https://github.com/aalittle/redoubt/blob/main/";
@@ -59,6 +59,17 @@ export function useAction() {
   return { busy, note, act, clear: () => setNote(null) };
 }
 
+/** What a list offers: under its headings, where the pack gives them. */
+export function Options({ options, sections }: { options: string[]; sections: OptionSection[] }) {
+  const each = (names: string[]) => names.map((name) => <option key={name}>{name}</option>);
+  if (sections.length === 0) return each(options);
+  return sections.map((section) => (
+    <optgroup key={section.label} label={section.label}>
+      {each(section.options)}
+    </optgroup>
+  ));
+}
+
 export function Fields({
   fields,
   values,
@@ -76,9 +87,7 @@ export function Fields({
         <span>{field.label}</span>
         {field.options.length > 0 ? (
           <select value={value} onChange={(e) => change(e.target.value)}>
-            {field.options.map((option) => (
-              <option key={option}>{option}</option>
-            ))}
+            <Options options={field.options} sections={field.sections} />
           </select>
         ) : (
           <input
