@@ -13,11 +13,29 @@ import {
 } from "./api";
 import { GroupRow, reject, save } from "./GroupRow";
 import { leading, version } from "./groups";
-import { asText, Heading, Message, useAction, when } from "./shared";
+import { asText, Heading, Info, Message, useAction, when } from "./shared";
 import { amount, before, place, said, type Moved, type Sliders } from "./sliders";
 import type { Target } from "./Talk";
 
 const OLD = 60_000; // ms. Coming back to the window sooner than this shows what is already here.
+
+/** Where a screen is, or the closer look at one of its options, or the rows behind a question. */
+const address = (screen: string, pick: string | null = null, question: string | null = null) =>
+  `/api/screens/${encodeURIComponent(screen)}` +
+  (question === null ? "" : `/${encodeURIComponent(question)}`) +
+  (pick === null ? "" : `?pick=${encodeURIComponent(pick)}`);
+
+/** What everything that draws a screen's figures needs to know. */
+type Around = {
+  name: string; // the screen
+  pack: Pack;
+  owner: boolean;
+  asked: ReadonlySet<string>; // changes that now wait in Review
+  onAsked: (key: string) => void;
+  onChanged: () => void;
+  onReview: () => void;
+  onSteps: (open: Target) => void;
+};
 
 /** A pack's screen. The page knows how to draw a figure, and not what any of them is about. */
 export function Figures({
@@ -42,20 +60,18 @@ export function Figures({
   onSteps: (open: Target) => void;
 }) {
   const [shown, setShown] = useState<ScreenShown | null>(null);
-  const [open, setOpen] = useState<string | null>(null); // the question whose rows are shown
   const [asked, setAsked] = useState<ReadonlySet<string>>(new Set()); // changes that now wait in Review
   const onAsked = (key: string) => setAsked((before) => new Set(before).add(key));
   const [news, setNews] = useState<Since | "lost" | null>(null);
   const loaded = useRef({ at: 0, changes: -1 });
   const newest = useRef(0);
-  const pressed = useRef<HTMLElement | null>(null); // where the keyboard goes when the rows close
   const { busy, note, act } = useAction();
 
   const load = useCallback(
     () =>
       act(async () => {
         const mine = ++newest.current;
-        const reply = await get<ScreenShown>(`/api/screens/${encodeURIComponent(name)}`);
+        const reply = await get<ScreenShown>(address(name));
         if (mine === newest.current) setShown(reply);
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -76,6 +92,49 @@ export function Figures({
     if (first) void visit();
   }, [load, visit, first, looks, changes]);
 
+  const view = shown?.view ?? null;
+  const around = { name, pack, owner, asked, onAsked, onChanged, onReview, onSteps };
+  return (
+    <div className="figures">
+      <Message note={note} />
+      {!shown && busy && <p className="quiet">Adding it up…</p>}
+      {shown?.error && <NoFigures error={shown.error} />}
+      {shown && view && (
+        <>
+          <Heading about="figures">{view.headline}</Heading>
+          <p className="lead">{view.summary}</p>
+          {news && <Changed news={news} />}
+          <Blocks shown={shown} view={view} pick={null} around={around} />
+        </>
+      )}
+    </div>
+  );
+}
+
+const NoFigures = ({ error }: { error: string }) => (
+  <div className="stopped failed">
+    <strong>No figures</strong>
+    <p>{error}</p>
+  </div>
+);
+
+/** A screen's blocks, the rows behind the one that was pressed, and what is left out. `pick` is set
+ * for the closer look inside a screen, whose headings are one step down. */
+function Blocks({
+  shown,
+  view,
+  pick,
+  around,
+}: {
+  shown: ScreenShown;
+  view: NonNullable<ScreenShown["view"]>;
+  pick: string | null;
+  around: Around;
+}) {
+  const { pack, owner, asked, onAsked, onChanged, onReview, onSteps } = around;
+  const [open, setOpen] = useState<string | null>(null); // the question whose rows are shown
+  const pressed = useRef<HTMLElement | null>(null); // where the keyboard goes when the rows close
+  const Title = pick === null ? "h3" : "h5";
   const press = (question: string) => {
     pressed.current = document.activeElement as HTMLElement | null;
     setOpen(question);
@@ -84,84 +143,79 @@ export function Figures({
     setOpen(null);
     pressed.current?.focus();
   };
-  const view = shown?.view ?? null;
-  const question = shown?.questions.find((one) => one.id === open);
+  const question = shown.questions.find((one) => one.id === open);
   return (
-    <div className="figures" onKeyDown={(event) => event.key === "Escape" && open && close()}>
-      <Message note={note} />
-      {!shown && busy && <p className="quiet">Adding it up…</p>}
-      {shown?.error && (
-        <div className="stopped failed">
-          <strong>No figures</strong>
-          <p>{shown.error}</p>
-        </div>
+    <div
+      className="blocks"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || !open) return;
+        event.stopPropagation(); // the rows of the screen around this one stay
+        close();
+      }}
+    >
+      <div className="tiles">
+        {view.blocks.map((block, index) =>
+          block.type === "figure" ? <Tile key={index} block={block} open={open} onPress={press} /> : null,
+        )}
+      </div>
+      {question && (
+        <Rows
+          key={`${question.id} ${shown.run_id}`}
+          address={address(around.name, pick, question.id)}
+          question={question}
+          owner={owner}
+          onClose={close}
+          asked={asked}
+          onAsked={onAsked}
+          onReview={onReview}
+          onSteps={() => onSteps({ id: shown.run_id })}
+        />
       )}
-      {view && (
-        <>
-          <Heading about="figures">{view.headline}</Heading>
-          <p className="lead">{view.summary}</p>
-          {news && <Changed news={news} />}
-          <div className="tiles">
-            {view.blocks.map((block, index) =>
-              block.type === "figure" ? <Tile key={index} block={block} open={open} onPress={press} /> : null,
-            )}
-          </div>
-          {question && shown && (
-            <Rows
-              key={`${question.id} ${shown.run_id}`}
-              screen={name}
-              question={question}
-              owner={owner}
-              onClose={close}
-              asked={asked}
-              onAsked={onAsked}
-              onReview={onReview}
-              onSteps={() => onSteps({ id: shown.run_id })}
-            />
-          )}
-          {view.blocks.map((block, index) =>
-            block.type === "series" ? (
-              <Bars key={index} block={block} onPress={press} />
-            ) : block.type === "listing" ? (
-              <Parts key={index} block={block} onPress={press} />
-            ) : block.type === "lines" ? (
-              <Small key={index} block={block} onPress={press} />
-            ) : block.type === "buildup" ? (
-              <Growing key={index} block={block} onPress={press} />
-            ) : block.type === "sliders" ? (
-              <WhatIf key={index} block={block} onPress={press} />
-            ) : block.type === "notices" ? (
-              <Looks
-                key={index}
-                block={block}
-                owner={owner}
-                asked={asked}
-                onAsked={onAsked}
-                onPress={press}
-                onReview={onReview}
-              />
-            ) : block.type === "queue_link" && pack.queue && shown ? (
-              <Decisions
-                key={index}
-                block={block}
-                pack={pack}
-                owner={owner}
-                asOf={shown.run_id}
-                onChanged={onChanged}
-                onReview={onReview}
-              />
-            ) : null,
-          )}
-          <section>
-            <h3>What this leaves out</h3>
-            <ul>
-              {view.limits.map((limit, index) => (
-                <li key={index}>{limit}</li>
-              ))}
-            </ul>
-          </section>
-        </>
+      {view.blocks.map((block, index) =>
+        block.type === "series" ? (
+          <Bars key={index} block={block} onPress={press} />
+        ) : block.type === "listing" ? (
+          <Parts key={index} block={block} onPress={press} />
+        ) : block.type === "lines" ? (
+          <Small key={index} block={block} onPress={press} />
+        ) : block.type === "buildup" ? (
+          <Growing key={index} block={block} onPress={press} />
+        ) : block.type === "sliders" ? (
+          <WhatIf key={index} block={block} onPress={press} />
+        ) : block.type === "notices" ? (
+          <Looks
+            key={index}
+            block={block}
+            owner={owner}
+            asked={asked}
+            onAsked={onAsked}
+            onPress={press}
+            onReview={onReview}
+          />
+        ) : block.type === "differences" ? (
+          <Apart key={index} block={block} title={Title} onPress={press} />
+        ) : block.type === "choice" ? (
+          <Closer key={index} block={block} asOf={shown.run_id} around={around} />
+        ) : block.type === "queue_link" && pack.queue ? (
+          <Decisions
+            key={index}
+            block={block}
+            pack={pack}
+            owner={owner}
+            asOf={shown.run_id}
+            onChanged={onChanged}
+            onReview={onReview}
+          />
+        ) : null,
       )}
+      <section>
+        <Title>What this leaves out</Title>
+        <ul>
+          {view.limits.map((limit, index) => (
+            <li key={index}>{limit}</li>
+          ))}
+        </ul>
+      </section>
     </div>
   );
 }
@@ -249,6 +303,7 @@ function Parts({ block, onPress }: { block: Of<"listing">; onPress: (id: string)
               )}
             </span>
             <span className="amount">{row.value}</span>
+            {row.question !== null && <SeeRows of={row.label} question={row.question} onPress={onPress} />}
           </li>
         ))}
       </ul>
@@ -256,6 +311,144 @@ function Parts({ block, onPress }: { block: Of<"listing">; onPress: (id: string)
       <button className="go" onClick={() => onPress(block.question)}>
         See the rows
       </button>
+    </section>
+  );
+}
+
+/** Says which rows it opens. The end is only heard, because the label stands beside it. */
+function SeeRows({ of, question, onPress }: { of: string; question: string; onPress: (id: string) => void }) {
+  return (
+    <button className="small" onClick={() => onPress(question)}>
+      See the rows<span className="heard"> for {of}</span>
+    </button>
+  );
+}
+
+/** What made one amount differ from another, each part with what it was made of. */
+function Apart({
+  block,
+  title: Title,
+  onPress,
+}: {
+  block: Of<"differences">;
+  title: "h3" | "h5";
+  onPress: (id: string) => void;
+}) {
+  const most = Math.max(0, ...block.items.map((item) => item.size));
+  return (
+    <section>
+      <Title>{block.label}</Title>
+      <ul className="lines">
+        {block.items.map((item) => (
+          <li key={item.label}>
+            <div className="apart">
+              <div className="line-head">
+                <strong>{item.label}</strong>
+                <strong className="amount">{item.value}</strong>
+              </div>
+              <span className="bar" aria-hidden="true">
+                <span style={{ width: `${share(item.size, most)}%` }} />
+              </span>
+              {item.details.map((detail, index) => (
+                <p key={index} className="quiet">
+                  {detail}
+                </p>
+              ))}
+            </div>
+            <SeeRows of={item.label} question={item.question} onPress={onPress} />
+          </li>
+        ))}
+      </ul>
+      <p className="quiet">{block.note}</p>
+      <button className="go" onClick={() => onPress(block.question)}>
+        See how it was worked out<span className="heard">: {block.label}</span>
+      </button>
+    </section>
+  );
+}
+
+/** A list to pick one thing from, and the closer look at it. The server is asked only when the
+ * button is pressed: moving through a list with the keyboard must not start anything. */
+function Closer({ block, asOf, around }: { block: Of<"choice">; asOf: string; around: Around }) {
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [look, setLook] = useState<{ pick: string; shown: ScreenShown } | null>(null);
+  const [arrived, setArrived] = useState(0); // looks that were asked for, and not only refreshed
+  const result = useRef<HTMLDivElement>(null);
+  const newest = useRef(0);
+  const drawn = useRef(asOf);
+  const { busy, note, act } = useAction();
+  // A new month, or other data, may have taken the chosen one off the list.
+  const known = block.options.find((option) => option.pick === chosen) ?? block.options[0];
+
+  const load = (pick: string, asked: boolean) =>
+    act(async () => {
+      const mine = ++newest.current;
+      try {
+        const shown = await get<ScreenShown>(address(around.name, pick));
+        if (mine !== newest.current) return;
+        setLook({ pick, shown });
+        if (asked) setArrived((n) => n + 1);
+      } catch (error) {
+        if (mine !== newest.current) return; // a later one is on its way
+        setLook(null); // the old figures may no longer hold
+        throw error;
+      }
+    });
+  useEffect(() => {
+    if (drawn.current === asOf) return;
+    drawn.current = asOf; // the figures around this one were asked again, so ask these again too
+    if (look) void load(look.pick, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asOf]);
+  useEffect(() => {
+    if (arrived > 0) result.current?.focus();
+  }, [arrived]);
+
+  if (!known) return null;
+  const view = look?.shown.view ?? null;
+  return (
+    <section>
+      <div className="heading">
+        <h3>{block.label}</h3>
+        <Info about="choice" />
+      </div>
+      <p className="quiet">{block.note}</p>
+      <form
+        className="row"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void load(known.pick, true);
+        }}
+      >
+        <label className="inline">
+          <span>{block.prompt}</span>
+          <select value={known.pick} onChange={(event) => setChosen(event.target.value)}>
+            {block.options.map((option) => (
+              <option key={option.pick} value={option.pick}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button className="small">{block.action}</button>
+      </form>
+      <Message note={note} />
+      <p role="status" className="quiet">
+        {busy ? "Adding it up…" : ""}
+      </p>
+      {look && (
+        <div className="look">
+          <div ref={result} tabIndex={-1}>
+            {view ? <h4>{view.headline}</h4> : <NoFigures error={look.shown.error ?? "There is no answer."} />}
+          </div>
+          {view && (
+            <>
+              <p className="lead">{view.summary}</p>
+              <Blocks key={look.pick} shown={look.shown} view={view} pick={look.pick} around={around} />
+            </>
+          )}
+        </div>
+      )}
     </section>
   );
 }
@@ -613,7 +806,7 @@ const WHOLE = 16; // characters: a date, an amount or a short name stays on one 
 
 /** What a number was made from: the rows, how it was asked, and the query. */
 function Rows({
-  screen,
+  address,
   question,
   owner,
   asked,
@@ -622,7 +815,7 @@ function Rows({
   onReview,
   onSteps,
 }: {
-  screen: string;
+  address: string;
   question: ScreenQuestion;
   owner: boolean;
   asked: ReadonlySet<string>;
@@ -637,8 +830,7 @@ function Rows({
   useEffect(() => {
     heading.current?.focus();
     void act(async () => {
-      const path = `/api/screens/${encodeURIComponent(screen)}/${encodeURIComponent(question.id)}`;
-      setFound(await get<ScreenRows>(path));
+      setFound(await get<ScreenRows>(address));
     });
     // Once: a new question, or new figures, makes a new one of these.
     // eslint-disable-next-line react-hooks/exhaustive-deps

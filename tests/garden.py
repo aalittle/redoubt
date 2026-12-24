@@ -6,8 +6,12 @@ from decimal import Decimal
 from redoubt.reading import Reading, ReadingField
 from redoubt.surface import (
     Answers,
+    Choice,
+    Difference,
+    Differences,
     Figure,
     Listing,
+    Option,
     Point,
     Question,
     QueueLink,
@@ -74,6 +78,45 @@ class GardenScreen:
             ],
             limits=["Pots are not counted."],
         )
+
+
+class BedScreen(GardenScreen):
+    """A closer look at one bed. Which plants differ is known only once its question is answered."""
+
+    name = "bed"
+
+    def __init__(self, bed: str, ran: list[str]) -> None:
+        super().__init__()
+        self.title = f"The garden: {bed}"
+        self.ran = ran
+
+    def questions(self) -> Sequence[Question]:
+        return [question("plants", "Plants in each bed")]
+
+    def draw(self, answers: Answers) -> ScreenView:
+        items = [Difference("Beans", Decimal(7), "7 more", "bean", ["Sown twice."])]
+        return ScreenView(
+            headline=f"{self.title} has 7 more",
+            summary="Than the other one.",
+            blocks=[Differences("What was more", items, "plants")],
+            behind=[question("bean", "Beans")],
+        )
+
+    def find(self, question_id: str) -> Question | None:
+        return question("bean", "Beans") if question_id == "bean" else None
+
+
+class PickingScreen(GardenScreen):
+    """The garden, with a bed to pick."""
+
+    def draw(self, answers: Answers) -> ScreenView:
+        options = [Option("north", "North"), Option("south", "South")]
+        choice = Choice("Look at a bed", "Bed", options, "Look")
+        return ScreenView("Two beds are dry", "", [choice])
+
+    def picked(self, pick: str) -> BedScreen | None:
+        names = {"north": "North", "south": "South"}
+        return BedScreen(names[pick], self.ran) if pick in names else None
 
 
 def result(*rows: tuple[str, ...]) -> ToolResult:
