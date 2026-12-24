@@ -3,6 +3,7 @@ web/src/sliders.ts as it is, as test_review_groups.py does for the queue."""
 
 import json
 import subprocess
+from collections.abc import Mapping
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -43,7 +44,7 @@ def drawn(by_category: dict[str, list[int]], months: int = 14) -> tuple[ScreenVi
     return view, screen_json(view, screen.questions())["blocks"]
 
 
-def what_if(by_category: dict[str, list[int]], moved: dict[str, float]) -> dict[str, Any]:
+def what_if(by_category: dict[str, list[int]], moved: Mapping[str, float]) -> dict[str, Any]:
     _, blocks = drawn(by_category)
     (block,) = [b for b in blocks if b["type"] == "sliders"]
     given = json.dumps([block, moved])
