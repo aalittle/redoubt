@@ -190,6 +190,7 @@ dd.quiet { font-weight: 400; }
 .groups .row { margin: 0; }
 @media (min-width: 701px) { .groups .row { position: sticky; top: 84px; } } /* in reach while the rows scroll */
 .groups select { width: 190px; }
+.groups .next { grid-column: 1 / -1; padding: 6px 14px; border: 2px solid var(--line); border-radius: 12px; }
 .groups details > p { margin: 8px 0 0; padding-left: 16px; font-size: 15px; }
 .tick { display: flex; gap: 12px; align-items: start; padding: 6px 0; cursor: pointer; }
 .tick input { flex: none; width: 20px; min-height: 20px; margin: 1px 0 0; padding: 0; accent-color: var(--ink); }

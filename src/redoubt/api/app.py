@@ -131,6 +131,10 @@ class DecideQueue(_Body):
     items: list[ChoiceBody] = Field(min_length=1, max_length=20_000)
 
 
+class DecideForNextTime(DecideQueue):
+    values: dict[Text, Text]
+
+
 class RejectQueue(_Body):
     ids: list[Text] = Field(min_length=1, max_length=20_000)
 
@@ -458,6 +462,29 @@ def create_app(services: Services) -> Guard:
             member = member_of(conn, request)
             outcome, proposal = queue_of().correct(conn, member, services.trace_root, choices)
         return _outcome(outcome, proposal=None if proposal is None else str(proposal))
+
+    @app.post("/api/queue/next")
+    def next_time(body: DecideQueue, request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        """A post only because the rows would not fit in an address. It changes nothing."""
+        choices = [item.value() for item in body.items]
+        with database() as conn:
+            member_of(conn, request)
+            found = queue_of().next_time(conn, choices)
+        if found is None:
+            return {"next": None}
+        # `values` comes back in the decision, so it is sent as it is.
+        shown = strip_controls_value({"label": found.label, "lines": list(found.lines)})
+        return {"next": {**shown, "values": dict(found.values)}}
+
+    @app.post("/api/queue/decide-next")
+    def decide_next(body: DecideForNextTime, request: Request) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+        choices = [item.value() for item in body.items]
+        with database() as conn:
+            member = member_of(conn, request)
+            root = services.trace_root
+            return _outcome(
+                queue_of().decide_for_next_time(conn, member, root, choices, body.values)
+            )
 
     @app.post("/api/queue/reject")
     def reject_queue(body: RejectQueue, request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]

@@ -130,6 +130,8 @@ export type QueueItem = {
   confidence: number | null;
 };
 export type Queue = { items: QueueItem[]; choices: string[]; first: { group: string; note: string }[] };
+/** A second change that would go with a choice. All of it is shown before anyone decides. */
+export type NextTime = { label: string; lines: [string, string][]; values: Record<string, string> };
 export type Outcome = { status: string; message: string; changes: number; proposal?: string | null };
 export type Answer = {
   run_id: string;

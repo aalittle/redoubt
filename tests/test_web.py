@@ -456,6 +456,7 @@ def test_a_viewer_can_look_but_change_nothing(world: World, owner: Browser) -> N
         ("/api/queue/refresh", {}),
         ("/api/queue/decide", {"items": [item]}),
         ("/api/queue/correct", {"items": [item]}),
+        ("/api/queue/decide-next", {"items": [item], "values": {}}),
         ("/api/queue/reject", {"ids": [txn]}),
         ("/api/forms/category", {"values": {"names": "X"}}),
         ("/api/import", IMPORT),
@@ -995,6 +996,41 @@ def test_the_queue_names_each_rows_store_and_a_decision_changes_only_its_rows(
     # The one left is still in the same group, though the rest of its store is done.
     left = [i for i in owner.http.get("/api/queue").json()["items"] if i["id"] == off]
     assert [i["group"] for i in left] == ["BRIGHT BASKET"]
+
+
+def test_a_store_and_its_rule_are_one_approval(world: World, owner: Browser) -> None:
+    owner.post(f"/api/proposals/{add_category(world, owner, 'Groceries, Odd')}/approve")
+    queue = owner.http.get("/api/queue").json()
+    fresh = [i for i in queue["items"] if i["label"].startswith("FRESH")]
+    items = [{"id": i["id"], "current": None, "choice": "Groceries"} for i in fresh]
+    log, rules = "select count(*) from write_log", "select count(*) from rule"
+    before = world.value(log)
+
+    shown = owner.post("/api/queue/next", {"items": items}).json()["next"]
+    lines = dict(shown["lines"])
+    assert lines["Rule"] == "A description that starts with FRESH MART: Groceries"
+    assert lines["Of these rows"] == "it matches 2 of 2"
+    assert lines["Matches today"] == "2 transactions, 2 without a category"
+    assert world.value(log) == before and world.value("select count(*) from proposal") == 1
+
+    # Another rule than the one shown is refused, and then nothing at all is done.
+    other = {**shown["values"], "pattern": "FRESH"}
+    reply = owner.post("/api/queue/decide-next", {"items": items, "values": other})
+    assert reply.status_code == 400 and "changed since" in reply.json()["error"]
+    assert world.value(log) == before and world.value(rules) == 0
+
+    body = {"items": items, "values": shown["values"]}
+    reply = owner.post("/api/queue/decide-next", body).json()
+    assert reply["status"] == "done" and reply["changes"] == 3
+    assert world.value("select count(*) from txn where category_id is not null") == 2
+    assert world.value(rules) == 1
+    kinds = world.conn.execute(
+        "select kind, status from proposal order by created_at desc limit 1"
+    ).fetchall()
+    assert kinds == [("set_category_and_add_rule", "applied")]  # and no second one waits
+    # Now there is nothing more to add for these.
+    seen = [{**i, "current": "Groceries"} for i in items]
+    assert owner.post("/api/queue/next", {"items": seen}).json()["next"] is None
 
 
 def test_a_correction_is_one_choice_about_rows_that_are_the_same_now(

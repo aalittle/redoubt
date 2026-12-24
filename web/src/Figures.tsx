@@ -538,7 +538,7 @@ function Decisions({
             setOff={setOff}
             options={queue.choices}
             disabled={busy || !owner}
-            onSave={(items, choice) => change(() => save(items, choice, pack.wording.item))}
+            onSave={(items, choice, also) => change(() => save(items, choice, pack.wording.item, also))}
             onReject={(ids) => change(() => reject(ids))}
           />
         ))}

@@ -20,7 +20,14 @@ from household_finance.importer import normalize
 from household_finance.stores import group_stores, store_name
 from household_finance.unusual import DOUBLE, Flagged
 from redoubt.agents import MemoryType
-from redoubt.approvals import ApplyContext, ApplyError, Change, NotNow, ProposalKind
+from redoubt.approvals import (
+    ApplyContext,
+    ApplyError,
+    Change,
+    NotNow,
+    ProposalKind,
+    together,
+)
 from redoubt.memory import memory_kind
 
 Connection = psycopg.Connection[TupleRow]
@@ -719,6 +726,12 @@ MEMORY_TYPES = (
     MemoryType("decision", retention_days=180),  # "Treat the Costco annual fee as expected."
 )
 
+_ADD_RULE = ProposalKind("add_rule", AddRule, "household", apply_add_rule, describe_add_rule)
+_SET_CATEGORY = ProposalKind(
+    "set_category", SetCategory, "household", apply_set_category, describe_set_category
+)
+FILE_WITH_RULE = "set_category_and_add_rule"
+
 KINDS: dict[str, ProposalKind[Any]] = {
     kind.name: kind
     for kind in (
@@ -744,16 +757,15 @@ KINDS: dict[str, ProposalKind[Any]] = {
             apply_set_purchase_totals,
             describe_set_purchase_totals,
         ),
-        ProposalKind("add_rule", AddRule, "household", apply_add_rule, describe_add_rule),
+        _ADD_RULE,
         ProposalKind(
             "remove_rule", RemoveRule, "household", apply_remove_rule, describe_remove_rule
         ),
         ProposalKind(
             "expect_charge", ExpectCharge, "household", apply_expect_charge, describe_expect_charge
         ),
-        ProposalKind(
-            "set_category", SetCategory, "household", apply_set_category, describe_set_category
-        ),
+        _SET_CATEGORY,
+        together(FILE_WITH_RULE, (_SET_CATEGORY, _ADD_RULE)),
         memory_kind(MEMORY_TYPES),
     )
 }

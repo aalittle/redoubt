@@ -5,7 +5,14 @@ import type { Queue, QueueItem } from "./api";
 
 export type Group = { name: string; items: QueueItem[] };
 type Choice = { id: string; current: string | null; choice: string };
-export type Send = { path: "/api/queue/decide" | "/api/queue/correct"; items: Choice[] };
+export type Send = {
+  path: "/api/queue/decide" | "/api/queue/correct" | "/api/queue/decide-next";
+  items: Choice[];
+  values?: Record<string, string>;
+};
+/** What goes with a choice for next time: what was shown and ticked, "no" when it was unticked, or
+ * null when there was nothing to show. */
+export type Also = Record<string, string> | "no" | null;
 
 export function grouped(items: QueueItem[]): Group[] {
   const groups = new Map<string, Group>();
@@ -61,12 +68,13 @@ export function about(group: Group): string {
 }
 
 /** What a choice sends: these rows and no others. One that differs from what was suggested is made
- * by hand, and the server then also proposes a rule. */
-export function toSend(items: QueueItem[], choice: string): Send {
-  return {
-    path: choice === agreed(items) ? "/api/queue/decide" : "/api/queue/correct",
-    items: items.map((item) => ({ id: item.id, current: item.current, choice })),
-  };
+ * by hand. What was shown for next time then goes with it, in the same approval. If nothing was
+ * shown, the server may still propose something, and that waits for an approval of its own. */
+export function toSend(items: QueueItem[], choice: string, also: Also = null): Send {
+  const send = items.map((item) => ({ id: item.id, current: item.current, choice }));
+  if (choice === agreed(items) || also === "no") return { path: "/api/queue/decide", items: send };
+  if (also === null) return { path: "/api/queue/correct", items: send };
+  return { path: "/api/queue/decide-next", items: send, values: also };
 }
 
 /** What the button for all groups approves. It leaves out unticked rows too. */
