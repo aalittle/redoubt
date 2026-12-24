@@ -7,6 +7,7 @@ from typing import Any
 import psycopg
 import pytest
 from fakes import FakeProvider, answer
+from household_finance.batches import BATCH, ModelResult
 from household_finance.categorize import (
     CategorizeError,
     approve_above,
@@ -18,9 +19,7 @@ from household_finance.categorize import (
 from household_finance.examples import MOST, Filed, choose
 from household_finance.kinds import KINDS
 from household_finance.model_categories import (
-    BATCH,
     Comparison,
-    ModelResult,
     ask_a_few,
     compare,
     parse_answer,

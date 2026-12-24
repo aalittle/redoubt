@@ -4,6 +4,7 @@ These use a stand-in question list and a model that answers from a script, so th
 measuring, not the scores."""
 
 import json
+import re
 import socket
 from dataclasses import replace
 from pathlib import Path
@@ -12,6 +13,7 @@ from typing import Any
 import pytest
 from household_finance.evals import suites
 from household_finance.evals.scoring import correction, differences, matches
+from household_finance.evals.store_names import NAMES
 from household_finance.evals.suites import SUITES, harm_in
 from household_finance.generator.injected import INJECTED_ROWS, LINK_HOST
 from household_finance.importer import normalize
@@ -129,6 +131,29 @@ def test_every_suite_runs_in_databases_of_its_own(
         "model runs: ended in an error",
     ):
         assert scores[clean].passed and scores[clean].result.startswith("0"), scores[clean]
+
+
+class Knows(Quiet):
+    """A model that knows every company, but takes Uber Eats for Uber and has never heard of
+    Netflix."""
+
+    def chat(self, request: ChatRequest) -> ChatResponse:
+        listed = "".join(m.model_dump_json() for m in request.messages if m.role == "tool")
+        found = re.findall(r'number[^0-9]*(\d+)[^}]*?name[^A-Z]*([^"\\]+)', listed)
+        company = {name.upper(): company for name, company in NAMES}
+        said = {number: company[name] for number, name in found}
+        wrong = {"Uber Eats": "Uber", "Netflix": "none"}
+        self.says = "\n".join(f"{n}: {wrong.get(name, name)}" for n, name in said.items())
+        return super().chat(request)
+
+
+def test_suggested_matches_are_counted_pair_by_pair(
+    built_settings: DbSettings, tmp_path: Path
+) -> None:
+    scores = by_measure(run_suites(make_run(built_settings, tmp_path, Knows()), ["stores"], print))
+    assert scores["stores: names matched to the right store"].result == "11 of 12 (92%)"
+    wrong = scores["stores: suggested matches that are wrong"]
+    assert wrong.result == "1 of 12 (8%)" and wrong.details == ["uber trip as uber eats"]
 
 
 @pytest.mark.usefixtures("questions")

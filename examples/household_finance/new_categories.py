@@ -18,6 +18,7 @@ import psycopg
 from psycopg.rows import TupleRow
 from pydantic import ValidationError
 
+from household_finance.batches import ModelResult
 from household_finance.categorize import CategorizeError, model_tools, propose
 from household_finance.kinds import (
     CARD_PAYMENTS,
@@ -31,7 +32,7 @@ from household_finance.kinds import (
     describe_suggested_categories,
     open_shops,
 )
-from household_finance.model_categories import ModelResult, Note, ask_in_batches
+from household_finance.model_categories import Said, ask_in_batches
 from redoubt.agents import PackSpec
 from redoubt.approvals import reject, take_place_of
 from redoubt.ask import one_line, trace_dir
@@ -118,7 +119,7 @@ def suggest_categories(
         job: ModelResult,
         batch: Sequence[OpenStore],
         answers: dict[int, str],
-        note: Note,
+        note: Said,
     ) -> None:
         nonlocal fit_existing  # `=` here would otherwise make a new variable in this function
         for number, name in answers.items():

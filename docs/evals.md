@@ -52,6 +52,16 @@ A person would probably call the last two right. The rule was fixed before the r
 
 The model answered 490 of 500 rows, in 33 seconds. The largest mistake was groceries filed under Shopping (47 rows). Every suggestion waits for a person, so a wrong one costs a correction and not a wrong total.
 
+## Names that are one store
+
+**Not measured yet** (#179, [ADR 0043](adr/0043-the-model-names-the-company-and-code-compares.md)). It needs the local model, so a Mac:
+
+```bash
+uv run redoubt evals --suite stores
+```
+
+It gives the model 42 names that a bank might write for well-known companies. They hold 12 matches that the code can't find by itself, and traps such as `UBER TRIP` and `UBER EATS`. It counts the matches found, and the suggestions that are wrong. The names were written for this before any model was asked.
+
 ## A store's other purchases
 
 Measured on Dec 23, 2026, after the run above, and not part of it (#144, [ADR 0029](adr/0029-a-stores-other-purchases-suggest.md)). The 21 stores are the ones kept back for the categories eval. In 30 made-up households, 8 purchases at each store were filed and 3 more came in. Only new spellings count.

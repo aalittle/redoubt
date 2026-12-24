@@ -359,6 +359,16 @@ create table flag_dismissal (                  -- "mark expected, stop flagging"
 );
 create unique index flag_dismissed_once on flag_dismissal (flag, norm_description, amount_band_cents);
 
+create table store_match (                     -- two names a person said are one store (ADR 0042)
+  id           serial primary key,
+  name         text not null,
+  store        text not null check (store <> name),   -- what both are called
+  names        text[] not null,                -- every way the two were written when it was approved
+  proposal_id  uuid,
+  created_at   timestamptz not null default now(),
+  removed_at   timestamptz                     -- taken back
+);
+
 -- Read-only surface for generated SQL. Only these are visible to redoubt_ask.
 create schema ask;
 create view ask.transactions as
@@ -391,6 +401,8 @@ create view ask.expected_charges as           -- what Home must not flag (ADR 00
          (lower(amount_band_cents) / 100.0)::numeric(12,2) as low,
          ((upper(amount_band_cents) - 1) / 100.0)::numeric(12,2) as high
   from flag_dismissal;
+create view ask.store_matches as              -- the matches in use, so that answers count them
+  select id, store, names from store_match where removed_at is null;
 ```
 
 `spend` counts a transfer with no other side (money sent to an account nobody imported) as spending, because the money left the household. Money paid into a savings account counts as nothing (#122): it is nearly always the bank's interest, which banks name in many ways, so the account decides and not the words. The cost is that a refund paid into savings is not counted. Interest paid into another kind of account still looks like a refund until it is given the `Income` category.
@@ -548,6 +560,10 @@ When the agent has a `Reader`, `redoubt ask` reads the question in code and no m
 The finance reading's fields: `kind`, `measure`, `categories`, `merchants`, `accounts`, `months`, `status`, `excluded_categories`, `excluded_merchants`, `min_amount`, `n`, `group_by`. The SQL builder (`build_sql`) takes the reading and the vocabulary only. Merchants are filtered and grouped by the merchant key, computed in SQL (`MERCHANT_SQL`: " REFUND" and a trailing store number dropped, trimmed, lowercased), so every store of a chain counts, including ones the vocabulary never listed. A question names a merchant by its full key, a pack alias, or a short name: the key's first word of 4+ letters, used only when that word is not a common English or question word (`COMMON_WORDS`) and no other merchant shares it, so "this year" never picks a store called "This ..." (#73). A category is found by its name in the singular or plural, with "and" or "&", or by a word the pack has for it (`CATEGORY_WORDS`). Names can't share words: the longest wins, so "gas and electricity" is not also `Gas`, and a comma never joins two words of one name. The words of a name of several words are then hidden from the later steps, so a category called `Tax refund` doesn't turn the question into one about refunds; a name of one word stays, so "net income" is still declined. `Other` counts only where nothing it could describe follows it. Three things are declined because answering would give a wrong total that looks right: a list with a word that is no known name ("groceries and books"), two categories side by side ("pet insurance" with `Pets` and `Insurance`), and "not" before a name. A list after "excluding" is left out whole, and declined if it is unclear where it ends (#88). Store names are never hidden, because a bank writes `TRANSFER TO SAVINGS` as one. "This year", "so far" and "year to date" run through the current month; "last N months" stops at the last full month. Rows with no category stay in a full list of categories as their own group, or the list would not add up. A ranking (`top_n`, `largest_group`) leaves them out, and the `group_by` line says so (#122). The vocabulary is read once when the pack is built; if the description list comes back cut short by query isolation's row limit, it is not used, merchants can't be read, and merchant questions decline. The reading's SQL runs through the same `run_generated_sql` as model SQL, as `redoubt_ask`.
 
 **One store, many spellings** (`stores.py`). A bank writes one store in many ways, so the pack groups them each time it reads the names. It removes what a card reader adds in front, branch and order numbers, and spaces. Then it joins two names when they have the same letters, when one is the other cut off inside a word, or when what follows a name also follows another store's name (a town). Anything else stays apart: "Uber" and "Uber Eats" are two stores. The reading shows how many spellings a name covers and which similar names it does not count.
+
+What the letters can't show, a person can say (`store_matches.py`, [ADR 0042](adr/0042-a-person-says-two-names-are-one-store.md)). A `match_stores` proposal names two stores, and which name both go by. Once approved, `group_stores` joins them for answers, Home, the review queue and suggestions. No transaction changes. `unmatch_stores`, from the Agent screen or `redoubt store unmatch`, takes it back. A `prefix` or `contains` rule that matches the store's name also reaches the names matched to it. If the matches can't be read, questions decline, because a total would be too low.
+
+`redoubt store suggest` finds some of them (`suggest_matches.py`, [ADR 0043](adr/0043-the-model-names-the-company-and-code-compares.md)). An agent with no tools, `store_matcher`, gives the company behind each name, ten names to a batch. Code compares the answers, and each pair is a `match_stores` proposal, at most 20 in a run. What the model wrote is not in the proposal. Batches, their traces and when to stop are shared with the category jobs (`batches.py`).
 
 ## 3. Agent loop contract
 

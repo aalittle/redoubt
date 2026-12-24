@@ -19,6 +19,8 @@ from household_finance.kinds import KINDS, MEMORY_TYPES
 from household_finance.model_categories import categorizer
 from household_finance.reading import FinanceReader, SetAside, Vocabulary
 from household_finance.screens import SURFACE
+from household_finance.stores import Same
+from household_finance.suggest_matches import store_matcher
 from household_finance.year import YearScreen
 from redoubt.agents import AgentSpec, PackSpec, RoutingPolicy
 from redoubt.db.settings import DbSettings, load_settings
@@ -127,6 +129,14 @@ def _set_aside(text: str) -> SetAside:
     return SetAside(month, description, category, account, status, Decimal(amount))
 
 
+MATCHES = "select json_build_array(store, names)::text from ask.store_matches order by id"
+
+
+def _same(text: str) -> Same:
+    store, names = json.loads(text)
+    return Same(store, names)
+
+
 def describe_tool(categories: Sequence[str], accounts: Sequence[str]) -> str:
     """The tool description, with the names the model must spell exactly. Empty lists are left
     out rather than shown empty, which would tell the model no categories exist."""
@@ -219,6 +229,7 @@ def build_pack(
     categories: list[str] = []
     accounts: list[str] = []
     descriptions: list[str] = []
+    same: list[Same] = []
     left_out: list[str] | None = None  # unknown until read: an answer must not hide it
     set_aside: list[SetAside] | None = None  # the same
     unavailable: str | None = None
@@ -230,6 +241,8 @@ def build_pack(
         descriptions = _names(
             settings, "select distinct description from ask.transactions order by 1"
         )
+        # Before what is left out, so that a failure here leaves that unknown: no total is given.
+        same = [_same(text) for text in _names(settings, MATCHES)]
         left_out = _names(
             settings, "select name from ask.categories where not in_totals order by 1"
         )
@@ -244,7 +257,7 @@ def build_pack(
     def run_sql(sql: str) -> QueryResult:
         return run_generated_sql(ReadLogin(settings, READ_ROLE), READ_ROLE, sql)
 
-    vocab = Vocabulary.from_names(descriptions, categories, accounts, left_out, set_aside)
+    vocab = Vocabulary.from_names(descriptions, categories, accounts, left_out, set_aside, same)
     reader = FinanceReader(vocab, today(), make_reading_runner(run_sql), unavailable)
     rows = make_rows_runner(run_sql)
     screens = (HomeScreen(reader, today(), rows), YearScreen(reader, today(), rows))
@@ -258,7 +271,7 @@ def build_pack(
         ],
         proposal_kinds=tuple(KINDS.values()),
         surface=replace(SURFACE, screens=screens),
-        agents=[spend_analyst(today(), reader), note_taker(), categorizer()],
+        agents=[spend_analyst(today(), reader), note_taker(), categorizer(), store_matcher()],
         memory_types=MEMORY_TYPES,
     )
 

@@ -61,4 +61,6 @@ Start with the PRD, then the architecture, then the technical design.
 | [0039](adr/0039-the-page-asks-the-local-model.md) | The page asks the local model, a few stores at a time (proposed) |
 | [0040](adr/0040-show-the-model-how-the-household-files.md) | The model is shown how the household files (proposed) |
 | [0041](adr/0041-measure-a-model-from-a-local-server.md) | Another local model can be measured through a server on this computer (proposed) |
+| [0042](adr/0042-a-person-says-two-names-are-one-store.md) | A person can say that two names are one store, and take it back (proposed) |
+| [0043](adr/0043-the-model-names-the-company-and-code-compares.md) | The model names the company behind a store name, and code finds the matches (proposed) |
 | [0044](adr/0044-explaining-a-month-is-subtraction.md) | Explaining a month is subtraction, and says what differed (proposed) |

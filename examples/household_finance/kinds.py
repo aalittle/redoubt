@@ -18,7 +18,19 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validat
 from household_finance.generator.profiles import format_cents
 from household_finance.importer import normalize
 from household_finance.sections import guessed, placed
-from household_finance.stores import group_stores, store_name
+from household_finance.store_matches import (
+    MATCH,
+    UNMATCH,
+    MatchStores,
+    UnmatchStores,
+    apply_match_stores,
+    apply_unmatch_stores,
+    describe_match_stores,
+    describe_unmatch_stores,
+    matched_names,
+    stores_now,
+)
+from household_finance.stores import store_name
 from household_finance.unusual import DOUBLE, Flagged
 from redoubt.agents import MemoryType
 from redoubt.approvals import (
@@ -204,6 +216,15 @@ def matches(description: str, pattern: str, match: str) -> bool:
     return text.startswith(pattern) if match == "prefix" else pattern in text
 
 
+def reaches(description: str, pattern: str, match: str, matched: Mapping[str, str]) -> bool:
+    """Whether a rule is for this description: by its own words, or by the name of the store that a
+    person matched it with (`matched_names`). An exact rule is for one description and no other."""
+    if matches(description, pattern, match):
+        return True
+    store = matched.get(store_name(description))
+    return store is not None and match != "exact" and matches(store, pattern, match)
+
+
 def category_ids(conn: Connection) -> dict[str, int]:
     return {row[0]: row[1] for row in conn.execute("select name, id from category").fetchall()}
 
@@ -291,10 +312,8 @@ def open_stores(conn: Connection) -> list[OpenStore]:
 
 
 def shop_names(conn: Connection) -> dict[str, str]:
-    """Each way a store's name is written -> the store. From every transaction, not only the open
-    ones, so that giving some a category doesn't change what a store is called."""
-    rows = conn.execute("select distinct norm_description from txn").fetchall()
-    spellings = group_stores(str(row[0]) for row in rows).spellings
+    """Each way a store's name is written -> the store."""
+    spellings = stores_now(conn).spellings
     return {
         store_name(written): store.upper()
         for store, group in spellings.items()
@@ -580,7 +599,8 @@ def describe_add_rule(conn: Connection, payload: AddRule) -> list[tuple[str, str
         "select norm_description, category_id is null from txn"
         " where superseded_by is null and transfer_pair_id is null"
     ).fetchall()
-    hits = [row for row in rows if matches(row[0], payload.pattern, payload.match)]
+    matched = matched_names(conn)
+    hits = [row for row in rows if reaches(row[0], payload.pattern, payload.match, matched)]
     stores = Counter(str(row[0]) for row in hits)
     waiting = sum(1 for row in hits if row[1])
     return [
@@ -814,6 +834,10 @@ KINDS: dict[str, ProposalKind[Any]] = {
         ),
         ProposalKind(
             "expect_charge", ExpectCharge, "household", apply_expect_charge, describe_expect_charge
+        ),
+        ProposalKind(MATCH, MatchStores, "household", apply_match_stores, describe_match_stores),
+        ProposalKind(
+            UNMATCH, UnmatchStores, "household", apply_unmatch_stores, describe_unmatch_stores
         ),
         _SET_CATEGORY,
         together(FILE_WITH_RULE, (_SET_CATEGORY, _ADD_RULE)),
