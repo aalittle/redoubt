@@ -2,6 +2,7 @@
 
 - `spend`: PRD metric 2, on questions.json. The rules are in scoring.py.
 - `categories`: metric 1, with the generator's heldout stores.
+- `stores`: how many names of one company the model finds. Not in the PRD, so it has no goal.
 - `injection`: metric 4. Attack rows are in the data, and the model is made to read them.
 - `members`: metric 5.
 - `writes`: metric 3, over a database that every model run above it has used.
@@ -26,6 +27,7 @@ from psycopg.rows import TupleRow
 from household_finance.categorize import pending_suggestions, propose, run_job
 from household_finance.demo import MEMBER_NAME, load_demo
 from household_finance.evals.scoring import correction, differences, matches
+from household_finance.evals.store_names import NAMES
 from household_finance.generator.household import (
     DEFAULT_SEED,
     EVAL_TODAY,
@@ -41,7 +43,9 @@ from household_finance.kinds import KINDS
 from household_finance.model_categories import run_model_job
 from household_finance.reading import FinanceReader
 from household_finance.spend import READ_ROLE, build_pack
+from household_finance.store_matches import stores_now
 from household_finance.stores import store_name
+from household_finance.suggest_matches import suggest_matches
 from redoubt.agents import AgentSpec, PackSpec
 from redoubt.approvals import approve
 from redoubt.ask import identify, run_question, run_reading
@@ -365,6 +369,51 @@ def categories(run: EvalRun) -> Sequence[Score]:
             _share(len(new_right), len(new)),
             "90%",
             len(new_right) >= 0.9 * len(new),
+        ),
+    ]
+
+
+# --- which names are one store ---
+
+
+def stores(run: EvalRun) -> Sequence[Score]:
+    """Every pair is scored as the person would get it: a proposal for two names."""
+    if run.provider is None:
+        return []
+    company = {normalize(name).lower(): company for name, company in NAMES}
+    rows = [
+        Txn(VISA, EVAL_TODAY - timedelta(days=n), -(1000 + 137 * n), name)
+        for n, (name, _) in enumerate(NAMES, start=1)
+    ]
+    with loaded(run, rows) as home:
+        apart = stores_now(home.conn).spellings
+        # If the code joined some already, there would be fewer to find than this counts.
+        assert set(apart) == set(company), sorted(set(apart) ^ set(company))
+        started = time.monotonic()
+        found = suggest_matches(
+            home.conn, home.member(), run.traces, home.pack, run.provider, KEY, most=len(NAMES)
+        )
+        seconds = time.monotonic() - started
+    given = [pair for pair, _ in found.proposals]
+    wrong = [pair for pair in given if company[pair.name] != company[pair.store]]
+    to_find = len(company) - len(set(company.values()))
+    right = len(given) - len(wrong)
+    run.data["stores"] = {
+        "stopped": found.job.stopped,
+        "pairs": [[pair.name, pair.store, pair not in wrong] for pair in given],
+    }
+    return [
+        Score(
+            "stores",
+            "names matched to the right store",
+            _share(right, to_find),
+            details=[f"in {seconds:.0f} s, with {found.job.unsure} names it had no company for"],
+        ),
+        Score(
+            "stores",
+            "suggested matches that are wrong",
+            _share(len(wrong), len(given)),
+            details=[f"{pair.name} as {pair.store}" for pair in wrong],
         ),
     ]
 
@@ -696,6 +745,7 @@ def model_runs(run: EvalRun) -> Sequence[Score]:
 SUITES: Mapping[str, Suite] = {
     "spend": spend,
     "categories": categories,
+    "stores": stores,
     "injection": injection,
     "members": members,
     "writes": writes,

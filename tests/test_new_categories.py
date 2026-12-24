@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 import pytest
 from fakes import FakeProvider, answer
 from household_finance import new_categories
+from household_finance.batches import BATCH
 from household_finance.categorize import CategorizeError, pending_suggestions, propose, run_job
 from household_finance.kinds import (
     KINDS,
@@ -14,7 +15,6 @@ from household_finance.kinds import (
     describe_suggested_categories,
     open_shops,
 )
-from household_finance.model_categories import BATCH
 from household_finance.new_categories import (
     STARTER,
     Suggested,
