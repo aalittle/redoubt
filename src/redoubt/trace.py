@@ -75,8 +75,9 @@ class RunStart(_Event):
     harness_version: str
     eval_mode: bool
     # A job, such as an import, is started by a button or a command. `user_input` then says what it
-    # is, and is not something to ask again. The default is what older traces mean.
-    kind: Literal["question", "job"] = "question"
+    # is, and is not something to ask again. A screen asks its own fixed questions each time it is
+    # opened. The default is what older traces mean.
+    kind: Literal["question", "job", "screen"] = "question"
     corrects: UUID | None = None  # the run this one asks again, with something put right
 
 
@@ -219,6 +220,7 @@ class ReadingEvent(_Event):
     corrections: dict[str, str]
     sql: str | None
     missing: list[str]
+    call_id: str | None = None  # of the query that ran it, where a run has several readings
 
 
 class Notice(_Event):

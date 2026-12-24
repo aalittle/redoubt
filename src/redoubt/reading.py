@@ -20,8 +20,9 @@ from typing import Literal, Protocol
 from redoubt.tools import ToolResult
 
 # Where a field's value came from. "default" matters most: the person should know the reader
-# assumed it, because nothing in the question said so.
-Source = Literal["question", "default", "correction"]
+# assumed it, because nothing in the question said so. "fixed" is a screen's own question: nobody
+# typed it, so nothing was read or assumed.
+Source = Literal["question", "default", "correction", "fixed"]
 
 
 class CorrectionError(ValueError):

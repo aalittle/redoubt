@@ -4,6 +4,7 @@ import argparse
 import sys
 import threading
 import time
+from collections.abc import Sequence
 from pathlib import Path
 
 import psycopg
@@ -17,7 +18,7 @@ from redoubt.db.settings import DbSettings, SettingsError, load_settings
 from redoubt.memory import MemorySetup, erase_expired, memory_setup
 from redoubt.reading import Reader
 from redoubt.signing import load_or_create_key
-from redoubt.surface import PackSurface
+from redoubt.surface import PackSurface, Screen
 
 HOST = "127.0.0.1"  # not a setting, on purpose
 DEFAULT_PORT = 8321
@@ -87,6 +88,15 @@ def run(args: argparse.Namespace) -> int:
             raise RegistryError(f"agent {agent.name} has no reader")
         return agent, agent.reader
 
+    def screens() -> tuple[str, Sequence[Screen]]:
+        """Asked for again each time: the pack reads the names in the data when it is built."""
+        for pack in packs:
+            if pack.build is not None:
+                spec = pack.build()
+                if spec.surface is not None:
+                    return spec.name, spec.surface.screens
+        return "", ()
+
     static = load_static(STATIC) if STATIC.is_dir() else {}
     if "/" not in static:
         print("The screens are not built yet. Run: uv run python web/build.py", file=sys.stderr)
@@ -102,6 +112,7 @@ def run(args: argparse.Namespace) -> int:
             port=args.port,
             static=static,
             memory=memory,
+            screens=screens,
         )
     )
     _erase_every_hour(settings)

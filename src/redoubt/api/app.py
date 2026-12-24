@@ -10,7 +10,7 @@ import base64
 import binascii
 import threading
 from collections import Counter
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime
@@ -57,9 +57,10 @@ from redoubt.injection import strip_controls, strip_controls_value
 from redoubt.members import Member, list_members
 from redoubt.memory import MAX_TEXT, Entry, MemberMemory, MemorySetup, MemoryUnavailable
 from redoubt.reading import Reader
+from redoubt.screens import open_screen
 from redoubt.sessions import SessionError
 from redoubt.signing import derive_key
-from redoubt.surface import PackSurface, QueueChoice, SurfaceError
+from redoubt.surface import PackSurface, QueueChoice, Screen, SurfaceError
 from redoubt.trace import (
     Blocked,
     ErrorEvent,
@@ -88,6 +89,8 @@ class Services:
     port: int
     static: Mapping[str, StaticFile]
     memory: MemorySetup = field(default_factory=MemorySetup)
+    # The pack's name and its screens. Built each time one is opened, for the same reason.
+    screens: Callable[[], tuple[str, Sequence[Screen]]] = lambda: ("", ())
 
 
 def _storable(text: str) -> str:
@@ -355,9 +358,24 @@ def create_app(services: Services) -> Guard:
                     "title": importer.title,
                     "fields": [asdict(f) for f in importer.fields(conn)],
                 },
+                "screens": [{"name": s.name, "title": s.title} for s in surface.screens],
                 "wording": asdict(surface.wording),
             }
         return strip_controls_value(result)
+
+    @app.get("/api/screens/{name}")
+    def screen(name: str, request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        with database() as conn:
+            member = member_of(conn, request)
+            try:
+                caller = identify(conn, member, "web")
+            except SessionError as error:
+                raise HTTPException(503, str(error)) from None
+        pack, screens = services.screens()
+        found = next((s for s in screens if s.name == name), None)
+        if found is None:
+            raise HTTPException(404, "no such screen")
+        return strip_controls_value(open_screen(found, pack, services.trace_root, caller=caller))
 
     def queue_of() -> Any:
         if surface.queue is None:

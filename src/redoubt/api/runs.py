@@ -64,6 +64,8 @@ def list_runs(root: Path, member: Member) -> list[dict[str, Any]]:
         if not events or not isinstance(events[0], RunStart) or not may_see(events[0], member):
             continue
         start, last = events[0], events[-1]
+        if start.kind == "screen":  # opened many times a day, and shown by the screen itself
+            continue
         if counts[start.kind] == LISTED:
             continue
         counts[start.kind] += 1

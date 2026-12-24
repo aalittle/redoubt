@@ -16,6 +16,7 @@ from household_finance.generator.household import DEFAULT_SEED, EVAL_TODAY, buil
 from household_finance.reading import (
     FIELD_HELP,
     FinanceReader,
+    FinanceReading,
     Vocabulary,
     build_sql,
 )
@@ -337,6 +338,32 @@ def test_the_reader_answers_on_the_demo_household_as_the_read_role(
     # The runner goes through query isolation: a write is refused, as for model SQL.
     with pytest.raises(ToolError):
         agent.reader.run("DELETE FROM ask.transactions")
+
+
+def test_a_stated_reading_is_shown_and_answered_as_the_same_question_is(
+    built_settings: DbSettings,
+) -> None:
+    with built_settings.connect(APP_ROLE) as conn:
+        load_demo(conn, build_clean(DEFAULT_SEED, EVAL_TODAY))
+    reader = build_pack(built_settings, today=lambda: EVAL_TODAY).agents[0].reader
+    assert isinstance(reader, FinanceReader)
+    october = ["2026-10"]
+    for question, stated in (
+        ("How much on groceries in October?", FinanceReading("total", categories=["Groceries"])),
+        ("Spending by category in October", FinanceReading("per_group", group_by="category")),
+        ("How many purchases in October?", FinanceReading("count")),
+        ("How much in refunds in October?", FinanceReading("total", "refunds")),
+    ):
+        asked = reader.read(question, {})
+        fixed = reader.stated(replace(stated, months=october))
+        assert asked.sql is not None and asked.sql == fixed.sql, question
+        assert {f.source for f in fixed.fields} == {"fixed"}
+        assert reader.run(fixed.sql).table == reader.run(asked.sql).table
+
+
+def test_a_stated_reading_with_something_missing_is_not_run() -> None:
+    fixed = reader().stated(FinanceReading("average_period"))
+    assert fixed.sql is None and "needs the months" in " ".join(fixed.missing)
 
 
 def test_words_the_reading_cannot_express_block_it_until_the_person_confirms() -> None:

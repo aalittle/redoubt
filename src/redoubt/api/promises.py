@@ -68,8 +68,9 @@ def report(
             if not isinstance(events[-1], RunEnd):  # still going, or its end was lost
                 not_checked += 1
             route = _route(events)
-            # The promise is about questions. A job counts only if it used a model, or can't say.
-            beside_the_point = start.kind == "job" and route in ("rules", "none")
+            # The promise is about questions that people ask. A job, or a screen that was opened,
+            # counts only if it used a model, or can't say.
+            beside_the_point = start.kind != "question" and route in ("rules", "none")
             if events[-1].ts >= since and not beside_the_point:  # it may have begun before midnight
                 routes[route] += 1
         for event in events:

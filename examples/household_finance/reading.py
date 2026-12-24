@@ -1309,6 +1309,15 @@ class FinanceReader:
             read_question(question, self.vocab, self.today), corrections, self.vocab
         )
 
+    def stated(self, reading: FinanceReading) -> Reading:
+        """A reading that a screen states in full, with no question to read. Every field is shown,
+        as for a question, and the same code builds the SQL."""
+        if self.unavailable is not None:
+            raise ReadingUnavailable(self.unavailable)
+        whole = replace(reading, sources={name: "fixed" for name in FIELD_HELP})
+        sql, missing = build_sql(whole, self.vocab)
+        return Reading(fields=show_fields(whole, self.vocab), sql=sql, missing=tuple(missing))
+
     def read(self, question: str, corrections: Mapping[str, str]) -> Reading:
         # Without the names, "found no category, merchant or account" would blame the question.
         if self.unavailable is not None:
