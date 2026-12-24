@@ -156,6 +156,19 @@ def test_grouping_by_merchant_groups_store_numbers_together() -> None:
     assert "LIMIT 2" in reading.sql
 
 
+def test_a_ranking_of_categories_leaves_out_rows_with_none_and_says_so() -> None:
+    for question in ("top 3 categories this year", "which category did I spend the most on?"):
+        reading = read(question)
+        assert reading.sql is not None and "category IS NOT NULL" in reading.sql, question
+        assert shown(reading)["group_by"] == "category (rows with no category are not ranked)"
+    # A full list keeps them, or it would not add up to the total.
+    every = read("spending by category this year")
+    assert every.sql is not None and "IS NOT NULL" not in every.sql
+    assert shown(every)["group_by"] == "category"
+    merchants = read("top 3 merchants this year")
+    assert merchants.sql is not None and "category IS NOT NULL" not in merchants.sql
+
+
 # ---- what reaches the SQL -----------------------------------------------------------------------
 
 

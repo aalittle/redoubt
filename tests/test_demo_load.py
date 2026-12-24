@@ -80,17 +80,48 @@ def test_spend_follows_the_rule_for_each_kind_of_row(loaded: DbSettings) -> None
     for description, category, amount, spend, is_transfer in rows:
         if is_transfer or category == "Income":
             assert spend == 0, description
+        elif description == "INTEREST PAID":
+            assert (amount > 0, spend) == (True, 0)  # not a refund (#122)
         else:
             assert spend == -amount, description
     by_kind = {
         "purchase": [r for r in rows if r[0].startswith("BRIGHT BASKET")],
         "refund": [r for r in rows if r[0].startswith("REFUND")],
         "one-sided transfer": [r for r in rows if r[0] == "TRANSFER TO EXT ACCOUNT"],
+        "interest": [r for r in rows if r[0] == "INTEREST PAID"],
     }
+    assert by_kind["interest"]
     assert all(r[3] > 0 for r in by_kind["purchase"]) and by_kind["purchase"]
     assert all(r[3] < 0 for r in by_kind["refund"]) and by_kind["refund"]
     # Money that left for an account nobody imported is spending, not a transfer.
     assert all(r[3] == Decimal("400.00") for r in by_kind["one-sided transfer"])
+
+
+def test_only_money_coming_into_savings_stops_counting(loaded: DbSettings) -> None:
+    """The rule goes by the account and the direction, not by the words a bank uses."""
+    with loaded.connect(APP_ROLE) as conn:
+        conn.execute(
+            b"update txn set norm_description = 'DEPOSIT INT', amount_cents = 250"
+            b" where norm_description = 'INTEREST PAID'"
+        )
+        account = conn.execute(b"select id from account where kind = 'savings'").fetchone()
+        assert account is not None
+        conn.execute(
+            b"insert into txn (account_id, posted_on, amount_cents, status, raw_description,"
+            b" norm_description, import_batch, dedupe_key)"
+            b" select %s, '2026-10-05', -900, 'posted', 'FEE', 'ACCOUNT FEE', import_batch, 'fee'"
+            b" from txn limit 1",
+            account,
+        )
+    with loaded.connect("redoubt_ask") as conn:
+        renamed = conn.execute(
+            b"select distinct spend from ask.transactions where description = 'DEPOSIT INT'"
+        ).fetchall()
+        fee = conn.execute(
+            b"select spend from ask.transactions where description = 'ACCOUNT FEE'"
+        ).fetchall()
+    assert renamed == [(Decimal("0"),)]
+    assert fee == [(Decimal("9.00"),)]
 
 
 def test_date_helper_columns(loaded: DbSettings) -> None:
