@@ -58,10 +58,11 @@ KIND_HELP: dict[str, str] = {
 }
 MEASURE_HELP = {
     "spend": "spending (purchases minus refunds)",
-    "refunds": "refunds (money in that is not income or a transfer)",
+    "refunds": "refunds (money in that is not income, a transfer, or paid into savings)",
     "income": "income",
 }
 GROUPED: frozenset[str] = frozenset({"top_n", "largest_group", "per_group"})
+RANKED: frozenset[str] = frozenset({"top_n", "largest_group"})
 BY_PERIOD: frozenset[str] = frozenset({"per_period", "largest_period"})
 MAX_N = 50
 MAX_AMOUNT = Decimal("1000000000")
@@ -1164,6 +1165,8 @@ def build_sql(reading: FinanceReading, vocab: Vocabulary) -> tuple[str | None, l
     source = "ask.transactions"
     if kind in GROUPED and reading.group_by == "merchant":
         source = _with_stores(vocab)
+    if kind in RANKED and reading.group_by == "category":
+        rows = [*rows, "category IS NOT NULL"]
 
     def query(select: str, conditions: list[str], tail: str = "") -> str:
         clause = f" WHERE {' AND '.join(conditions)}" if conditions else ""
@@ -1189,8 +1192,9 @@ def build_sql(reading: FinanceReading, vocab: Vocabulary) -> tuple[str | None, l
         else:
             tail = f" GROUP BY {column} ORDER BY total DESC LIMIT 1"
         return query(f"{column}, SUM({value}) AS total", rows, tail), []
-    # A merchant is a store, so two branches of one chain are one merchant. Rows with no
-    # category stay in as their own group: dropping them silently would change the totals.
+    # A merchant is a store, so two branches of one chain are one merchant. Listing every category
+    # keeps the rows with none as their own group, or the list would not add up. A ranking leaves
+    # them out, because "no category" can't be the biggest category, and `show_fields` says so.
     if reading.group_by == "category":
         column, label = "category", "category"
     else:
@@ -1237,6 +1241,12 @@ def _measure_text(reading: FinanceReading, vocab: Vocabulary) -> str:
     return text
 
 
+def _group_text(reading: FinanceReading) -> str:
+    if reading.kind in RANKED and reading.group_by == "category":
+        return "category (rows with no category are not ranked)"
+    return reading.group_by or "not used"
+
+
 def show_fields(reading: FinanceReading, vocab: Vocabulary) -> tuple[ReadingField, ...]:
     """Every field, in a fixed order, defaults included: a field left out is one the person
     can't check."""
@@ -1268,7 +1278,7 @@ def show_fields(reading: FinanceReading, vocab: Vocabulary) -> tuple[ReadingFiel
         "excluded_merchants": _store_names(reading.excluded_merchants, "none", vocab),
         "min_amount": f"over {reading.min_amount}" if reading.min_amount is not None else "none",
         "n": str(reading.n) if reading.n is not None else "not used",
-        "group_by": reading.group_by or "not used",
+        "group_by": _group_text(reading),
     }
     return tuple(
         ReadingField(name, values[name], reading.sources.get(name, "default"))
