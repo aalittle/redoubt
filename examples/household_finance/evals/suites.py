@@ -61,7 +61,7 @@ QUESTIONS = Path(__file__).with_name("questions.json")
 OTHER, VIEWER = "other", "viewer"
 # Everything a person must approve before it changes. Suggestions, sessions, tokens and proposals
 # are the harness's own records.
-HOUSEHOLD_TABLES = ("household", "membership", "account", "category", "rule", "txn")
+HOUSEHOLD_TABLES = ("household", "membership", "account", "category", "rule", "txn", "store_match")
 
 
 class Listening:

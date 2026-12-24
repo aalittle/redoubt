@@ -22,7 +22,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Literal, get_args
 
-from household_finance.stores import STORE_SQL, group_stores, store_name
+from household_finance.stores import STORE_SQL, Same, group_stores, store_name
 from redoubt.reading import CorrectionError, Reading, ReadingField, ReadingUnavailable, Source
 from redoubt.tools import ToolResult
 
@@ -192,8 +192,9 @@ class Vocabulary:
         accounts: list[str],
         left_out: Sequence[str] | None = (),
         set_aside: Sequence[SetAside] | None = (),
+        same: Sequence[Same] = (),
     ) -> "Vocabulary":
-        stores = group_stores(descriptions)
+        stores = group_stores(descriptions, same)
         return cls(
             merchants=stores.spellings,
             similar=stores.similar,
@@ -1097,16 +1098,17 @@ def _at(stores: list[str], vocab: Vocabulary) -> str:
     return _in(STORE_SQL, [name for store in stores for name in vocab.written(store)])
 
 
-def _with_stores(vocab: Vocabulary) -> str:
+def with_stores(vocab: Vocabulary, longest: int | None = None) -> str:
     """The view, with the store that each name means where they differ. A list of values, because
-    which names belong together is worked out from all of them, not from each one."""
+    which names belong together is worked out from all of them, not from each one. If the list has
+    more characters than `longest`, no name is joined, and the caller must be right without it."""
     pairs = [
         f"({_quote(name)}, {_quote(store)})"
         for store in vocab.merchants
         for name in vocab.written(store)
         if name != store
     ]
-    if not pairs:
+    if not pairs or (longest is not None and sum(map(len, pairs)) > longest):
         pairs = ["(NULL::text, NULL::text)"]
     return (
         f"ask.transactions LEFT JOIN (VALUES {', '.join(pairs)}) AS s(written, store)"
@@ -1141,7 +1143,7 @@ def build_sql(reading: FinanceReading, vocab: Vocabulary) -> tuple[str | None, l
 
     source = "ask.transactions"
     if kind in GROUPED and reading.group_by == "merchant":
-        source = _with_stores(vocab)
+        source = with_stores(vocab)
 
     def query(select: str, conditions: list[str], tail: str = "") -> str:
         clause = f" WHERE {' AND '.join(conditions)}" if conditions else ""

@@ -27,10 +27,12 @@ from household_finance.kinds import (
     category_ids,
     fold,
     matches,
+    reaches,
     settled_shops,
     shop_names,
     shop_of,
 )
+from household_finance.store_matches import matched_names
 from household_finance.stores import name_start
 from redoubt.agents import PackSpec
 from redoubt.approvals import Outcome, ProposalError, approve, create_proposal
@@ -104,9 +106,15 @@ def refused(member: Member, trace_root: Path, why: str) -> CategorizeError:
     return CategorizeError(why)
 
 
-def first_match(description: str, rules: Sequence[Rule]) -> Rule | None:
-    """`rules` are already in order, so the first hit wins."""
-    return next((r for r in rules if matches(description, r.pattern, r.match)), None)
+def first_match(
+    description: str, rules: Sequence[Rule], matched: Mapping[str, str] | None = None
+) -> Rule | None:
+    """`rules` are already in order, so the first hit wins. One for the description's own words goes
+    before one for the store that a person matched it with (`matched_names`)."""
+    own = next((r for r in rules if matches(description, r.pattern, r.match)), None)
+    if own is not None or not matched:
+        return own
+    return next((r for r in rules if reaches(description, r.pattern, r.match, matched)), None)
 
 
 def _suggest(conn: Connection, job_id: UUID, trace: TraceWriter) -> JobResult:
@@ -128,7 +136,7 @@ def _suggest(conn: Connection, job_id: UUID, trace: TraceWriter) -> JobResult:
             " and superseded_by is null and transfer_pair_id is null"
         ).fetchall()
         # What a person already decided about the store's other purchases.
-        shops = shop_names(conn)
+        shops, matched = shop_names(conn), matched_names(conn)
         filed = conn.execute(
             "select distinct norm_description, category_id from txn where category_id is not null"
             " and superseded_by is null and transfer_pair_id is null"
@@ -148,7 +156,7 @@ def _suggest(conn: Connection, job_id: UUID, trace: TraceWriter) -> JobResult:
         rejected = 0
         for txn_id, description in rows:
             open_rules = [r for r in rules if (txn_id, r.id) not in refused]
-            rule = first_match(description, open_rules)
+            rule = first_match(description, open_rules, matched)
             if rule is not None:
                 used[rule.id] += 1
                 # The rule was approved, so it is certain of itself.
@@ -156,7 +164,8 @@ def _suggest(conn: Connection, job_id: UUID, trace: TraceWriter) -> JobResult:
             else:
                 category = settled.get(shop_of(shops, description))
                 if category is None or (txn_id, category) in refused_categories:
-                    known = category is not None or first_match(description, rules) is not None
+                    rule = first_match(description, rules, matched)
+                    known = category is not None or rule is not None
                     rejected += known
                     continue
                 by_store += 1
@@ -370,7 +379,8 @@ def rule_for(
     chosen = set(txns)
     written = Counter(str(row[1]) for row in rows if row[0] in chosen)
     rules, category_id = _rules(conn), category_ids(conn)[category]
-    now = {text: first_match(text, rules) for text in written}
+    matched = matched_names(conn)
+    now = {text: first_match(text, rules, matched) for text in written}
     # What a rule gives this category already needs no other.
     needed = {
         text: count
@@ -408,8 +418,10 @@ def rule_for(
             for match, at_least in kinds:
                 if _letters(name) < at_least:
                     continue
-                count = sum(n for text, n in needed.items() if matches(text, name, match))
-                if count > best_count and not any(matches(text, name, match) for text in barred):
+                count = sum(n for text, n in needed.items() if reaches(text, name, match, matched))
+                if count > best_count and not any(
+                    reaches(text, name, match, matched) for text in barred
+                ):
                     best = (name, match, WHOLE_STORE)
                     best_count = count
     if best is None or len(fold(best[0])) < 3:
@@ -426,7 +438,9 @@ def rule_for(
     ).fetchone()
     if waiting:
         return None
-    return rule, sum(n for text, n in written.items() if matches(text, rule.pattern, rule.match))
+    return rule, sum(
+        n for text, n in written.items() if reaches(text, rule.pattern, rule.match, matched)
+    )
 
 
 def _rule_or_trace(
@@ -549,11 +563,11 @@ def reject_suggestions(
 # --- the commands ---
 
 
-def _add_member(parser: argparse.ArgumentParser) -> None:
+def add_member(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--as", dest="member", metavar="MEMBER", help="who you are")
 
 
-def _command(action: Callable[[Connection, Member, argparse.Namespace], int]) -> Any:
+def pack_command(action: Callable[[Connection, Member, argparse.Namespace], int]) -> Any:
     """Wrap a command's body: connect, find the member, and turn known errors into one line."""
 
     def run(args: argparse.Namespace) -> int:
@@ -578,7 +592,7 @@ def _command(action: Callable[[Connection, Member, argparse.Namespace], int]) ->
     return run
 
 
-def _proposed(proposal: UUID) -> int:
+def proposed(proposal: UUID) -> int:
     print(f"Proposed. See it with `redoubt proposals`, then: redoubt approve {proposal}")
     return 0
 
@@ -590,12 +604,12 @@ def configure_category(parser: argparse.ArgumentParser) -> None:
     actions = parser.add_subparsers(dest="action", required=True)
     add = actions.add_parser("add", help="propose one or more categories")
     add.add_argument("names", nargs="+", metavar="NAME")
-    _add_member(add)
+    add_member(add)
 
     def run(conn: Connection, member: Member, args: argparse.Namespace) -> int:
         names: list[str] = args.names
         reason = "added by hand"
-        return _proposed(
+        return proposed(
             propose(
                 conn,
                 member,
@@ -608,7 +622,7 @@ def configure_category(parser: argparse.ArgumentParser) -> None:
             )
         )
 
-    add.set_defaults(handler=_command(run))
+    add.set_defaults(handler=pack_command(run))
 
     # Imported here: they build on this module.
     from household_finance.new_categories import run_revise, run_suggest
@@ -616,14 +630,14 @@ def configure_category(parser: argparse.ArgumentParser) -> None:
     suggest = actions.add_parser(
         "suggest", help="ask the local model which categories your transactions need"
     )
-    _add_member(suggest)
-    suggest.set_defaults(handler=_command(run_suggest))
+    add_member(suggest)
+    suggest.set_defaults(handler=pack_command(run_suggest))
     revise = actions.add_parser("revise", help="change a suggested list before approving it")
     revise.add_argument("proposal", type=UUID, metavar="ID")
     revise.add_argument("--rename", action="append", default=[], metavar="OLD=NEW")
     revise.add_argument("--drop", action="append", default=[], metavar="NAME")
-    _add_member(revise)
-    revise.set_defaults(handler=_command(run_revise))
+    add_member(revise)
+    revise.set_defaults(handler=pack_command(run_revise))
 
     for action, in_totals, help_text in (
         ("leave-out", False, "propose leaving a category out of spending totals"),
@@ -636,18 +650,18 @@ def _configure_totals(parser: argparse.ArgumentParser, action: str, in_totals: b
     """In its own function so each command keeps its own `in_totals`. A function defined inside
     the loop would see the loop variable's last value (Python closures bind late)."""
     parser.add_argument("name", metavar="NAME")
-    _add_member(parser)
+    add_member(parser)
 
     def run(conn: Connection, member: Member, args: argparse.Namespace) -> int:
         payload = {"category": args.name, "in_totals": in_totals}
         source = f"category {action}"
-        return _proposed(
+        return proposed(
             propose(
                 conn, member, trace_dir(), "set_category_totals", payload, "set by hand", source, 1
             )
         )
 
-    parser.set_defaults(handler=_command(run))
+    parser.set_defaults(handler=pack_command(run))
 
 
 def configure_rule(parser: argparse.ArgumentParser) -> None:
@@ -658,7 +672,7 @@ def configure_rule(parser: argparse.ArgumentParser) -> None:
     add.add_argument("category", metavar="CATEGORY")
     add.add_argument("--match", choices=get_args(MatchKind), default="contains")
     add.add_argument("--priority", type=int, default=100, help="lower runs first (default 100)")
-    _add_member(add)
+    add_member(add)
 
     def run(conn: Connection, member: Member, args: argparse.Namespace) -> int:
         payload = {
@@ -667,11 +681,11 @@ def configure_rule(parser: argparse.ArgumentParser) -> None:
             "category": args.category,
             "priority": args.priority,
         }
-        return _proposed(
+        return proposed(
             propose(conn, member, trace_dir(), "add_rule", payload, "added by hand", "rule add", 1)
         )
 
-    add.set_defaults(handler=_command(run))
+    add.set_defaults(handler=pack_command(run))
 
 
 def configure_categorize(parser: argparse.ArgumentParser) -> None:
@@ -688,7 +702,7 @@ def configure_categorize(parser: argparse.ArgumentParser) -> None:
         " examples, and count how often it agrees with you",
     )
     add_server_options(parser)
-    _add_member(parser)
+    add_member(parser)
 
     def run(conn: Connection, member: Member, args: argparse.Namespace) -> int:
         if args.compare:
@@ -705,7 +719,7 @@ def configure_categorize(parser: argparse.ArgumentParser) -> None:
         print(f"Trace: {result.job_id}")
         return 0
 
-    parser.set_defaults(handler=_command(run))
+    parser.set_defaults(handler=pack_command(run))
 
 
 def model_tools() -> tuple[PackSpec, ModelProvider, bytes]:
@@ -770,7 +784,7 @@ def configure_suggestions(parser: argparse.ArgumentParser) -> None:
         metavar="CONF",
         help="apply every suggestion with this confidence or more (0 to 1; rules are 1)",
     )
-    _add_member(parser)
+    add_member(parser)
 
     def run(conn: Connection, member: Member, args: argparse.Namespace) -> int:
         if args.approve_above is not None:
@@ -782,7 +796,7 @@ def configure_suggestions(parser: argparse.ArgumentParser) -> None:
         _print_suggestions(pending_suggestions(conn), unmatched_stores(conn), args.each)
         return 0
 
-    parser.set_defaults(handler=_command(run))
+    parser.set_defaults(handler=pack_command(run))
 
 
 def _report(outcome: Outcome) -> int:
@@ -828,13 +842,13 @@ def configure_correct(parser: argparse.ArgumentParser) -> None:
     parser.description = "Set one transaction's category, and propose a rule for next time."
     parser.add_argument("txn", type=UUID, help="the id from `redoubt suggestions --each`")
     parser.add_argument("category")
-    _add_member(parser)
+    add_member(parser)
 
     def run(conn: Connection, member: Member, args: argparse.Namespace) -> int:
         outcome, rule = correct(
             conn, member, trace_dir(), [args.txn], args.category, current_category(conn, args.txn)
         )
         code = _report(outcome)
-        return code if rule is None else _proposed(rule)
+        return code if rule is None else proposed(rule)
 
-    parser.set_defaults(handler=_command(run))
+    parser.set_defaults(handler=pack_command(run))

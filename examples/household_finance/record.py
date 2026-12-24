@@ -10,6 +10,7 @@ from psycopg.rows import TupleRow
 
 from household_finance.generator.profiles import format_cents
 from household_finance.kinds import MatchKind
+from household_finance.store_matches import stored_matches
 from household_finance.unusual import DOUBLE
 from redoubt.surface import Record, Source, Tally, Taught
 
@@ -103,6 +104,19 @@ def _expected(conn: Connection) -> list[Taught]:
     ]
 
 
+def _matched(conn: Connection) -> list[Taught]:
+    """Names a person said are one store."""
+    return [
+        Taught(
+            f"{one.name.upper()} is {one.store.upper()}",
+            f"Counted as one store since {one.created.astimezone():%B %-d, %Y}.",
+            form="unmatch_stores",
+            values={"match": str(one.id)},
+        )
+        for one in stored_matches(conn)
+    ]
+
+
 class FinanceRecord:
     def read(self, conn: Connection) -> Record:
         decided = conn.execute(
@@ -122,6 +136,7 @@ class FinanceRecord:
                 )
                 for rule in stored_rules(conn)
             ]
+            + _matched(conn)
             + _expected(conn),
             limits=[("Move money", "Never. It has no connection to a bank")],
         )

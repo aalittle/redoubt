@@ -17,6 +17,13 @@ const folded = (proposal: Proposal) =>
   proposal.summary.length > 0 &&
   Object.values(proposal.payload).some((value) => typeof value === "object" && value !== null);
 
+/** What a card's buttons are called to a screen reader, or a list of cards would be a list of
+ * buttons with one name. */
+const named = (proposal: Proposal, at: number, all: number) => {
+  const words = Object.values(proposal.payload).filter((value) => typeof value === "string");
+  return [sentence(proposal.kind), ...(words.length > 0 ? words : [`${at + 1} of ${all}`])].join(", ");
+};
+
 export function Review({
   pack,
   owner,
@@ -116,7 +123,7 @@ export function Review({
         <Heading about="proposal">Waiting for approval ({proposals.length})</Heading>
         {!owner && <p>You are a viewer. Only an owner can approve or change household data. Your own notes are yours to decide.</p>}
         {proposals.length === 0 && <p>Nothing is waiting.</p>}
-        {proposals.map((proposal) => (
+        {proposals.map((proposal, at) => (
           <article key={proposal.id} className="card">
             <h3>{proposal.kind.replaceAll("_", " ")}</h3>
             <dl>
@@ -163,6 +170,7 @@ export function Review({
                 <button
                   key={action}
                   className={action === "approve" ? "main" : ""}
+                  aria-label={`${action === "approve" ? "Approve" : "Reject"}: ${named(proposal, at, proposals.length)}`}
                   disabled={busy || !(owner || proposal.personal)}
                   onClick={() =>
                     change(async () => {
@@ -174,7 +182,12 @@ export function Review({
                   {action === "approve" ? "Approve" : "Reject"}
                 </button>
               ))}
-              <button onClick={() => onSteps({ id: proposal.id, change: sentence(proposal.kind) })}>Show the steps</button>
+              <button
+                aria-label={`Show the steps: ${named(proposal, at, proposals.length)}`}
+                onClick={() => onSteps({ id: proposal.id, change: sentence(proposal.kind) })}
+              >
+                Show the steps
+              </button>
             </div>
           </article>
         ))}

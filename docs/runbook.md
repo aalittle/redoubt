@@ -68,6 +68,8 @@ With more than 12 categories, every list of them has headings, such as Car or Fo
 
 Some categories are money moving, not spending: a payment to your card, or a move to savings. Open **Leave a category out of totals**, choose the category, choose **Propose**, then approve it. The card shows how much your spending total will change. Do this for card payments: when they are counted, they look like refunds and make spending too low. Transfers with both sides imported, and `Income`, are left out already.
 
+Two groups may be one store under names that share no letters, such as `AMZN MKTP CA` and `AMAZON.CA`. Open **Mark two names as one store**, type both as the groups show them, choose **Propose**, then approve it. The card shows what is at each name. From then on they are one store in every answer and check, and your rules for the store reach both. No transaction changes. To take it back, press **Remove** beside it on the Agent screen.
+
 The model doesn't learn, but it is shown how you file. Each time it is asked, it gets some of the stores you have filed and the categories you rejected. So file a few stores in each category first. To see what your examples change, run this in a terminal:
 
 ```bash
@@ -104,7 +106,7 @@ A category shown as a range, such as "$720.00 to $800.00", has purchases that ma
 
 ## Agent
 
-**Agent** shows how its suggestions turned out, by month, with rules and guesses counted apart. A suggestion is right if you approved it and never changed it, so one approved without a close look counts as right too. Below that are the rules you approved, the charges you marked as expected, your notes, what the agent may do, and the last result of `redoubt evals` on this computer.
+**Agent** shows how its suggestions turned out, by month, with rules and guesses counted apart. A suggestion is right if you approved it and never changed it, so one approved without a close look counts as right too. Below that are the rules you approved, the names you marked as one store, the charges you marked as expected, your notes, what the agent may do, and the last result of `redoubt evals` on this computer.
 
 **Remove** beside a rule proposes to take it back. Approve it in Review. It then suggests nothing, and what it filed keeps its category.
 
