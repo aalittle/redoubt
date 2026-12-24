@@ -1098,16 +1098,17 @@ def _at(stores: list[str], vocab: Vocabulary) -> str:
     return _in(STORE_SQL, [name for store in stores for name in vocab.written(store)])
 
 
-def with_stores(vocab: Vocabulary) -> str:
+def with_stores(vocab: Vocabulary, longest: int | None = None) -> str:
     """The view, with the store that each name means where they differ. A list of values, because
-    which names belong together is worked out from all of them, not from each one."""
+    which names belong together is worked out from all of them, not from each one. If the list has
+    more characters than `longest`, no name is joined, and the caller must be right without it."""
     pairs = [
         f"({_quote(name)}, {_quote(store)})"
         for store in vocab.merchants
         for name in vocab.written(store)
         if name != store
     ]
-    if not pairs:
+    if not pairs or longest is not None and sum(map(len, pairs)) > longest:
         pairs = ["(NULL::text, NULL::text)"]
     return (
         f"ask.transactions LEFT JOIN (VALUES {', '.join(pairs)}) AS s(written, store)"

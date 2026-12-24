@@ -9,8 +9,10 @@ from uuid import uuid4
 
 import pytest
 from household_finance.categorize import pending_suggestions, propose, rule_for, run_job
+from household_finance.flags import Flags
 from household_finance.home import HomeScreen
 from household_finance.kinds import KINDS, AddRule, describe_add_rule
+from household_finance.reading import FinanceReader, Vocabulary, with_stores
 from household_finance.record import FinanceRecord
 from household_finance.screens import CategoryQueue, MatchForm, UnmatchForm
 from household_finance.spend import build_pack
@@ -30,6 +32,7 @@ from redoubt.approvals import approve
 from redoubt.ask import Caller
 from redoubt.cli import main
 from redoubt.db.settings import SUPERUSER, DbSettings
+from redoubt.query_isolation import MAX_SQL_CHARS
 from redoubt.screens import open_screen
 from redoubt.surface import SurfaceError
 
@@ -240,6 +243,15 @@ def test_a_price_rise_is_seen_across_the_two_names(
     assert flagged() == []
     match(world, "smly services", "streamly")
     assert flagged() == ["STREAMLY went up by $2.50 a month"]
+
+
+def test_homes_checks_fit_in_a_query_however_many_names_there_are() -> None:
+    names = [f"{'X' * 60} {n}Q" for n in range(400)]
+    lowered = [name.lower() for name in names]
+    vocab = Vocabulary.from_names(names, [], [], same=[Same(lowered[0], lowered)])
+    assert len(with_stores(vocab)) > MAX_SQL_CHARS
+    asked = Flags(FinanceReader(vocab, TODAY, lambda _: pytest.fail("no SQL")), TODAY).questions()
+    assert all(len(question.reading.sql or "") < MAX_SQL_CHARS for question in asked)
 
 
 def test_no_total_is_given_while_the_matches_can_not_be_read(
