@@ -301,8 +301,9 @@ def test_the_model_is_asked_only_about_what_is_open(world: World) -> None:
     assert isinstance(document, ToolMessage)
     data = document.content[0].document.data
     assert [asked["store"] for asked in data["transactions"]] == ["OPEN"]
-    # The other two are filed, so they are shown as examples and not asked about.
-    assert {one["store"] for one in data["filed"]} == {"BY RULE", "DONE"}
+    # DONE is filed, so it is an example. BY RULE isn't: nobody has approved its suggestion yet.
+    assert [one["store"] for one in data["filed"]] == ["DONE"]
+    assert "BY RULE" not in str(data)
 
 
 def test_someone_faster_than_the_model_wins(world: World) -> None:
