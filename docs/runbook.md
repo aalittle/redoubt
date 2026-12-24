@@ -70,6 +70,14 @@ Some categories are money moving, not spending: a payment to your card, or a mov
 
 Two groups may be one store under names that share no letters, such as `AMZN MKTP CA` and `AMAZON.CA`. Open **Mark two names as one store**, type both as the groups show them, choose **Propose**, then approve it. The card shows what is at each name. From then on they are one store in every answer and check, and your rules for the store reach both. No transaction changes. To take it back, press **Remove** beside it on the Agent screen.
 
+The local model can look for such names:
+
+```bash
+uv run redoubt store suggest
+```
+
+Each pair it finds waits in Review as its own card, at most 20 at a time. **It guesses, so read both names before you approve.** Reject a wrong one and it isn't suggested again.
+
 The model doesn't learn, but it is shown how you file. Each time it is asked, it gets some of the stores you have filed and the categories you rejected. So file a few stores in each category first. To see what your examples change, run this in a terminal:
 
 ```bash

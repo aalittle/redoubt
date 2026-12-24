@@ -19,6 +19,7 @@ from household_finance.store_matches import (
     stored_matches,
     stores_now,
 )
+from household_finance.suggest_matches import run_suggest
 from redoubt.ask import one_line, trace_dir
 from redoubt.members import Member
 
@@ -68,7 +69,11 @@ def configure(parser: argparse.ArgumentParser) -> None:
     unmatch = actions.add_parser("unmatch", help="propose to take a match back")
     unmatch.add_argument("match", type=int, metavar="ID", help="from `redoubt store list`")
     unmatch.set_defaults(handler=pack_command(run_unmatch))
+    suggest = actions.add_parser(
+        "suggest", help="ask the local model which names are one store; each is a proposal"
+    )
+    suggest.set_defaults(handler=pack_command(run_suggest))
     listed = actions.add_parser("list", help="the matches in use")
     listed.set_defaults(handler=pack_command(run_list))
-    for action in (match, unmatch, listed):
+    for action in (match, unmatch, suggest, listed):
         add_member(action)

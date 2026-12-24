@@ -6,34 +6,26 @@ can do is put a category name next to a number, and a person approves before any
 
 import re
 from collections.abc import Callable, Collection, Sequence
-from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
-import psycopg
-
-import redoubt
+from household_finance.batches import BATCH, ModelResult, Note, run_batches
 from household_finance.categorize import CategorizeError, Connection, refused
 from household_finance.examples import Filed, choose, filed_stores, refused_for, rejected
 from household_finance.kinds import OpenStore, open_shops, open_stores, suggest_for
 from redoubt.agents import AgentSpec, PackSpec
-from redoubt.approvals import ProposalError
 from redoubt.ask import Caller, identify, run_question
-from redoubt.db.errors import database_errors_traced
 from redoubt.loop import RunResult
 from redoubt.members import Member
 from redoubt.providers.base import ModelProvider
 from redoubt.sessions import Surface
 from redoubt.surface import Guesses
-from redoubt.trace import Notice, RunEnd, RunStart, TraceWriter, trace_path
 
-type Note = Callable[[str], None]  # says in the job's trace what was done with a batch
+type Said = Callable[[str], None]  # says in the job's trace what was done with a batch
 
-BATCH = 10
-MAX_FAILURES = 2  # batches; then the model is not doing the job, and more tries won't help
 AGENT = "categorizer"
 INSTRUCTIONS = """You sort bank transactions into categories for a household.
 You get a list of categories, and a numbered list of transactions with the store's name as the bank
@@ -56,17 +48,6 @@ def categorizer() -> AgentSpec:
         mode="batch",
         temperature=0.0,
     )
-
-
-@dataclass
-class ModelResult:
-    job_id: UUID
-    suggested: int = 0  # transactions
-    unsure: int = 0  # stores the model had no usable answer for
-    left: int = 0  # stores it was never asked about, or whose batch failed
-    notices: list[str] = field(default_factory=lambda: [])
-    stopped: str | None = None
-    error: str | None = None  # why the last batch without an answer had none
 
 
 def parse_answer(answer: str, count: int, categories: Sequence[str]) -> dict[int, str]:
@@ -178,7 +159,7 @@ def run_model_job(
         job: ModelResult,
         batch: Sequence[OpenStore],
         answers: dict[int, str],
-        note: Note,
+        note: Said,
     ) -> None:
         with conn.transaction():
             # As the rules job does, so that two can't suggest for one transaction.
@@ -247,89 +228,41 @@ def ask_in_batches(
     what: str,
     surface: Surface = "cli",
     show: Callable[[Connection, Sequence[OpenStore]], Shown] = _nothing,
-    save: Callable[[ModelResult, Sequence[OpenStore], dict[int, str], Note], None],
+    save: Callable[[ModelResult, Sequence[OpenStore], dict[int, str], Said], None],
     finish: Callable[[ModelResult], None] = lambda _: None,
 ) -> ModelResult:
     """Ask which of `categories` fits each store that `find` gives.
 
-    `save` gets each batch's usable answers. It must call `note` with what it did, before it
-    commits: what can't be traced must not be kept. `finish` runs once after the last batch, still
-    as part of the job, so the job's trace says so if it fails.
+    `save` gets each batch's usable answers, and must call its `Said` with what it did, before it
+    commits. `finish` is as in `run_batches`.
     """
-    if member.role != "owner":
-        raise refused(member, root, "only an owner may categorize household data")
-    job = ModelResult(uuid4())
-    started = datetime.now(UTC)
-    items = find(conn)
-    caller = identify(conn, member, surface)
-    failures = 0
-    with TraceWriter(trace_path(root, job.job_id, started.date()), job.job_id) as trace:
-        trace.emit(
-            RunStart,
-            session_id=caller.session_id,
-            membership_id=member.id,
-            role=member.role,
-            surface=surface,
-            agent=AGENT,
-            pack=pack.name,
-            user_input=what,
-            harness_version=redoubt.__version__,
-            eval_mode=False,
-            kind="job",
-        )
-        try:
-            with database_errors_traced(trace, what):
-                for start in range(0, len(items), BATCH):
-                    batch = items[start : start + BATCH]
-                    shown = show(conn, batch)
-                    result = _ask(
-                        batch, shown, categories, pack, provider, root, conn, caller, master_key
-                    )
-                    job.notices += [n for n in result.notices if n not in job.notices]
-                    if result.stop_reason != "answered":
-                        failures += 1
-                        job.left += len(batch)
-                        job.error = result.error or result.stop_reason
-                        trace.emit(Notice, text=f"batch {result.run_id}: no answer")
-                        if result.rules_only or failures == MAX_FAILURES:
-                            job.left += len(items) - start - len(batch)
-                            job.stopped = job.error
-                            break
-                        continue
-                    answers = parse_answer(result.answer or "", len(batch), categories)
-                    for number, no in enumerate(shown.refused, start=1):
-                        if answers.get(number) in no:  # it was told, and gave it anyway
-                            del answers[number]
-                    asked = f"batch {result.run_id}: {len(answers)} of {len(batch)} stores answered"
-                    save(job, batch, answers, partial(_note, trace, asked))
-                    job.unsure += len(batch) - len(answers)
-                finish(job)
-        except psycopg.Error:
-            _end(trace, started, "error", "the database failed")
-            raise
-        except (CategorizeError, ProposalError) as error:
-            _end(trace, started, "error", str(error))
-            raise
-        _end(trace, started, "error" if job.stopped else "suggested", job.stopped)
-    return job
+    shown = Shown()
 
+    def ask(caller: Caller, batch: Sequence[OpenStore]) -> RunResult:
+        nonlocal shown  # for `take`, which has to know what this batch was told
+        shown = show(conn, batch)
+        return _ask(batch, shown, categories, pack, provider, root, conn, caller, master_key)
 
-def _note(trace: TraceWriter, asked: str, done: str) -> None:
-    trace.emit(Notice, text=f"{asked}, {done}")
+    def take(job: ModelResult, batch: Sequence[OpenStore], text: str, note: Note) -> None:
+        answers = parse_answer(text, len(batch), categories)
+        for number, no in enumerate(shown.refused, start=1):
+            if answers.get(number) in no:  # it was told, and gave it anyway
+                del answers[number]
+        save(job, batch, answers, partial(note, len(answers)))
 
-
-def _end(trace: TraceWriter, started: datetime, stop_reason: str, error: str | None) -> None:
-    """The tokens are in each batch's own run."""
-    trace.emit(
-        RunEnd,
-        stop_reason=stop_reason,
-        error=error,
-        answer=None,
-        steps=0,
-        tool_calls=0,
-        tokens_in=0,
-        tokens_out=0,
-        latency_ms=int((datetime.now(UTC) - started).total_seconds() * 1000),
+    return run_batches(
+        conn,
+        member,
+        root,
+        pack=pack.name,
+        agent=AGENT,
+        what=what,
+        may_not="only an owner may categorize household data",
+        find=find,
+        ask=ask,
+        take=take,
+        finish=finish,
+        surface=surface,
     )
 
 

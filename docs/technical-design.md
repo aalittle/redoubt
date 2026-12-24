@@ -563,6 +563,8 @@ The finance reading's fields: `kind`, `measure`, `categories`, `merchants`, `acc
 
 What the letters can't show, a person can say (`store_matches.py`, [ADR 0042](adr/0042-a-person-says-two-names-are-one-store.md)). A `match_stores` proposal names two stores, and which name both go by. Once approved, `group_stores` joins them for answers, Home, the review queue and suggestions. No transaction changes. `unmatch_stores`, from the Agent screen or `redoubt store unmatch`, takes it back. A `prefix` or `contains` rule that matches the store's name also reaches the names matched to it. If the matches can't be read, questions decline, because a total would be too low.
 
+`redoubt store suggest` finds some of them (`suggest_matches.py`, [ADR 0043](adr/0043-the-model-names-the-company-and-code-compares.md)). An agent with no tools, `store_matcher`, gives the company behind each name, ten names to a batch. Code compares the answers, and each pair is a `match_stores` proposal, at most 20 in a run. What the model wrote is not in the proposal. Batches, their traces and when to stop are shared with the category jobs (`batches.py`).
+
 ## 3. Agent loop contract
 
 ### Message shapes (Cohere Chat v2)

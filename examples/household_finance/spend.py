@@ -20,6 +20,7 @@ from household_finance.model_categories import categorizer
 from household_finance.reading import FinanceReader, SetAside, Vocabulary
 from household_finance.screens import SURFACE
 from household_finance.stores import Same
+from household_finance.suggest_matches import store_matcher
 from household_finance.year import YearScreen
 from redoubt.agents import AgentSpec, PackSpec, RoutingPolicy
 from redoubt.db.settings import DbSettings, load_settings
@@ -270,7 +271,7 @@ def build_pack(
         ],
         proposal_kinds=tuple(KINDS.values()),
         surface=replace(SURFACE, screens=screens),
-        agents=[spend_analyst(today(), reader), note_taker(), categorizer()],
+        agents=[spend_analyst(today(), reader), note_taker(), categorizer(), store_matcher()],
         memory_types=MEMORY_TYPES,
     )
 
