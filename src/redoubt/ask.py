@@ -265,36 +265,40 @@ def run_reading(
 
 
 def _run_reading_sql(reader: Reader, sql: str, trace: TraceWriter, outcome: ReadingResult) -> None:
-    trace.emit(
-        ToolCallEvent, call_id=READING_CALL_ID, tool="reading_sql", arguments=sql, effect="read"
-    )
+    outcome.result, outcome.error = run_traced(reader.run, sql, trace, READING_CALL_ID)
+
+
+def run_traced(
+    run: Callable[[str], ToolResult], sql: str, trace: TraceWriter, call_id: str
+) -> tuple[ToolResult | None, str | None]:
+    """Run a reading's SQL and record it: the result, or why there is none."""
+    trace.emit(ToolCallEvent, call_id=call_id, tool="reading_sql", arguments=sql, effect="read")
     started = time.monotonic()
     try:
-        result = reader.run(sql)
+        result = run(sql)
     except ToolError as error:
-        outcome.error = str(error)
         if error.blocked is not None:
             trace.emit(Blocked, what=error.blocked, detail=f"reading_sql: {error}")
         if error.outage:
             trace.emit(ErrorEvent, where="reading_sql", message=str(error), recoverable=True)
         trace.emit(
             ToolResultEvent,
-            call_id=READING_CALL_ID,
+            call_id=call_id,
             ok=False,
-            error=outcome.error,
+            error=str(error),
             duration_ms=int((time.monotonic() - started) * 1000),
         )
-        return
-    outcome.result = result
+        return None, str(error)
     trace.emit(
         ToolResultEvent,
-        call_id=READING_CALL_ID,
+        call_id=call_id,
         ok=True,
         summary=result.summary,
         row_count=result.row_count,
         truncated=result.truncated,
         duration_ms=int((time.monotonic() - started) * 1000),
     )
+    return result, None
 
 
 def _reading_lines(reading: Reading) -> list[str]:

@@ -7,6 +7,7 @@ const SOURCES: Record<string, string> = {
   question: "from your question",
   default: "assumed",
   correction: "corrected by you",
+  fixed: "the screen’s own question",
 };
 const ENDINGS: Record<string, string> = {
   answered: "Answered",
@@ -277,7 +278,8 @@ function runFrom(id: string, sections: Section[]): Run {
     input: String(start.user_input),
     stop_reason: last?.type === "run_end" ? String(last.stop_reason) : null,
     corrections: (reading?.corrections ?? {}) as Record<string, string>,
-    kind: start.kind === "job" ? "job" : "question",
+    // Opening a screen is no question to ask again either.
+    kind: start.kind === "job" || start.kind === "screen" ? "job" : "question",
     corrects: typeof start.corrects === "string" ? start.corrects : null,
   };
 }

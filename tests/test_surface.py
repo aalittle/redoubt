@@ -4,79 +4,19 @@ If this pack needed anything in the harness that only a finance pack has, that w
 """
 
 import json
-from collections.abc import Sequence
 from dataclasses import asdict
-from decimal import Decimal
 
 import pytest
+from garden import ANSWERS, GardenScreen
 
-from redoubt.reading import Reading, ReadingField
 from redoubt.surface import (
-    Answers,
     Figure,
-    Listing,
     PackSurface,
-    Point,
-    Question,
-    QueueLink,
-    Row,
     Screen,
     ScreenView,
-    Series,
     SurfaceError,
     screen_json,
 )
-from redoubt.tools import Table, ToolResult
-
-
-def question(name: str, label: str) -> Question:
-    fields = (ReadingField("measure", name, "default"),)
-    return Question(name, label, Reading(fields, f"SELECT {name} FROM beds"))
-
-
-class GardenScreen:
-    """How the garden is doing. Its questions have fixed readings, like any screen's."""
-
-    name = "garden"
-    title = "The garden"
-
-    def questions(self) -> Sequence[Question]:
-        return [question("water", "Water this week"), question("plants", "Plants in each bed")]
-
-    def draw(self, answers: Answers) -> ScreenView:
-        water, plants = answers["water"], answers["plants"]
-        litres = None if water is None or water.table is None else water.table.rows[0][0]
-        beds = () if plants is None or plants.table is None else plants.table.rows
-        return ScreenView(
-            headline="Two beds are dry",
-            summary="The rain on Tuesday reached the others.",
-            blocks=[
-                Figure("Water", "can't tell" if litres is None else f"{litres} L", "water"),
-                Series(
-                    "By day",
-                    [
-                        Point("Mon", Decimal("2.5"), "2.5 L"),
-                        Point("Tue", Decimal(1), "1 L", unfinished=True),
-                    ],
-                    "water",
-                ),
-                Listing(
-                    "Beds",
-                    [Row(str(bed), Decimal(str(n)), f"{n} plants") for bed, n in beds],
-                    "plants",
-                ),
-                QueueLink("Name 3 seedlings"),
-            ],
-            limits=["Pots are not counted."],
-        )
-
-
-def result(*rows: tuple[str, ...]) -> ToolResult:
-    columns = tuple(f"c{n}" for n in range(len(rows[0])))
-    return ToolResult(data={}, summary="", row_count=len(rows), table=Table(columns, rows))
-
-
-ANSWERS = {"water": result(("3.5",)), "plants": result(("North", "4"), ("South", "11"))}
 
 
 def test_a_pack_with_nothing_to_do_with_money_can_offer_a_screen() -> None:

@@ -19,6 +19,7 @@ import psycopg
 import pytest
 from fakes import FakeProvider, answer, calls
 from fastapi.testclient import TestClient
+from garden import GardenScreen
 from household_finance.categorize import _suggest, propose, reject_suggestions  # pyright: ignore[reportPrivateUsage]
 from household_finance.importer import import_rows
 from household_finance.kinds import KINDS
@@ -594,6 +595,32 @@ def test_an_import_can_be_opened_by_whoever_made_it(world: World, owner: Browser
         listed = {run["id"] for run in owner.http.get("/api/runs").json()["runs"]}
         assert listed.isdisjoint({done["id"], refused["id"]})
     assert owner.http.get(f"/api/runs/{first['id']}").status_code == 404  # the viewer, still
+
+
+def test_a_screen_from_any_pack_is_served_and_is_this_members_own(
+    world: World, owner: Browser
+) -> None:
+    services = replace(world.services, screens=lambda: ("garden_pack", [GardenScreen()]))
+    browser = Browser(create_app(services))
+    shown = browser.http.get("/api/screens/garden").json()
+    assert shown["view"]["headline"] == "Two beds are dry"
+    assert [q["id"] for q in shown["questions"]] == ["water", "plants"]
+    assert browser.http.get("/api/screens/kitchen").status_code == 404
+    # It is no question that anyone asked, so it is in neither list. Its steps can still be opened.
+    assert questions(browser) == []
+    assert shown["run_id"] not in {r["id"] for r in browser.http.get("/api/runs").json()["runs"]}
+    assert promises(browser)["runs"]["total"] == 0
+    ((title, types),) = section_types(browser, shown["run_id"])
+    assert title == "Run" and types.count("reading") == 2
+    browser.become(world.add_viewer())
+    assert browser.http.get(f"/api/runs/{shown['run_id']}").status_code == 404
+    assert browser.http.get("/api/screens/garden").status_code == 200
+
+
+def test_a_screen_needs_a_profile(world: World, owner: Browser) -> None:
+    world.add_viewer()  # so that there is someone to choose between
+    nobody = Browser(world.app)
+    assert nobody.http.get("/api/screens/garden").status_code == 401
 
 
 def test_a_correction_names_the_run_it_corrects(world: World, owner: Browser) -> None:
