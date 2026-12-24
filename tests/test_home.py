@@ -8,7 +8,7 @@ from uuid import uuid4
 import pytest
 from household_finance.demo import load_demo
 from household_finance.generator.household import DEFAULT_SEED, build_clean
-from household_finance.home import BY_MONTH, THIS_MONTH, HomeScreen
+from household_finance.home import BY_MONTH, THIS_MONTH, UNFILED, HomeScreen
 from household_finance.reading import FinanceReader, Vocabulary
 from household_finance.spend import build_pack
 
@@ -46,8 +46,20 @@ MONTHS = rows(
 CATEGORIES = rows((None, "80.00"), ("Groceries", "720.00"), ("Travel", "250.50"))
 
 
-def drawn(by_month: ToolResult | None, by_category: ToolResult | None) -> ScreenView:
-    return home().draw({BY_MONTH: by_month, THIS_MONTH: by_category})
+NONE_LEFT = rows()  # no purchase is without a category
+
+
+def drawn(
+    by_month: ToolResult | None,
+    by_category: ToolResult | None,
+    unfiled: ToolResult | None = NONE_LEFT,
+) -> ScreenView:
+    return home().draw({BY_MONTH: by_month, THIS_MONTH: by_category, UNFILED: unfiled})
+
+
+def lines(view: ScreenView) -> dict[str, str]:
+    (parts,) = [b for b in view.blocks if isinstance(b, Listing)]
+    return {row.label: row.value for row in parts.rows}
 
 
 def figures(view: ScreenView) -> dict[str, tuple[str, str]]:
@@ -107,7 +119,38 @@ def test_what_the_figures_leave_out_is_said() -> None:
     # A household with no such category has nothing to leave out.
     plain = home(("Groceries",))
     assert plain.uneven == []
-    assert "Travel" not in " ".join(plain.draw({BY_MONTH: MONTHS, THIS_MONTH: None}).limits)
+    answers = {BY_MONTH: MONTHS, THIS_MONTH: None, UNFILED: None}
+    assert "Travel" not in " ".join(plain.draw(answers).limits)
+
+
+def test_a_category_is_a_range_while_something_could_join_it() -> None:
+    # $60 is suggested for groceries, and nothing is suggested for the other $20.
+    view = drawn(MONTHS, CATEGORIES, rows((None, "20.00"), ("Groceries", "60.00")))
+    assert lines(view) == {
+        "Groceries": "$720.00 to $800.00",
+        "Travel": "$250.50 to $270.50",
+        "No category yet": "$80.00",
+    }
+    assert "A range starts at what is filed" in " ".join(view.limits)
+    # Everything left is suggested for groceries, so nothing could join Travel.
+    view = drawn(MONTHS, CATEGORIES, rows(("Groceries", "80.00")))
+    assert lines(view)["Travel"] == "$250.50"
+    # The last one is filed.
+    view = drawn(MONTHS, rows(("Groceries", "800.00"), ("Travel", "250.50")))
+    assert lines(view) == {"Groceries": "$800.00", "Travel": "$250.50"}
+    assert "range" not in " ".join(view.limits)
+
+
+def test_only_a_category_that_counts_gets_a_line_for_what_is_suggested() -> None:
+    found = rows(("Card payments", "40.00"), ("Income", "5.00"), ("Travel", "35.00"))
+    assert lines(drawn(MONTHS, rows((None, "80.00")), found)) == {
+        "No category yet": "$80.00",
+        "Travel": "$0.00 to $35.00",
+    }
+
+
+def test_a_category_is_not_shown_as_settled_when_that_is_not_known() -> None:
+    assert lines(drawn(MONTHS, CATEGORIES, None))["Travel"] == "$250.50 or more"
 
 
 def test_no_answer_is_never_shown_as_a_number() -> None:
@@ -138,7 +181,7 @@ def screen(built_settings: DbSettings) -> HomeScreen:
 
 def test_every_number_adds_up_from_the_rows_behind_it(screen: HomeScreen, tmp_path: Path) -> None:
     shown = open_screen(screen, "household_finance", tmp_path, caller=CALLER)
-    assert shown["error"] is None and [q["error"] for q in shown["questions"]] == [None, None]
+    assert shown["error"] is None and [q["error"] for q in shown["questions"]] == [None, None, None]
     by_label = {b["label"]: b for b in shown["view"]["blocks"] if "label" in b}
     listing = by_label["Where it went in December"]
 

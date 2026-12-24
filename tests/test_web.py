@@ -643,10 +643,13 @@ def test_a_decision_on_the_costliest_store_changes_home(world: World, owner: Bro
         stakes[group] = stakes.get(group, 0) + cents
     assert [g["group"] for g in queue["first"]] == sorted(stakes, key=lambda g: (-stakes[g], g))
 
-    def categories() -> dict[str, float]:
+    def rows() -> dict[str, dict[str, Any]]:
         shown = owner.http.get("/api/screens/home").json()
         (listing,) = [b for b in shown["view"]["blocks"] if b["type"] == "listing"]
-        return {row["label"]: row["size"] for row in listing["rows"]}
+        return {row["label"]: row for row in listing["rows"]}
+
+    def categories() -> dict[str, float]:
+        return {name: row["size"] for name, row in rows().items()}
 
     before = categories()
     assert list(before) == ["No category yet"]
@@ -659,6 +662,12 @@ def test_a_decision_on_the_costliest_store_changes_home(world: World, owner: Bro
     assert set(after) == {"Groceries", "No category yet"}
     assert round(sum(after.values()), 2) == round(sum(before.values()), 2)
     assert (world.conn.execute(count).fetchone() or (0,))[0] > writes
+    # Something is still open, so what is filed is only the low end. Filing the last closes it.
+    assert rows()["Groceries"]["high"] > rows()["Groceries"]["size"]
+    left = owner.http.get("/api/queue").json()["items"]
+    items = [{"id": i["id"], "current": None, "choice": "Groceries"} for i in left]
+    assert owner.post("/api/queue/decide", {"items": items}).json()["changes"] == len(items)
+    assert rows()["Groceries"]["high"] is None
 
 
 def test_a_screen_needs_a_profile(world: World, owner: Browser) -> None:

@@ -190,8 +190,9 @@ class Series:
 @dataclass(frozen=True)
 class Row:
     label: str
-    size: Decimal
-    value: str
+    size: Decimal  # the low end, when it is a range
+    value: str  # the same, as the person reads it, with both ends when it is a range
+    high: Decimal | None = None  # the most it could be, while that isn't settled
 
 
 @dataclass(frozen=True)

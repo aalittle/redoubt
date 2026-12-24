@@ -280,8 +280,9 @@ td { font-weight: 600; }
 .bars { padding: 0; list-style: none; }
 .bars li { display: grid; grid-template-columns: minmax(110px, 180px) minmax(0, 1fr) minmax(96px, auto); align-items: center; gap: 12px; padding: 5px 0; }
 .bars .amount { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
-.bar { height: 16px; border-radius: 8px; background: var(--shade); overflow: hidden; }
+.bar { display: flex; height: 16px; border-radius: 8px; background: var(--shade); overflow: hidden; }
 .bar > span { display: block; height: 100%; border-radius: 8px; background: var(--ink); }
+.bar > .maybe { border: 3px solid var(--ink); border-left: 0; border-radius: 0 8px 8px 0; background: none; }
 .unfinished .bar > span { border: 3px solid var(--ink); background: none; }
 .behind { max-width: none; margin: 0; border: 3px solid var(--ink); }
 .behind > * + * { margin-top: 14px; }

@@ -74,6 +74,8 @@ After each import, do steps 4 and 5 again.
 
 The page opens on **Home** once someone has a profile. It shows this month so far, a usual month, each month of the last year, and where this month's money went. No model runs. Press a number, or **See the rows**, to see the rows it was made from, how it was asked and the SQL. The list at the bottom says what the numbers leave out.
 
+A category shown as a range, such as "$720.00 to $800.00", has purchases that may still belong to it. The first number is what is filed. The second adds every purchase with no category that could be one of its own. Give them a category and the range closes.
+
 **Worth settling first** shows up to three stores with the most money waiting for a category. Choose one and **Save**, as in Review, and the numbers above change.
 
 ## Ask
