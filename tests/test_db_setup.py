@@ -19,9 +19,9 @@ from redoubt.cli import main
 from redoubt.db.audit import audit_database
 from redoubt.db.bootstrap import APP_ROLE, MAINT_ROLE, OWNER_ROLE, BootstrapError, bootstrap
 from redoubt.db.migrate import (
-    HARNESS_MIGRATIONS,
     MigrationError,
     load_migrations,
+    migration_sets,
     run_migrations,
 )
 from redoubt.db.packs import PackDb, discover_packs
@@ -118,10 +118,14 @@ def test_two_runners_at_once_apply_each_file_once(
     bootstrap(fresh_settings, packs)
     with ThreadPoolExecutor(2) as pool:
         results = list(pool.map(lambda _: run_migrations(fresh_settings, packs), range(2)))
-    files = len(list(HARNESS_MIGRATIONS.glob("*.sql"))) + sum(
-        len(list(pack.migrations_dir.glob("*.sql"))) for pack in packs
-    )
-    assert sorted(len(result) for result in results) == [0, files]
+    # The lock is for one file at a time, so the two may share the files between them. What must
+    # hold is that no file is applied twice, and none is left out.
+    files = [
+        f"{name}/{path.name}"
+        for name, folder in migration_sets(packs)
+        for path in folder.glob("*.sql")
+    ]
+    assert sorted(name for result in results for name in result) == sorted(files)
 
 
 def test_migrate_alone_needs_no_superuser_password(
