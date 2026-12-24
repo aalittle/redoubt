@@ -73,6 +73,18 @@ Measured on Dec 23, 2026, after the run above, and not part of it (#144, [ADR 00
 
 The second row is the better guide to a real bank. Most of what it misses starts with words the grouping doesn't know, such as `PREAUTHORIZED DEBIT` and `VISA DEBIT`, or is cut short behind `PAYPAL *`. "Wrong" is 0 partly because no two of these stores have similar names, and each has one category. Real ones will do worse. `tests/test_store_suggestions.py` repeats it.
 
+## Regular payments
+
+Measured on Dec 24, 2026, and not part of the run above (#180, [ADR 0045](adr/0045-regular-payments-by-rules.md)). 300 made-up households, each with 70 ordinary shops over three years. In each, 8 regular payments were planted: 4 at one price, one that went up, one with a missing month, a bill that differs, and one paid yearly.
+
+| | Of | Found whole | |
+|---|---|---|---|
+| The 8 planted ones | 2,400 | 2,400 | 100% |
+| The same subscription at the busiest shop | 300 | 300 | 100% |
+| Ordinary shops taken for regular | 21,000 | 22 | about 1 in 14 households |
+
+**Don't expect 100% from a real bank.** The households were written by the author of the rules, so what was planted has the shape that the rules look for. Real payments also move by more days, change price more, and come under names that change. Of the 22 false alarms, 19 are two or three visits that happened to be a year apart. `tests/test_regular.py` repeats it.
+
 ## A change in a year's spending
 
 Measured on Dec 23, 2026, and not part of the run above ([ADR 0031](adr/0031-a-change-must-beat-chance.md)). In 300 made-up households nothing changes over the year, so any change named is a false alarm. Then groceries, dining, shopping and gas were each raised in the last six months, 1,200 tries for each size.

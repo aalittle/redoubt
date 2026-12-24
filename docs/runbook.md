@@ -112,6 +112,14 @@ A category shown as a range, such as "$720.00 to $800.00", has purchases that ma
 
 **What if** has a slider for each category, starting at its average month. Move one to see what the difference comes to over a year, and in how many past months it was really like that. It is arithmetic and not advice, and nothing is saved.
 
+## Regular payments
+
+**Regular payments** lists what comes back every month or every year, the dearest first, with what it costs in a year. It says what is new, what went up, and what stopped. **See the rows** shows the payments behind each one. No model runs, and it gives no advice.
+
+A new one shows after 3 payments at one price, or 4 if the amount differs each time. Payments that come weekly or every three months are missed. If one shows twice under two names, use **Mark two names as one store** on Review.
+
+A payment counts as stopped only when newer purchases from its account were imported. So import your newest files first.
+
 ## Agent
 
 **Agent** shows how its suggestions turned out, by month, with rules and guesses counted apart. A suggestion is right if you approved it and never changed it, so one approved without a close look counts as right too. Below that are the rules you approved, the names you marked as one store, the charges you marked as expected, your notes, what the agent may do, and the last result of `redoubt evals` on this computer.

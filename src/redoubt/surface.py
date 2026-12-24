@@ -273,6 +273,7 @@ class Row:
     value: str  # the same, as the person reads it, with both ends when it is a range
     high: Decimal | None = None  # the most it could be, while that isn't settled
     question: str | None = None  # when this row has rows of its own to open
+    details: Sequence[str] = ()  # what there is to know about it, a sentence each
 
 
 @dataclass(frozen=True)

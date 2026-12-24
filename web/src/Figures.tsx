@@ -289,6 +289,19 @@ function Bars({ block, onPress }: { block: Of<"series">; onPress: (id: string) =
 
 function Parts({ block, onPress }: { block: Of<"listing">; onPress: (id: string) => void }) {
   const most = Math.max(0, ...block.rows.map((row) => row.high ?? row.size));
+  if (block.rows.some((row) => row.details.length > 0)) {
+    return (
+      <section>
+        <h3>{block.label}</h3>
+        <Described
+          items={block.rows.map((row) => ({ ...row, question: row.question ?? block.question }))}
+          top={most}
+          onPress={onPress}
+        />
+        <p className="quiet">{block.note}</p>
+      </section>
+    );
+  }
   return (
     <section>
       <h3>{block.label}</h3>
@@ -324,6 +337,41 @@ function SeeRows({ of, question, onPress }: { of: string; question: string; onPr
   );
 }
 
+/** Parts with something to say about each one: too much to fit beside its bar. */
+function Described({
+  items,
+  top,
+  onPress,
+}: {
+  items: { label: string; size: number; value: string; question: string; details: string[] }[];
+  top: number;
+  onPress: (id: string) => void;
+}) {
+  return (
+    <ul className="lines">
+      {items.map((item) => (
+        <li key={item.label}>
+          <div className="apart">
+            <div className="line-head">
+              <strong>{item.label}</strong>
+              <strong className="amount">{item.value}</strong>
+            </div>
+            <span className="bar" aria-hidden="true">
+              <span style={{ width: `${share(item.size, top)}%` }} />
+            </span>
+            {item.details.map((detail, index) => (
+              <p key={index} className="quiet">
+                {detail}
+              </p>
+            ))}
+          </div>
+          <SeeRows of={item.label} question={item.question} onPress={onPress} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** What made one amount differ from another, each part with what it was made of. */
 function Apart({
   block,
@@ -337,27 +385,7 @@ function Apart({
   return (
     <section>
       <Title>{block.label}</Title>
-      <ul className="lines">
-        {block.items.map((item) => (
-          <li key={item.label}>
-            <div className="apart">
-              <div className="line-head">
-                <strong>{item.label}</strong>
-                <strong className="amount">{item.value}</strong>
-              </div>
-              <span className="bar" aria-hidden="true">
-                <span style={{ width: `${share(item.size, block.top)}%` }} />
-              </span>
-              {item.details.map((detail, index) => (
-                <p key={index} className="quiet">
-                  {detail}
-                </p>
-              ))}
-            </div>
-            <SeeRows of={item.label} question={item.question} onPress={onPress} />
-          </li>
-        ))}
-      </ul>
+      <Described items={block.items} top={block.top} onPress={onPress} />
       <p className="quiet">{block.note}</p>
       <button className="go" onClick={() => onPress(block.question)}>
         See how it was worked out<span className="heard">: {block.label}</span>
