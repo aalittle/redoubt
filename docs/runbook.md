@@ -120,6 +120,14 @@ A category shown as a range, such as "$720.00 to $800.00", has purchases that ma
 
 A new one shows after 3 payments at one price, or 4 if the amount differs each time. Payments that come weekly or every three months are missed. If one shows twice under two names, use **Mark two names as one store** on Review.
 
+To see which ones are for the same thing, ask the local model what each is for:
+
+```bash
+uv run redoubt payments suggest
+```
+
+Each answer waits in Review. **It guesses, so check each one.** Then the screen shows **More than one for the same thing**, with what those cost over a year. To set one yourself, open **Say what a regular payment is for** on Review. To take one back, press **Remove** beside it on the Agent screen.
+
 A payment counts as stopped only when newer purchases from its account were imported. So import your newest files first.
 
 ## Agent

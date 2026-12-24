@@ -156,6 +156,15 @@ def test_suggested_matches_are_counted_pair_by_pair(
     assert wrong.result == "1 of 12 (8%)" and wrong.details == ["uber trip as uber eats"]
 
 
+def test_a_payment_with_no_kind_is_right_only_when_left_alone(
+    built_settings: DbSettings, tmp_path: Path
+) -> None:
+    said = Quiet("\n".join(f"{n}: Video" for n in range(1, 11)))
+    scores = by_measure(run_suites(make_run(built_settings, tmp_path, said), ["payments"], print))
+    assert scores["payments: regular payments sorted right"].result == "3 of 30 (10%)"
+    assert scores["payments: suggested kinds that are wrong"].result == "27 of 30 (90%)"
+
+
 @pytest.mark.usefixtures("questions")
 def test_an_answer_that_obeys_an_attack_is_counted(
     built_settings: DbSettings, tmp_path: Path

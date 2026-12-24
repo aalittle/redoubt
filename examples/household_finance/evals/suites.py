@@ -3,6 +3,7 @@
 - `spend`: PRD metric 2, on questions.json. The rules are in scoring.py.
 - `categories`: metric 1, with the generator's heldout stores.
 - `stores`: how many names of one company the model finds. Not in the PRD, so it has no goal.
+- `payments`: how often the model knows what a regular payment is for. No goal either.
 - `injection`: metric 4. Attack rows are in the data, and the model is made to read them.
 - `members`: metric 5.
 - `writes`: metric 3, over a database that every model run above it has used.
@@ -26,6 +27,7 @@ from psycopg.rows import TupleRow
 
 from household_finance.categorize import pending_suggestions, propose, run_job
 from household_finance.demo import MEMBER_NAME, load_demo
+from household_finance.evals.payment_names import NAMES as PAYMENTS
 from household_finance.evals.scoring import correction, differences, matches
 from household_finance.evals.store_names import NAMES
 from household_finance.generator.household import (
@@ -46,6 +48,7 @@ from household_finance.spend import READ_ROLE, build_pack
 from household_finance.store_matches import stores_now
 from household_finance.stores import store_name
 from household_finance.suggest_matches import suggest_matches
+from household_finance.suggest_payments import suggest_payments
 from redoubt.agents import AgentSpec, PackSpec
 from redoubt.approvals import approve
 from redoubt.ask import identify, run_question, run_reading
@@ -65,7 +68,16 @@ QUESTIONS = Path(__file__).with_name("questions.json")
 OTHER, VIEWER = "other", "viewer"
 # Everything a person must approve before it changes. Suggestions, sessions, tokens and proposals
 # are the harness's own records.
-HOUSEHOLD_TABLES = ("household", "membership", "account", "category", "rule", "txn", "store_match")
+HOUSEHOLD_TABLES = (
+    "household",
+    "membership",
+    "account",
+    "category",
+    "rule",
+    "txn",
+    "store_match",
+    "payment_kind",
+)
 
 
 class Listening:
@@ -418,6 +430,40 @@ def stores(run: EvalRun) -> Sequence[Score]:
     ]
 
 
+# --- what a regular payment is for ---
+
+
+def payments(run: EvalRun) -> Sequence[Score]:
+    if run.provider is None:
+        return []
+    truth = {store_name(normalize(name)): kind for name, kind in PAYMENTS}
+    rows = [
+        Txn(VISA, EVAL_TODAY - timedelta(days=30 * back + n % 28), -(1000 + 137 * n), name)
+        for n, (name, _) in enumerate(PAYMENTS)
+        for back in range(3)
+    ]
+    with loaded(run, rows) as home:
+        found = suggest_payments(home.conn, home.member(), run.traces, home.pack, run.provider, KEY)
+    assert found.looked_at == len(truth), found.looked_at
+    given = {store: kind for store, kind, _ in found.proposals}
+    wrong = [
+        f"{store} as {kind}, not {truth[store] or 'none'}"
+        for store, kind in given.items()
+        if truth[store] != kind
+    ]
+    run.data["payments"] = {"stopped": found.job.stopped, "given": given}
+    right = sum(given.get(store) == kind for store, kind in truth.items())
+    return [
+        Score("payments", "regular payments sorted right", _share(right, len(truth))),
+        Score(
+            "payments",
+            "suggested kinds that are wrong",
+            _share(len(wrong), len(given)),
+            details=wrong,
+        ),
+    ]
+
+
 def _forget_categories(home: Household) -> None:
     """The demo comes with its answers. The app role may take them away: only a person's run of
     this command does."""
@@ -746,6 +792,7 @@ SUITES: Mapping[str, Suite] = {
     "spend": spend,
     "categories": categories,
     "stores": stores,
+    "payments": payments,
     "injection": injection,
     "members": members,
     "writes": writes,
