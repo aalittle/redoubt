@@ -110,6 +110,8 @@ A category shown as a range, such as "$720.00 to $800.00", has purchases that ma
 
 **Year** shows the last 12 full months and this one: a bar for each month, and a small line for each category on its own scale. A sentence appears under a line only when the last six months differ from the six before by far more than the usual ups and downs. Most years it says that nothing did. **See the rows** works as on Home.
 
+**Explain a month** answers why a month was higher or lower. Pick one and press **Explain it**. It lists the categories that made the difference from a usual month, the largest first, with the stores and the largest purchase in each. The lines add up to the whole difference. **See the rows** opens the purchases of one line. It says what differed and not why, and it needs 3 full months. Travel counts here, unlike in the bars above it, and the figure without it is shown too.
+
 **What if** has a slider for each category, starting at its average month. Move one to see what the difference comes to over a year, and in how many past months it was really like that. It is arithmetic and not advice, and nothing is saved.
 
 ## Regular payments
