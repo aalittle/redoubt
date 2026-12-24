@@ -253,7 +253,7 @@ def shop_of(shops: Mapping[str, str], description: str) -> str:
 
 def settled_shops(shops: Mapping[str, str], filed: Iterable[tuple[str, int]]) -> dict[str, int]:
     """Each store whose filed purchases all have one category -> that category. `filed` is every
-    description with the category it was given. A store with two has no answer, so it is left out."""
+    description with the category it was given. A store with two is left out."""
     found: dict[str, set[int]] = {}
     for description, category in filed:
         found.setdefault(shop_of(shops, description), set()).add(category)
