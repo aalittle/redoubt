@@ -8,11 +8,13 @@ the page is told why. See docs/adr/0028-packs-describe-screens.md.
 """
 
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Generator, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import redoubt
 from redoubt.ask import Caller, run_traced
@@ -30,6 +32,61 @@ from redoubt.trace import (
 )
 
 
+@dataclass
+class _Run:
+    """One opening, while it is being traced."""
+
+    id: UUID
+    trace: TraceWriter
+    problem: str | None = "nothing was shown"
+    queries: int = 0
+
+
+@contextmanager
+def _traced(
+    screen: Screen, pack: str, what: str, root: Path, now: datetime, caller: Caller
+) -> Generator[_Run]:
+    """A trace with a start and an end. Whatever goes wrong inside is recorded, and `problem` then
+    says so in words that quote no data."""
+    started = time.monotonic()
+    run_id = uuid4()
+    with TraceWriter(trace_path(root, run_id, now.date()), run_id) as trace:
+        run = _Run(run_id, trace)
+        trace.emit(
+            RunStart,
+            session_id=caller.session_id,
+            membership_id=caller.membership_id,
+            role=caller.role,
+            surface=caller.surface,
+            agent=screen.name,
+            pack=pack,
+            user_input=what,
+            harness_version=redoubt.__version__,
+            eval_mode=False,
+            kind="screen",
+        )
+        trace.emit(RouteEvent, route="rules", provider="screen", reason="fixed questions")
+        try:
+            yield run
+        except ReadingUnavailable as error:
+            run.problem = str(error)
+            trace.emit(ErrorEvent, where="screen", message=run.problem, recoverable=True)
+        except Exception as error:  # end the run with a record, as the agent loop does
+            run.problem = f"internal error: {type(error).__name__}"
+            trace.emit(ErrorEvent, where="screen", message=repr(error), recoverable=False)
+        trace.emit(
+            RunEnd,
+            stop_reason="answered" if run.problem is None else "error",
+            error=run.problem,
+            answer=None,
+            steps=0,
+            tool_calls=run.queries,
+            tokens_in=0,
+            tokens_out=0,
+            latency_ms=int((time.monotonic() - started) * 1000),
+        )
+
+
 def open_screen(
     screen: Screen,
     pack: str,
@@ -39,58 +96,24 @@ def open_screen(
     caller: Caller,
 ) -> dict[str, Any]:
     """What the browser shows, with each question's reading, SQL, and why it has no answer."""
-    run_id = uuid4()
-    started = time.monotonic()
     view: dict[str, Any] | None = None
     asked: Sequence[Question] = ()
     answers: dict[str, ToolResult | None] = {}
     errors: dict[str, str] = {}
-    problem: str | None = None
-    with TraceWriter(trace_path(root, run_id, now().date()), run_id) as trace:
-        trace.emit(
-            RunStart,
-            session_id=caller.session_id,
-            membership_id=caller.membership_id,
-            role=caller.role,
-            surface=caller.surface,
-            agent=screen.name,
-            pack=pack,
-            user_input=screen.title,
-            harness_version=redoubt.__version__,
-            eval_mode=False,
-            kind="screen",
-        )
-        trace.emit(RouteEvent, route="rules", provider="screen", reason="fixed questions")
-        try:
-            asked = screen.questions()
-            if len({question.id for question in asked}) != len(asked):
-                raise ValueError("two questions of a screen have the same id")
-            for question in asked:
-                answers[question.id], error = _answer(screen, question, trace)
-                if error is not None:
-                    errors[question.id] = error
-            view = screen_json(screen.draw(answers), asked)
-        except ReadingUnavailable as error:
-            problem = str(error)
-            trace.emit(ErrorEvent, where="screen", message=problem, recoverable=True)
-        except Exception as error:  # end the run with a record, as the agent loop does
-            problem = f"internal error: {type(error).__name__}"
-            trace.emit(ErrorEvent, where="screen", message=repr(error), recoverable=False)
-        trace.emit(
-            RunEnd,
-            stop_reason="error" if view is None else "answered",
-            error=problem,
-            answer=None,
-            steps=0,
-            tool_calls=sum(q.reading.sql is not None for q in asked if q.id in answers),
-            tokens_in=0,
-            tokens_out=0,
-            latency_ms=int((time.monotonic() - started) * 1000),
-        )
+    with _traced(screen, pack, screen.title, root, now(), caller) as run:
+        asked = screen.questions()
+        if len({question.id for question in asked}) != len(asked):
+            raise ValueError("two questions of a screen have the same id")
+        for question in asked:
+            answers[question.id], error = _answer(screen, question, run)
+            if error is not None:
+                errors[question.id] = error
+        view = screen_json(screen.draw(answers), asked)
+        run.problem = None
     return {
-        "run_id": str(run_id),
+        "run_id": str(run.id),
         "title": screen.title,
-        "error": problem,
+        "error": run.problem,
         "view": view,
         "questions": [
             {
@@ -108,11 +131,43 @@ def open_screen(
     }
 
 
-def _answer(
-    screen: Screen, question: Question, trace: TraceWriter
-) -> tuple[ToolResult | None, str | None]:
+def open_rows(
+    screen: Screen,
+    pack: str,
+    question_id: str,
+    root: Path,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    *,
+    caller: Caller,
+) -> dict[str, Any] | None:
+    """The rows behind one question's answer, or None if the screen has no such question."""
+    question: Question | None = None
+    result: ToolResult | None = None
+    with _traced(screen, pack, f"{screen.title}: rows", root, now(), caller) as run:
+        question = next((q for q in screen.questions() if q.id == question_id), None)
+        if question is None:
+            run.problem = "no such question"
+        elif question.rows_sql is None:
+            run.problem = "the rows behind this can't be listed"
+        else:
+            run.queries += 1
+            result, run.problem = run_traced(screen.rows, question.rows_sql, run.trace, question.id)
+    if question is None and run.problem == "no such question":
+        return None
+    table = None if result is None else result.table
+    return {
+        "run_id": str(run.id),
+        "error": run.problem,
+        "table": None
+        if table is None
+        else {"columns": list(table.columns), "rows": [list(row) for row in table.rows]},
+        "truncated": result is not None and result.truncated,
+    }
+
+
+def _answer(screen: Screen, question: Question, run: _Run) -> tuple[ToolResult | None, str | None]:
     reading = question.reading
-    trace.emit(
+    run.trace.emit(
         ReadingEvent,
         fields={f.name: f.value for f in reading.fields},
         sources={f.name: f.source for f in reading.fields},
@@ -123,7 +178,8 @@ def _answer(
     )
     if reading.sql is None:
         return None, "; ".join(reading.missing)
-    result, error = run_traced(screen.run, reading.sql, trace, question.id)
+    run.queries += 1
+    result, error = run_traced(screen.run, reading.sql, run.trace, question.id)
     if result is not None and result.truncated:
         # Some rows are missing, so a total worked out from them would be too low.
         return None, "there are too many rows to add up"

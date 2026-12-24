@@ -1,0 +1,155 @@
+"""The finance pack's Home screen: what it says, and what it does when it can't tell."""
+
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+from household_finance.demo import load_demo
+from household_finance.generator.household import DEFAULT_SEED, build_clean
+from household_finance.home import BY_MONTH, THIS_MONTH, HomeScreen
+from household_finance.reading import FinanceReader, Vocabulary
+from household_finance.spend import build_pack
+
+from redoubt.ask import Caller
+from redoubt.db.bootstrap import APP_ROLE
+from redoubt.db.settings import DbSettings
+from redoubt.screens import open_rows, open_screen
+from redoubt.surface import Figure, Listing, QueueLink, ScreenView, Series
+from redoubt.tools import Table, ToolResult
+
+TODAY = date(2026, 12, 23)
+CALLER = Caller(uuid4(), "owner", "web", uuid4())
+
+
+def unused(_: str) -> ToolResult:
+    raise AssertionError("this test runs no SQL")
+
+
+def home(categories: tuple[str, ...] = ("Groceries", "Income", "Travel")) -> HomeScreen:
+    vocab = Vocabulary.from_names(["LOBLAWS"], list(categories), ["Visa"], ["Card payments"])
+    return HomeScreen(FinanceReader(vocab, TODAY, unused), TODAY, unused)
+
+
+def rows(*pairs: tuple[str | None, str]) -> ToolResult:
+    return ToolResult(data={}, row_count=len(pairs), table=Table(("name", "total"), pairs))
+
+
+MONTHS = rows(
+    ("2026-08", "50.00"),  # the first month there is: it may have begun part way through
+    ("2026-09", "1000.00"),
+    ("2026-10", "1100.00"),
+    ("2026-11", "1500.00"),
+    ("2026-12", "900.00"),
+)
+CATEGORIES = rows((None, "80.00"), ("Groceries", "720.00"), ("Travel", "250.50"))
+
+
+def drawn(by_month: ToolResult | None, by_category: ToolResult | None) -> ScreenView:
+    return home().draw({BY_MONTH: by_month, THIS_MONTH: by_category})
+
+
+def figures(view: ScreenView) -> dict[str, tuple[str, str]]:
+    return {b.label: (b.value, b.note) for b in view.blocks if isinstance(b, Figure)}
+
+
+def test_a_usual_month_leaves_out_this_one_and_the_first_one() -> None:
+    view = drawn(MONTHS, CATEGORIES)
+    assert figures(view) == {
+        "December so far": ("$900.00", "As of December 23"),
+        "A usual month": ("$1,200.00", "The average, September 2026 to November 2026"),
+        "November 2026": ("$1,500.00", "$300.00 over a usual month"),
+    }
+    assert view.headline == "You've spent $900.00 so far in December"
+    # Part of a month is never set against a whole one.
+    assert "can't be compared yet" in view.summary
+
+
+def test_a_month_with_no_rows_between_two_others_counts_as_nothing_spent() -> None:
+    gap = rows(*(("2026-07", "10"), ("2026-08", "300"), ("2026-11", "300"), ("2026-12", "5")))
+    # August to November is four months, two of them with nothing: 600 / 4.
+    assert figures(drawn(gap, CATEGORIES))["A usual month"][0] == "$150.00"
+
+
+def test_too_little_history_gives_no_usual_month() -> None:
+    view = drawn(rows(("2026-10", "5"), ("2026-11", "7"), ("2026-12", "9")), CATEGORIES)
+    assert list(figures(view)) == ["December so far"]
+    assert "needs 3 full months" in view.summary
+
+
+def test_the_chart_marks_the_month_that_is_not_over() -> None:
+    (chart,) = [b for b in drawn(MONTHS, CATEGORIES).blocks if isinstance(b, Series)]
+    assert [p.unfinished for p in chart.points] == [False, False, False, False, True]
+
+
+def test_what_has_no_category_is_its_own_line_and_leads_to_review() -> None:
+    view = drawn(MONTHS, CATEGORIES)
+    (parts,) = [b for b in view.blocks if isinstance(b, Listing)]
+    assert [(row.label, row.value) for row in parts.rows] == [
+        ("Groceries", "$720.00"),
+        ("Travel", "$250.50"),
+        ("No category yet", "$80.00"),
+    ]
+    assert parts.note == "$1,050.50 in all"
+    assert any(isinstance(b, QueueLink) and "$80.00" in b.note for b in view.blocks)
+    sorted_out = drawn(MONTHS, rows(("Groceries", "800.00")))
+    assert not any(isinstance(b, QueueLink) for b in sorted_out.blocks)
+
+
+def test_what_the_figures_leave_out_is_said() -> None:
+    limits = " ".join(drawn(MONTHS, CATEGORIES).limits)
+    assert "Travel is left out" in limits and "December has $250.50 of it" in limits
+    assert "Card payments" in limits
+    # A household with no such category has nothing to leave out.
+    plain = home(("Groceries",))
+    assert plain.uneven == []
+    assert "Travel" not in " ".join(plain.draw({BY_MONTH: MONTHS, THIS_MONTH: None}).limits)
+
+
+def test_no_answer_is_never_shown_as_a_number() -> None:
+    view = drawn(None, None)
+    assert view.headline == "Can't tell how December is going"
+    assert figures(view) == {"Where it went in December": ("Can't tell", "")}
+    assert "$" not in view.headline + view.summary
+
+
+def test_an_empty_household_is_told_what_to_do() -> None:
+    view = drawn(rows(), rows())
+    assert view.headline == "Nothing to show yet" and list(view.blocks) == []
+
+
+# --- against Postgres ---
+
+
+@pytest.fixture
+def screen(built_settings: DbSettings) -> HomeScreen:
+    with built_settings.connect(APP_ROLE) as conn:
+        load_demo(conn, build_clean(DEFAULT_SEED, TODAY))
+    surface = build_pack(built_settings, today=lambda: TODAY).surface
+    assert surface is not None
+    (found,) = surface.screens
+    assert isinstance(found, HomeScreen)
+    return found
+
+
+def test_every_number_adds_up_from_the_rows_behind_it(screen: HomeScreen, tmp_path: Path) -> None:
+    shown = open_screen(screen, "household_finance", tmp_path, caller=CALLER)
+    assert shown["error"] is None and [q["error"] for q in shown["questions"]] == [None, None]
+    by_label = {b["label"]: b for b in shown["view"]["blocks"] if "label" in b}
+    listing = by_label["Where it went in December"]
+
+    def behind(question: str) -> list[list[str | None]]:
+        found = open_rows(screen, "household_finance", question, tmp_path, caller=CALLER)
+        assert found is not None and found["error"] is None and not found["truncated"]
+        assert found["table"]["columns"][0] == "posted_on"
+        return found["table"]["rows"]
+
+    counted = behind(THIS_MONTH)
+    total = sum((Decimal(row[-1] or 0) for row in counted), Decimal(0))
+    assert listing["note"] == f"${total:,.2f} in all"
+    december = [
+        Decimal(row[-1] or 0) for row in behind(BY_MONTH) if (row[0] or "").startswith("2026-12")
+    ]
+    assert by_label["December so far"]["value"] == f"${sum(december):,.2f}"
+    assert "Travel" not in {row[2] for row in behind(BY_MONTH)}

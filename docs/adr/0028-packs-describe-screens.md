@@ -15,7 +15,9 @@ The harness can draw a pack's queue, forms and importer (ADR 0015), and has no s
 3. **A question is a whole reading.** The pack states each field, as a person's correction would, so there is no text to misread. It is the same `Reading` that Ask shows (ADR 0012).
 4. **Every number names its question.** `screen_json` refuses a figure whose question was not asked, because nobody could check it.
 5. **No answer is not a zero.** A question that failed reaches the pack as `None`. The pack says it can't tell.
-6. **The pack owns the wording** for the few places where the page must name the data (`Wording`). A test fails if a finance word appears in `web/src/`.
+6. **The rows behind a number are one press away.** A question can carry a second query that finds them. It is built from the same conditions as the answer.
+7. **A pack's first screen opens the page.** Ask is one press away. Someone who has just arrived has no question yet.
+8. **The pack owns the wording** for the few places where the page must name the data (`Wording`). A test fails if a finance word appears in `web/src/`.
 
 ## Rejected
 

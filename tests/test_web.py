@@ -8,7 +8,7 @@ import json
 import os
 import socket
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from pathlib import Path
@@ -56,7 +56,7 @@ from redoubt.memory import memory_setup
 from redoubt.query_isolation import QueryResult, QueryTimedOut, _fetch_capped  # pyright: ignore[reportPrivateUsage]
 from redoubt.reading import Reader, Reading, ReadingField
 from redoubt.signing import derive_key
-from redoubt.surface import SurfaceError
+from redoubt.surface import Screen, SurfaceError
 from redoubt.trace import (
     Blocked,
     ErrorEvent,
@@ -129,11 +129,17 @@ class World:
             assert agent.reader is not None
             return agent, agent.reader
 
+        def screens() -> tuple[str, Sequence[Screen]]:
+            surface = build_pack(settings).surface
+            assert surface is not None
+            return "household_finance", surface.screens
+
         self.services = Services(
             settings=settings,
             kinds={**KINDS, "own_note": OWN_NOTE},
-            surface=SURFACE,
+            surface=replace(SURFACE, screens=screens()[1]),
             asker=asker,
+            screens=screens,
             trace_root=self.traces,
             master_key=KEY,
             port=PORT,
@@ -617,10 +623,20 @@ def test_a_screen_from_any_pack_is_served_and_is_this_members_own(
     assert browser.http.get("/api/screens/garden").status_code == 200
 
 
+def test_home_shows_the_household_and_the_rows_behind_a_number(owner: Browser) -> None:
+    assert owner.http.get("/api/pack").json()["screens"] == [{"name": "home", "title": "Home"}]
+    shown = owner.http.get("/api/screens/home").json()
+    assert shown["error"] is None and shown["view"]["headline"]
+    behind = owner.http.get("/api/screens/home/by_month").json()
+    assert behind["error"] is None and behind["table"]["columns"][-1] == "amount"
+    assert owner.http.get("/api/screens/home/nope").status_code == 404
+
+
 def test_a_screen_needs_a_profile(world: World, owner: Browser) -> None:
     world.add_viewer()  # so that there is someone to choose between
     nobody = Browser(world.app)
-    assert nobody.http.get("/api/screens/garden").status_code == 401
+    for path in ("/api/screens/home", "/api/screens/home/by_month"):
+        assert nobody.http.get(path).status_code == 401
 
 
 def test_a_correction_names_the_run_it_corrects(world: World, owner: Browser) -> None:

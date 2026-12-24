@@ -70,6 +70,10 @@ A rule's suggestion always has confidence 1, because the rule is yours. A model'
 
 After each import, do steps 4 and 5 again.
 
+## Home
+
+The page opens on **Home** once someone has a profile. It shows this month so far, a usual month, each month of the last year, and where this month's money went. No model runs. Press a number, or **See the rows**, to see the rows it was made from, how it was asked and the SQL. The list at the bottom says what the numbers leave out.
+
 ## Ask
 
 Type a question in plain words, such as "How much did I spend on groceries in October 2026?" **How it was read** shows each part of the question as it was understood, and whether that came from your words or was assumed. Check it before trusting the number. If a part is wrong, pick it under **Something wrong?**, choose **Change**, type the right value, and ask again.

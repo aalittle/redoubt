@@ -20,7 +20,8 @@ from redoubt.tools import Table, ToolError, ToolResult
 
 def question(name: str, label: str) -> Question:
     fields = (ReadingField("measure", name, "default"),)
-    return Question(name, label, Reading(fields, f"SELECT {name} FROM beds"))
+    reading = Reading(fields, f"SELECT {name} FROM beds")
+    return Question(name, label, reading, f"SELECT bed, {name} FROM beds")
 
 
 class GardenScreen:
@@ -42,6 +43,10 @@ class GardenScreen:
         if name not in self.results:
             raise ToolError("the query took too long")
         return self.results[name]
+
+    def rows(self, sql: str) -> ToolResult:
+        self.ran.append(sql)
+        return result(("North", "bean"), ("South", "leek"))
 
     def draw(self, answers: Answers) -> ScreenView:
         water, plants = answers["water"], answers["plants"]
