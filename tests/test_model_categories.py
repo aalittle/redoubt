@@ -15,11 +15,14 @@ from household_finance.categorize import (
     reject_suggestions,
     run_job,
 )
+from household_finance.examples import MOST, Filed, choose
 from household_finance.kinds import KINDS
 from household_finance.model_categories import (
     BATCH,
+    Comparison,
     ModelResult,
     ask_a_few,
+    compare,
     parse_answer,
     run_model_job,
 )
@@ -151,6 +154,90 @@ def test_the_page_asks_about_a_few_stores_at_a_time(world: World) -> None:
     assert not set(second.asked) & set(first.asked)
     everything = step([*first.asked, *second.asked])
     assert (everything.asked, everything.left) == ([], 0) and len(world.provider.requests) == 2
+
+
+def file_store(world: World, description: str, category: str, source: str = "human") -> None:
+    world.admin.execute(
+        "update txn set category_source = %s, category_id = (select id from category"
+        " where name = %s) where norm_description = %s",
+        (source, category, description),
+    )
+
+
+def test_the_model_is_shown_how_other_stores_were_filed(world: World) -> None:
+    world.buy("CORNER BAKERY", "FRESH MART", "TWO WAYS", "TWO WAYS #2", "MART CORNER")
+    file_store(world, "CORNER BAKERY", "Dining")
+    file_store(world, "FRESH MART", "Groceries")
+    file_store(world, "TWO WAYS", "Dining")
+    file_store(world, "TWO WAYS #2", "Groceries")  # one store, two categories: no example of either
+    world.job(answer("1: Groceries"))
+    _, user, _, document = world.provider.requests[0].messages
+    assert "`filed`" in str(user) and "BAKERY" not in str(user)  # the names are only data
+    assert isinstance(document, ToolMessage)
+    data = str(document)
+    assert "CORNER BAKERY" in data and "FRESH MART" in data and "TWO WAYS" not in data
+
+
+def test_a_household_that_filed_nothing_gets_the_prompt_that_was_measured(world: World) -> None:
+    world.buy("SHOP")
+    world.job(answer("1: Dining"))
+    _, user, _, document = world.provider.requests[0].messages
+    assert "Give a category for each of these 1 transactions." in str(user)
+    assert "`filed`" not in str(user) and "filed" not in str(document)
+
+
+def test_a_rejected_category_is_named_and_not_taken_again(world: World) -> None:
+    world.buy("SHOP")
+    world.job(answer("1: Dining"))
+    ids = [s.txn for s in pending_suggestions(world.conn)]
+    assert reject_suggestions(world.conn, world.owner, world.root, ids) == 1
+    world.buy("SHOP")  # another purchase there, which nobody has rejected anything for
+    job = world.job(answer("1: Dining"))
+    _, user, _, document = world.provider.requests[0].messages
+    assert "`not`" in str(user) and "'not': ['Dining']" in str(document)
+    assert (job.suggested, job.unsure) == (0, 1)
+    assert world.job(answer("1: Groceries")).suggested == 2
+
+
+def test_examples_are_a_few_for_each_category_and_the_ones_most_alike() -> None:
+    def one(store: str, category: str, count: int = 1) -> Filed:
+        return Filed(store, category, count, ("out",))
+
+    towns = [one(f"SHOP{name} HALIFAX", "Shopping") for name in "ABCDEF"]
+    filed = [one("BURGER BARN DARTMOUTH", "Dining"), one("ASKED", "Dining"), *towns]
+    shown = [found.store for found in choose(["BURGER BARN HALIFAX", "ASKED"], filed)]
+    assert "BURGER BARN DARTMOUTH" in shown[-2:]  # the ones most alike come last
+    assert "ASKED" not in shown  # a store is never an example for itself
+    assert len([store for store in shown if store.startswith("SHOP")]) <= 3
+    many = [one(f"STORE{chr(65 + n // 26)}{chr(65 + n % 26)}", f"C{n % 60}") for n in range(300)]
+    assert len(choose(["NEW"], many)) == MOST
+    assert choose(["NEW"], []) == []
+
+
+def test_the_comparison_saves_nothing_and_never_shows_a_store_its_own_answer(world: World) -> None:
+    names = [f"SHOP {chr(65 + n)}{chr(65 + n)}" for n in range(21)]
+    world.buy(*names)
+    for name in names[:20]:
+        file_store(world, name, "Dining")
+    file_store(world, names[20], "Dining", source="model")  # it would be marking its own work
+
+    def go(*script: Any) -> Comparison:
+        world.provider = FakeProvider(*script)
+        pack, provider = world.pack, world.provider
+        return compare(world.conn, world.owner, world.root, pack, provider, b"m" * 32)
+
+    right = answer("\n".join(f"{n}: Dining" for n in range(1, 11)))
+    found = go(answer("1: Dining\n2: Income"), right, answer("none"), right)
+    assert found == Comparison(asked=20, alone=1, shown=20, alone_silent=18, shown_silent=0)
+    assert world.waiting() == {}
+    for request in world.provider.requests:
+        document = request.messages[-1]
+        assert isinstance(document, ToolMessage)
+        data = str(document)
+        assert all(data.count(f"{name}'") <= 1 for name in names)
+    file_store(world, names[0], "Dining", source="model")
+    with pytest.raises(CategorizeError, match="there are 19"):
+        go()
 
 
 def test_a_round_with_no_answer_says_why(world: World) -> None:
