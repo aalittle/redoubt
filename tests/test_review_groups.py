@@ -118,7 +118,7 @@ def test_a_choice_is_forgotten_when_the_group_changes() -> None:
 def test_the_page_uses_this_code_and_shows_every_rows_text() -> None:
     """This only sees that the code is there. What it does was tried by hand, in a browser."""
     review = (SOURCE.parent / "Review.tsx").read_text()
-    row = review.split("function GroupRow(")[1].split("function AddForm(")[0]
+    row = (SOURCE.parent / "GroupRow.tsx").read_text().split("function GroupRow(")[1]
     assert "key={version(group)}" in review and "grouped(queue.items)" in review
     assert "sureOf(queue.items, off, limit)" in review and "decide(sure," in review
     assert "const items = ticked(group, off);" in row
@@ -126,3 +126,26 @@ def test_the_page_uses_this_code_and_shows_every_rows_text() -> None:
     assert "checked={!off.has(item.id)}" in row and "tick(item.id, e.target.checked)" in row
     assert "onSave(items, choice)" in row and "onReject(suggested)" in row
     assert re.search(r"group\.items\.map\(\(item\) => \(.*\{item\.label\}", row, re.DOTALL)
+
+
+def test_the_groups_to_settle_first_keep_the_packs_order() -> None:
+    items = [item("1", "BIG"), item("2", "SMALL", **RULE), item("3", "BIG"), item("4", "MIDDLE")]
+    names = ("BIG", "GONE", "MIDDLE", "SMALL")  # one was settled between the two answers
+    queue = {"items": items, "choices": [], "first": [{"group": n, "note": n} for n in names]}
+    script = (
+        "const page = await import(process.argv[1]);"
+        "console.log(JSON.stringify(page.leading(JSON.parse(process.argv[2]), 2)));"
+    )
+    command = [str(NODE), "--input-type=module", "-e", script, SOURCE.as_uri(), json.dumps(queue)]
+    found = json.loads(subprocess.run(command, capture_output=True, text=True, check=True).stdout)
+    # Not the ones with a suggestion first, as in Review: the pack said what matters most.
+    assert [g["group"]["name"] for g in found] == ["BIG", "MIDDLE"]
+    assert [g["note"] for g in found] == ["BIG", "MIDDLE"]
+    assert [i["id"] for i in found[0]["group"]["items"]] == ["1", "3"]
+
+
+def test_a_decision_is_made_the_same_way_on_every_screen() -> None:
+    for name in ("Review.tsx", "Figures.tsx"):
+        source = (SOURCE.parent / name).read_text()
+        assert "<GroupRow" in source and "save(items, choice, pack.wording.item)" in source
+        assert "/api/queue/decide" not in source and "/api/queue/correct" not in source

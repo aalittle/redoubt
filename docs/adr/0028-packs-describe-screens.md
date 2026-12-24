@@ -17,7 +17,8 @@ The harness can draw a pack's queue, forms and importer (ADR 0015), and has no s
 5. **No answer is not a zero.** A question that failed reaches the pack as `None`. The pack says it can't tell.
 6. **The rows behind a number are one press away.** A question can carry a second query that finds them. It is built from the same conditions as the answer.
 7. **A pack's first screen opens the page.** Ask is one press away. Someone who has just arrived has no question yet.
-8. **The pack owns the wording** for the few places where the page must name the data (`Wording`). A test fails if a finance word appears in `web/src/`.
+8. **A screen can settle the few groups that matter most.** The pack says which come first and what each is worth. The page keeps that order, and uses Review's own code for the decision.
+9. **The pack owns the wording** for the few places where the page must name the data (`Wording`). A test fails if a finance word appears in `web/src/`.
 
 ## Rejected
 

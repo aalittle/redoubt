@@ -1,7 +1,7 @@
 // How the review queue is grouped, and which rows a button changes. No React here, so
 // tests/test_review_groups.py can run it as it is.
 
-import type { QueueItem } from "./api";
+import type { Queue, QueueItem } from "./api";
 
 export type Group = { name: string; items: QueueItem[] };
 type Choice = { id: string; current: string | null; choice: string };
@@ -17,6 +17,17 @@ export function grouped(items: QueueItem[]): Group[] {
   // Those with a suggestion first, then the ones that would settle the most rows.
   const some = (group: Group) => Number(group.items.some((item) => item.suggested !== null));
   return [...groups.values()].sort((a, b) => some(b) - some(a) || b.items.length - a.items.length);
+}
+
+/** The groups to settle first, in the pack's order, with what the pack says each is worth. */
+export function leading(queue: Queue, most: number): { group: Group; note: string }[] {
+  const groups = new Map(grouped(queue.items).map((group) => [group.name, group]));
+  return queue.first
+    .flatMap(({ group: name, note }) => {
+      const group = groups.get(name);
+      return group ? [{ group, note }] : [];
+    })
+    .slice(0, most);
 }
 
 /** Changes when any row or suggestion does. The page then forgets what was chosen, so that a

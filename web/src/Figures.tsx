@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { get, type Block, type ScreenQuestion, type ScreenRows, type ScreenShown } from "./api";
+import { get, type Block, type Pack, type Queue, type ScreenQuestion, type ScreenRows, type ScreenShown } from "./api";
+import { GroupRow, reject, save } from "./GroupRow";
+import { leading, version } from "./groups";
 import { asText, Heading, Message, useAction } from "./shared";
 import type { Target } from "./Talk";
 
@@ -8,14 +10,20 @@ const OLD = 60_000; // ms. Coming back to the window sooner than this shows what
 /** A pack's screen. The page knows how to draw a figure, and not what any of them is about. */
 export function Figures({
   name,
+  pack,
+  owner,
   looks,
   changes,
+  onChanged,
   onReview,
   onSteps,
 }: {
   name: string;
+  pack: Pack;
+  owner: boolean;
   looks: number;
   changes: number;
+  onChanged: () => void;
   onReview: () => void;
   onSteps: (open: Target) => void;
 }) {
@@ -86,11 +94,16 @@ export function Figures({
               <Bars key={index} block={block} onPress={press} />
             ) : block.type === "listing" ? (
               <Parts key={index} block={block} onPress={press} />
-            ) : block.type === "queue_link" ? (
-              <section key={index} className="band blue">
-                <p>{block.note}</p>
-                <button onClick={onReview}>{block.label}</button>
-              </section>
+            ) : block.type === "queue_link" && pack.queue && shown ? (
+              <Decisions
+                key={index}
+                block={block}
+                pack={pack}
+                owner={owner}
+                asOf={shown.run_id}
+                onChanged={onChanged}
+                onReview={onReview}
+              />
             ) : null,
           )}
           <section>
@@ -168,6 +181,84 @@ function Parts({ block, onPress }: { block: Of<"listing">; onPress: (id: string)
       <p className="quiet">{block.note}</p>
       <button className="go" onClick={() => onPress(block.question)}>
         See the rows
+      </button>
+    </section>
+  );
+}
+
+const EMPTY: Queue = { items: [], choices: [], first: [] };
+
+/** The few decisions most worth making, here beside the figures they change. */
+function Decisions({
+  block,
+  pack,
+  owner,
+  asOf,
+  onChanged,
+  onReview,
+}: {
+  block: Of<"queue_link">;
+  pack: Pack;
+  owner: boolean;
+  asOf: string; // the run the figures came from: new figures, so look at the queue again
+  onChanged: () => void;
+  onReview: () => void;
+}) {
+  const [queue, setQueue] = useState(EMPTY);
+  const [lost, setLost] = useState(false); // the queue could not be read
+  const [off, setOff] = useState<ReadonlySet<string>>(new Set());
+  const { busy, note, act } = useAction();
+  const load = useCallback(async () => {
+    try {
+      setQueue(await get<Queue>("/api/queue"));
+      setLost(false);
+    } catch {
+      setQueue(EMPTY);
+      setLost(true);
+    }
+  }, []);
+  useEffect(() => {
+    void load();
+  }, [load, asOf]);
+  const change = (work: () => Promise<string>) =>
+    act(async () => {
+      try {
+        return await work();
+      } finally {
+        await load();
+        onChanged(); // and the figures are asked again
+      }
+    });
+  const groups = leading(queue, block.show);
+  if (groups.length === 0 && !lost && !note) return null;
+  return (
+    <section className="decisions">
+      <Heading about="queue">Worth settling first</Heading>
+      <Message note={note} />
+      {lost && <p className="note bad">What is waiting can't be read right now.</p>}
+      {groups.length > 0 && <p>{block.note}</p>}
+      {groups.length > 0 && !owner && <p className="quiet">You are a viewer. Only an owner can decide these.</p>}
+      {groups.length > 0 && queue.choices.length === 0 && (
+        <p className="quiet">There is nothing to choose from yet. Add some in Review.</p>
+      )}
+      <ul className="groups">
+        {groups.map(({ group, note }) => (
+          <GroupRow
+            key={version(group)}
+            group={group}
+            note={note}
+            same={pack.wording.group}
+            off={off}
+            setOff={setOff}
+            options={queue.choices}
+            disabled={busy || !owner}
+            onSave={(items, choice) => change(() => save(items, choice, pack.wording.item))}
+            onReject={(ids) => change(() => reject(ids))}
+          />
+        ))}
+      </ul>
+      <button className="go" onClick={onReview}>
+        {block.label}
       </button>
     </section>
   );

@@ -165,8 +165,11 @@ export default function Page() {
               <Figures
                 key={name}
                 name={name}
+                pack={pack}
+                owner={owner}
                 looks={looks}
                 changes={changes}
+                onChanged={reload}
                 onReview={() => setScreen("Review")}
                 onSteps={openSteps}
               />

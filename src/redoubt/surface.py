@@ -52,9 +52,18 @@ class QueueChoice:
 
 
 @dataclass(frozen=True)
+class Leading:
+    """A group worth settling before the others, and what it is worth, in the pack's words."""
+
+    group: str
+    note: str
+
+
+@dataclass(frozen=True)
 class QueueView:
     items: Sequence[QueueItem]
     choices: Sequence[str]
+    first: Sequence[Leading] = ()  # most worth settling first; the page keeps this order
 
 
 class ReviewQueue(Protocol):
@@ -197,10 +206,12 @@ class Listing:
 
 @dataclass(frozen=True)
 class QueueLink:
-    """A way to the review queue, with why it matters here."""
+    """A way to the review queue, with why it matters here. The first `show` of its leading groups
+    can be settled on the screen itself. With none left to show, the page leaves the link out."""
 
     label: str
     note: str = ""
+    show: int = 0
 
 
 Block = Figure | Series | Listing | QueueLink

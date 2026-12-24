@@ -4,6 +4,7 @@ These only translate between the harness's shapes and the functions the commands
 the browser and the terminal follow the same rules.
 """
 
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import get_args
@@ -28,6 +29,7 @@ from redoubt.members import Member
 from redoubt.surface import (
     Draft,
     FormField,
+    Leading,
     PackSurface,
     QueueChoice,
     QueueItem,
@@ -75,7 +77,14 @@ class CategoryQueue:
             )
             for row in rows
         ]
-        return QueueView(items, sorted(category_ids(conn)))
+        at_stake: Counter[str] = Counter()  # in cents, money in and out alike: both move a total
+        for item, row in zip(items, rows, strict=True):
+            at_stake[item.group] += abs(row[3])
+        first = [
+            Leading(group, f"{format_cents(cents)} in all")
+            for group, cents in sorted(at_stake.items(), key=lambda pair: (-pair[1], pair[0]))
+        ]
+        return QueueView(items, sorted(category_ids(conn)), first)
 
     def refresh(self, conn: Connection, member: Member, trace_root: Path) -> str:
         try:

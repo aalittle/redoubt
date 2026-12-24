@@ -29,6 +29,7 @@ BY_MONTH, THIS_MONTH = "by_month", "this_month"
 UNEVEN = "Travel"
 USUAL_FROM = 12  # full months a usual month is worked out from
 ENOUGH = 3  # fewer full months than this say little about a usual one
+SETTLE_HERE = 3  # stores to give a category without leaving Home: more would be a chore
 CANT_TELL = "Can't tell"
 NO_CATEGORY = "No category yet"
 
@@ -153,14 +154,11 @@ class HomeScreen:
         rows = [Row(name or NO_CATEGORY, amount, money(amount)) for name, amount in parts]
         total = sum(found.values(), Decimal(0))
         blocks.append(Listing(label, rows, THIS_MONTH, f"{money(total)} in all"))
+        note = "Some purchases from other months have no category yet."
         if None in found:
-            blocks.append(
-                QueueLink(
-                    "Give them a category",
-                    f"{money(found[None])} of {now} has no category yet, so another line may be"
-                    " too low.",
-                )
-            )
+            unfiled = money(found[None])
+            note = f"{unfiled} of {now} has no category yet, so another line may be too low."
+        blocks.append(QueueLink("See them all in Review", note, SETTLE_HERE))
 
     def _limits(self, by_category: Mapping[str | None, Decimal] | None) -> list[str]:
         limits: list[str] = []
