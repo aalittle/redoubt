@@ -1108,7 +1108,7 @@ def with_stores(vocab: Vocabulary, longest: int | None = None) -> str:
         for name in vocab.written(store)
         if name != store
     ]
-    if not pairs or longest is not None and sum(map(len, pairs)) > longest:
+    if not pairs or (longest is not None and sum(map(len, pairs)) > longest):
         pairs = ["(NULL::text, NULL::text)"]
     return (
         f"ask.transactions LEFT JOIN (VALUES {', '.join(pairs)}) AS s(written, store)"

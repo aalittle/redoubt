@@ -246,7 +246,7 @@ def test_a_price_rise_is_seen_across_the_two_names(
 
 
 def test_homes_checks_fit_in_a_query_however_many_names_there_are() -> None:
-    names = [f"{'X' * 60} {n}Q" for n in range(400)]
+    names = [f"{'X' * 60}{n}Q" for n in range(400)]
     lowered = [name.lower() for name in names]
     vocab = Vocabulary.from_names(names, [], [], same=[Same(lowered[0], lowered)])
     assert len(with_stores(vocab)) > MAX_SQL_CHARS
