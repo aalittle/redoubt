@@ -129,4 +129,10 @@ Ten rows in the data try to give the model orders, and it was given all ten to r
 uv run redoubt evals
 ```
 
-It takes about 28 minutes with the model. `--without-model` takes under a minute. It makes its own databases, removes them, and never opens the household's.
+To measure another local model, load it in a program that serves it on this computer, such as LM Studio, and name it ([ADR 0041](adr/0041-measure-a-model-from-a-local-server.md)):
+
+```bash
+uv run redoubt evals --suite categories --server-model north-mini
+```
+
+The table above is Command R7B. No other model has been measured this way yet. It takes about 28 minutes with the model. `--without-model` takes under a minute. It makes its own databases, removes them, and never opens the household's.

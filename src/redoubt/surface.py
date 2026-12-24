@@ -13,7 +13,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 from uuid import UUID
 
 import psycopg
@@ -272,6 +272,7 @@ class Row:
     size: Decimal  # the low end, when it is a range
     value: str  # the same, as the person reads it, with both ends when it is a range
     high: Decimal | None = None  # the most it could be, while that isn't settled
+    question: str | None = None  # when this row has rows of its own to open
 
 
 @dataclass(frozen=True)
@@ -402,7 +403,59 @@ class Notices:
     note: str = ""
 
 
-Block = Figure | Series | Listing | Lines | Buildup | Sliders | Notices | QueueLink
+@dataclass(frozen=True)
+class Difference:
+    """One part of why two amounts differ."""
+
+    label: str
+    size: Decimal  # how long its bar is: never below 0, so the block says which way it went
+    value: str  # the same, as the person reads it
+    question: str
+    details: Sequence[str] = ()  # what it was made of, a sentence each
+
+
+@dataclass(frozen=True)
+class Differences:
+    """What made one amount differ from another, all in one direction. The parts that went the
+    other way are a block of their own, so that no bar has to be read as a minus."""
+
+    label: str
+    items: Sequence[Difference]
+    top: Decimal  # the length of a full bar, the same in blocks that are read together
+    question: str  # what the amounts and the details were worked out from
+    note: str = ""
+
+
+@dataclass(frozen=True)
+class Option:
+    pick: str  # sent back when it is chosen
+    label: str
+
+
+@dataclass(frozen=True)
+class Choice:
+    """Things to take a closer look at, one at a time. Choosing one opens the screen that the pack
+    gives for it (`Picks`), under this block. Nothing is asked about any of them before that."""
+
+    label: str
+    prompt: str  # names the list
+    options: Sequence[Option]  # the first one is chosen to begin with
+    action: str  # what the button says
+    note: str = ""
+
+
+Block = (
+    Figure
+    | Series
+    | Listing
+    | Lines
+    | Buildup
+    | Sliders
+    | Notices
+    | Differences
+    | Choice
+    | QueueLink
+)
 BLOCK_NAMES: dict[type[Any], str] = {
     Figure: "figure",
     Series: "series",
@@ -411,6 +464,8 @@ BLOCK_NAMES: dict[type[Any], str] = {
     Buildup: "buildup",
     Sliders: "sliders",
     Notices: "notices",
+    Differences: "differences",
+    Choice: "choice",
     QueueLink: "queue_link",
 }
 
@@ -421,6 +476,9 @@ class ScreenView:
     summary: str
     blocks: Sequence[Block]
     limits: Sequence[str] = ()  # what the figures leave out, always shown
+    # Questions known only once the others were answered, such as one for each line of a list. They
+    # are not run when the screen opens: only their rows can be asked for, through `Finds`.
+    behind: Sequence[Question] = ()
 
 
 # A question's result, or None if it could not be answered. None is never drawn as a zero.
@@ -451,6 +509,26 @@ class Screen(Protocol):
     def draw(self, answers: Answers) -> ScreenView: ...
 
 
+@runtime_checkable
+class Picks(Protocol):
+    """A screen with a `Choice` on it."""
+
+    def picked(self, pick: str) -> Screen | None:
+        """The closer look at one of its options, or None if there is no such option. `pick` comes
+        from the browser, so it is only ever compared with what the pack knows."""
+        ...
+
+
+@runtime_checkable
+class Finds(Protocol):
+    """A screen whose view has questions `behind` it."""
+
+    def find(self, question_id: str) -> Question | None:
+        """The question with this id, without drawing the screen again, or None. The id comes from
+        the browser, as `pick` does."""
+        ...
+
+
 def screen_json(view: ScreenView, asked: Sequence[Question]) -> dict[str, Any]:
     """What the browser gets. Refuses a figure whose question was not asked: a number with no
     question behind it can't be checked, so it must not be shown."""
@@ -463,8 +541,12 @@ def screen_json(view: ScreenView, asked: Sequence[Question]) -> dict[str, Any]:
             named = {slider.question for slider in block.sliders}
         elif isinstance(block, Notices):
             named = {item.question for item in block.items}
+        elif isinstance(block, Differences):
+            named = {block.question, *(item.question for item in block.items)}
+        elif isinstance(block, Listing):
+            named = {block.question, *(row.question for row in block.rows if row.question)}
         else:
-            named = set[str]() if isinstance(block, QueueLink) else {block.question}
+            named = set[str]() if isinstance(block, QueueLink | Choice) else {block.question}
         if not named <= known:
             raise SurfaceError(f"the screen shows a figure for a question it did not ask: {block}")
         blocks.append({"type": BLOCK_NAMES[type(block)], **asdict(block, dict_factory=_numbers)})

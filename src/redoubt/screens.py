@@ -19,7 +19,7 @@ from uuid import UUID, uuid4
 import redoubt
 from redoubt.ask import Caller, run_traced
 from redoubt.reading import ReadingUnavailable
-from redoubt.surface import Question, Screen, screen_json
+from redoubt.surface import Finds, Question, Screen, screen_json
 from redoubt.tools import ToolResult
 from redoubt.trace import (
     ErrorEvent,
@@ -101,14 +101,15 @@ def open_screen(
     answers: dict[str, ToolResult | None] = {}
     errors: dict[str, str] = {}
     with _traced(screen, pack, screen.title, root, now(), caller) as run:
-        asked = screen.questions()
-        if len({question.id for question in asked}) != len(asked):
-            raise ValueError("two questions of a screen have the same id")
+        asked = _apart(screen.questions())
         for question in asked:
             answers[question.id], error = _answer(screen, question, run)
             if error is not None:
                 errors[question.id] = error
-        view = screen_json(screen.draw(answers), asked)
+        drawn = screen.draw(answers)
+        every = _apart([*asked, *drawn.behind])
+        view = screen_json(drawn, every)
+        asked = every
         run.problem = None
     return {
         "run_id": str(run.id),
@@ -145,6 +146,8 @@ def open_rows(
     result: ToolResult | None = None
     with _traced(screen, pack, f"{screen.title}: rows", root, now(), caller) as run:
         question = next((q for q in screen.questions() if q.id == question_id), None)
+        if question is None and isinstance(screen, Finds):
+            question = screen.find(question_id)
         if question is None:
             run.problem = "no such question"
         elif question.rows_sql is None:
@@ -164,6 +167,12 @@ def open_rows(
         "truncated": result is not None and result.truncated,
         "action": None if question is None or question.action is None else asdict(question.action),
     }
+
+
+def _apart(questions: Sequence[Question]) -> Sequence[Question]:
+    if len({question.id for question in questions}) != len(questions):
+        raise ValueError("two questions of a screen have the same id")
+    return questions
 
 
 def _answer(screen: Screen, question: Question, run: _Run) -> tuple[ToolResult | None, str | None]:

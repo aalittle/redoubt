@@ -21,7 +21,7 @@ import psycopg
 import pytest
 from fakes import FakeProvider, answer, calls
 from fastapi.testclient import TestClient
-from garden import GardenScreen
+from garden import GardenScreen, PickingScreen
 from household_finance.categorize import _suggest, propose, reject_suggestions  # pyright: ignore[reportPrivateUsage]
 from household_finance.importer import import_rows
 from household_finance.kinds import KINDS
@@ -628,6 +628,31 @@ def test_a_screen_from_any_pack_is_served_and_is_this_members_own(
     browser.become(world.add_viewer())
     assert browser.http.get(f"/api/runs/{shown['run_id']}").status_code == 404
     assert browser.http.get("/api/screens/garden").status_code == 200
+
+
+def test_a_choice_on_a_screen_opens_its_own_figures_and_rows(world: World, owner: Browser) -> None:
+    screen = PickingScreen()
+    services = replace(world.services, screens=lambda: ("garden_pack", [screen]))
+    http = Browser(create_app(services)).http
+    (choice,) = http.get("/api/screens/garden").json()["view"]["blocks"]
+    assert choice["type"] == "choice"
+    assert [option["pick"] for option in choice["options"]] == ["north", "south"]
+    screen.ran.clear()
+    shown = http.get("/api/screens/garden?pick=south").json()
+    assert shown["view"]["headline"] == "The garden: South has 7 more"
+    rows = http.get("/api/screens/garden/bean?pick=south").json()
+    assert rows["error"] is None and rows["table"]["rows"]
+    ran = list(screen.ran)
+    # Neither is a question of the screen around it, or a choice it offers. Nothing is run for them.
+    assert http.get("/api/screens/garden/bean").status_code == 404
+    for path in ("/api/screens/garden", "/api/screens/garden/bean"):
+        for pick in ("", "west", "south' OR '1'='1"):
+            assert http.get(path, params={"pick": pick}).status_code == 404
+    assert screen.ran == ran
+
+
+def test_a_screen_with_no_choice_refuses_one(owner: Browser) -> None:
+    assert owner.http.get("/api/screens/home?pick=2026-11").status_code == 404
 
 
 def test_home_shows_the_household_and_the_rows_behind_a_number(owner: Browser) -> None:

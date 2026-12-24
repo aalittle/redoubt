@@ -76,7 +76,7 @@ The model doesn't learn, but it is shown how you file. Each time it is asked, it
 uv run redoubt categorize --compare
 ```
 
-It needs 20 stores that you filed yourself, asks about each one twice, and saves nothing. It prints only counts.
+It needs 20 stores that you filed yourself, asks about each one twice, and saves nothing. It prints only counts. With `--server-model NAME` it asks another model instead, one that a program such as LM Studio serves on this computer. That program gets the names of your stores, so check that it keeps no log of requests and doesn't pass them to another computer.
 
 A rule's suggestion always has confidence 1, because the rule is yours. A model's guess has no score, and neither has a suggestion from a store's other purchases. So the bulk approval never takes them: approve each one, or choose another category.
 

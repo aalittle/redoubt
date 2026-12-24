@@ -42,6 +42,7 @@ from redoubt.db.errors import LOST_WHILE_SAVING, database_errors_traced, describ
 from redoubt.db.settings import SettingsError
 from redoubt.members import Member, MemberError, find_member
 from redoubt.providers.base import ModelProvider
+from redoubt.providers.local_server import add_server_options, chosen_model
 from redoubt.trace import (
     Blocked,
     ErrorEvent,
@@ -700,11 +701,14 @@ def configure_categorize(parser: argparse.ArgumentParser) -> None:
         help="save nothing: ask the local model about stores you filed, with and without your own"
         " examples, and count how often it agrees with you",
     )
+    add_server_options(parser)
     add_member(parser)
 
     def run(conn: Connection, member: Member, args: argparse.Namespace) -> int:
         if args.compare:
-            return _compare(conn, member)
+            return _compare(conn, member, chosen_model(args))
+        if args.server_model is not None:
+            raise CategorizeError("--server-model is for measuring, so use it with --compare")
         result = run_job(conn, member, trace_dir())
         print(f"{result.summary}, {result.unmatched} matched no rule")
         if result.rejected:
@@ -747,11 +751,13 @@ def _ask_model(conn: Connection, member: Member) -> None:
     print(f"Trace of the model's job: {job.job_id}")
 
 
-def _compare(conn: Connection, member: Member) -> int:
+def _compare(conn: Connection, member: Member, provider: ModelProvider) -> int:
     from household_finance.model_categories import compare  # it imports this module
 
     print("Asking about stores you filed, twice each. This can take a few minutes.", flush=True)
-    found = compare(conn, member, trace_dir(), *model_tools())
+    pack, _, key = model_tools()
+    found = compare(conn, member, trace_dir(), pack, provider, key)
+    print(f"Model: {provider.name}")
     for name, right, silent in (
         ("Without your examples", found.alone, found.alone_silent),
         ("With your examples", found.shown, found.shown_silent),

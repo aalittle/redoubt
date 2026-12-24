@@ -62,7 +62,7 @@ from redoubt.reading import Reader
 from redoubt.screens import open_rows, open_screen
 from redoubt.sessions import SessionError
 from redoubt.signing import derive_key
-from redoubt.surface import PackSurface, QueueChoice, Record, Screen, SurfaceError
+from redoubt.surface import PackSurface, Picks, QueueChoice, Record, Screen, SurfaceError
 from redoubt.trace import (
     Blocked,
     ErrorEvent,
@@ -378,7 +378,7 @@ def create_app(services: Services) -> Guard:
             }
         return strip_controls_value(result)
 
-    def screen_for(name: str, request: Request) -> tuple[Screen, str, Caller]:
+    def screen_for(name: str, pick: str | None, request: Request) -> tuple[Screen, str, Caller]:
         with database() as conn:
             member = member_of(conn, request)
             try:
@@ -389,16 +389,24 @@ def create_app(services: Services) -> Guard:
         found = next((s for s in screens if s.name == name), None)
         if found is None:
             raise HTTPException(404, "no such screen")
+        if pick is not None:
+            found = found.picked(pick) if isinstance(found, Picks) else None
+            if found is None:
+                raise HTTPException(404, "no such choice on this screen")
         return found, pack, caller
 
     @app.get("/api/screens/{name}")
-    def screen(name: str, request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
-        found, pack, caller = screen_for(name, request)
+    def screen(  # pyright: ignore[reportUnusedFunction]
+        name: str, request: Request, pick: str | None = None
+    ) -> dict[str, Any]:
+        found, pack, caller = screen_for(name, pick, request)
         return strip_controls_value(open_screen(found, pack, services.trace_root, caller=caller))
 
     @app.get("/api/screens/{name}/{question}")
-    def screen_rows(name: str, question: str, request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
-        found, pack, caller = screen_for(name, request)
+    def screen_rows(  # pyright: ignore[reportUnusedFunction]
+        name: str, question: str, request: Request, pick: str | None = None
+    ) -> dict[str, Any]:
+        found, pack, caller = screen_for(name, pick, request)
         shown = open_rows(found, pack, question, services.trace_root, caller=caller)
         if shown is None:
             raise HTTPException(404, "no such question on this screen")

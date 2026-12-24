@@ -265,7 +265,8 @@ td { font-weight: 600; }
 
 /* A pack's screen: figures, bars, and the rows behind them. A bar repeats the number beside it. */
 .figures { display: grid; gap: 28px; max-width: 1088px; margin: 0 auto; padding: 28px clamp(16px, 4vw, 48px) 48px; }
-.figures > * { min-width: 0; }
+.figures > *, .blocks > * { min-width: 0; }
+.blocks { display: grid; gap: 28px; }
 .figures > .note.empty { display: none; }
 .figures > .heading { margin-bottom: -16px; }
 .figures > .heading h2 { font-size: clamp(28px, 5vw, 40px); }
@@ -277,6 +278,8 @@ td { font-weight: 600; }
 .tile[aria-expanded="true"] { background: var(--here); }
 .decisions > * + * { margin-top: 10px; }
 .figures section > h3 { margin-bottom: 10px; font-size: 22px; }
+.figures h4 { font-size: 24px; font-weight: 800; line-height: 1.25; }
+.figures h5 { margin: 0 0 10px; font-size: 19px; font-weight: 800; }
 .figures section > .quiet { margin: 8px 0; }
 .figures section > ul:not(.bars, .groups, .lines, .small-lines) { padding-left: 20px; }
 .small-lines { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 24px 32px; padding: 0; list-style: none; }
@@ -313,6 +316,14 @@ td { font-weight: 600; }
 .lines > li { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 10px 0; border-top: 2px solid var(--line); overflow-wrap: anywhere; }
 .lines button { flex-shrink: 0; }
 .lines .both { display: flex; flex-shrink: 0; gap: 8px; }
+/* What made two amounts differ, and the closer look it is part of. */
+.lines .apart { flex: 1; min-width: 0; }
+.apart .amount { flex: none; font-variant-numeric: tabular-nums; }
+.apart .bar { margin: 6px 0; }
+.small:has(.heard), .go:has(.heard) { position: relative; }
+.look { margin-top: 18px; padding: 20px 24px; border: 3px solid var(--ink); border-radius: 18px; }
+.look > * + * { margin-top: 12px; }
+h4, h5 { margin: 0; }
 .bars { padding: 0; list-style: none; }
 .bars li { display: grid; grid-template-columns: minmax(110px, 180px) minmax(0, 1fr) minmax(96px, auto); align-items: center; gap: 12px; padding: 5px 0; }
 .bars .amount { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -346,6 +357,9 @@ td { font-weight: 600; }
   .who label span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .groups > li { grid-template-columns: 1fr; }
   .lines > li:has(.both) { flex-wrap: wrap; }
+  .lines > li:has(.apart) { flex-wrap: wrap; }
+  .lines .apart { flex-basis: 100%; }
+  .look { padding: 16px; }
   .bars li { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; }
   .bars .bar { grid-column: 1 / -1; grid-row: 2; }
   .three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
