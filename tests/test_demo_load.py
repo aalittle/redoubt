@@ -129,7 +129,11 @@ def test_the_read_role_sees_what_waits_for_a_person_and_never_as_the_category(
 ) -> None:
     with loaded.connect(APP_ROLE) as conn:
         names = [r[0] for r in conn.execute(b"select name from category order by name limit 2")]
-        found = conn.execute(b"select id from txn where superseded_by is null order by id limit 5")
+        # The demo leaves some rows with no category, and ids are random: the fifth needs one.
+        found = conn.execute(
+            b"select id from txn where superseded_by is null and category_id is not null"
+            b" order by id limit 5"
+        )
         ids = [row[0] for row in found.fetchall()]
         conn.execute("update txn set category_id = null where id = any(%s)", (ids[:4],))
         # One waiting, one already rejected, two that disagree, none at all, and one for a row that
