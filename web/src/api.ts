@@ -87,6 +87,7 @@ export type ScreenRows = {
   error: string | null;
   table: { columns: string[]; rows: unknown[][] } | null;
   truncated: boolean;
+  action: { label: string; form: string; column: string; values: Record<string, string> } | null;
 };
 type Decided = { kept: number; changed: number; dropped: number; decided: number };
 export type AgentShown = {

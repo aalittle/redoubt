@@ -29,6 +29,8 @@ export function Figures({
 }) {
   const [shown, setShown] = useState<ScreenShown | null>(null);
   const [open, setOpen] = useState<string | null>(null); // the question whose rows are shown
+  const [asked, setAsked] = useState<ReadonlySet<string>>(new Set()); // changes that now wait in Review
+  const onAsked = (key: string) => setAsked((before) => new Set(before).add(key));
   const loaded = useRef({ at: 0, changes: -1 });
   const newest = useRef(0);
   const pressed = useRef<HTMLElement | null>(null); // where the keyboard goes when the rows close
@@ -85,7 +87,11 @@ export function Figures({
               key={`${question.id} ${shown.run_id}`}
               screen={name}
               question={question}
+              owner={owner}
               onClose={close}
+              asked={asked}
+              onAsked={onAsked}
+              onReview={onReview}
               onSteps={() => onSteps({ id: shown.run_id })}
             />
           )}
@@ -99,7 +105,15 @@ export function Figures({
             ) : block.type === "buildup" ? (
               <Growing key={index} block={block} onPress={press} />
             ) : block.type === "notices" ? (
-              <Looks key={index} block={block} owner={owner} onPress={press} onChanged={onChanged} onReview={onReview} />
+              <Looks
+                key={index}
+                block={block}
+                owner={owner}
+                asked={asked}
+                onAsked={onAsked}
+                onPress={press}
+                onReview={onReview}
+              />
             ) : block.type === "queue_link" && pack.queue && shown ? (
               <Decisions
                 key={index}
@@ -350,17 +364,18 @@ function Growing({ block, onPress }: { block: Of<"buildup">; onPress: (id: strin
 function Looks({
   block,
   owner,
+  asked,
+  onAsked,
   onPress,
-  onChanged,
   onReview,
 }: {
   block: Of<"notices">;
   owner: boolean;
+  asked: ReadonlySet<string>;
+  onAsked: (key: string) => void;
   onPress: (id: string) => void;
-  onChanged: () => void;
   onReview: () => void;
 }) {
-  const [asked, setAsked] = useState<ReadonlySet<string>>(new Set()); // what a change now waits for
   const { busy, note, act } = useAction();
   return (
     <section>
@@ -390,8 +405,7 @@ function Looks({
                     onClick={() =>
                       void act(async () => {
                         await post(`/api/forms/${item.form}`, { values: item.values });
-                        setAsked((before) => new Set(before).add(key));
-                        onChanged();
+                        onAsked(key);
                         return "Nothing has changed yet. Approve it in Review.";
                       })
                     }
@@ -492,12 +506,20 @@ function Decisions({
 function Rows({
   screen,
   question,
+  owner,
+  asked,
+  onAsked,
   onClose,
+  onReview,
   onSteps,
 }: {
   screen: string;
   question: ScreenQuestion;
+  owner: boolean;
+  asked: ReadonlySet<string>;
+  onAsked: (key: string) => void;
   onClose: () => void;
+  onReview: () => void;
   onSteps: () => void;
 }) {
   const [found, setFound] = useState<ScreenRows | null>(null);
@@ -512,6 +534,18 @@ function Rows({
     // Once: a new question, or new figures, makes a new one of these.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // What a row's button sends is not for reading, so its column is not shown.
+  const action = found?.action ?? null;
+  const sent = action && found?.table ? found.table.columns.indexOf(action.column) : -1;
+  const read = (cells: unknown[]) => cells.filter((_, at) => at !== sent);
+  const wanted = (row: unknown[]) => ({ ...action?.values, [action?.column ?? ""]: asText(row[sent]) });
+  const keyOf = (row: unknown[]) => JSON.stringify([action?.form, wanted(row)]);
+  const ask = (row: unknown[]) =>
+    void act(async () => {
+      await post(`/api/forms/${action?.form}`, { values: wanted(row) });
+      onAsked(keyOf(row));
+      return "Nothing has changed yet. Approve it in Review.";
+    });
   return (
     <section className="card behind" aria-label="Behind this number">
       <div ref={heading} tabIndex={-1}>
@@ -530,17 +564,31 @@ function Rows({
           <table>
             <thead>
               <tr>
-                {found.table.columns.map((column) => (
-                  <th key={column}>{column}</th>
+                {read(found.table.columns).map((column) => (
+                  <th key={asText(column)}>{asText(column)}</th>
                 ))}
+                {sent >= 0 && <th>change</th>}
               </tr>
             </thead>
             <tbody>
               {found.table.rows.map((row, index) => (
                 <tr key={index}>
-                  {row.map((cell, at) => (
+                  {read(row).map((cell, at) => (
                     <td key={at}>{asText(cell)}</td>
                   ))}
+                  {action && sent >= 0 && (
+                    <td>
+                      {asked.has(keyOf(row)) ? (
+                        <button className="small" onClick={onReview}>
+                          Waiting in Review
+                        </button>
+                      ) : (
+                        <button className="small" disabled={busy || !owner} onClick={() => ask(row)}>
+                          {action.label}
+                        </button>
+                      )}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>

@@ -1,6 +1,7 @@
 """Opening a screen: its fixed questions run, are traced, and never turn a failure into a number."""
 
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -11,7 +12,7 @@ from garden import ANSWERS, GardenScreen, question
 from redoubt.ask import Caller
 from redoubt.reading import Reading, ReadingUnavailable
 from redoubt.screens import open_rows, open_screen
-from redoubt.surface import Answers, Figure, Question, ScreenView
+from redoubt.surface import Answers, Figure, Question, RowAction, ScreenView
 from redoubt.tools import Table, ToolResult
 from redoubt.trace import (
     ErrorEvent,
@@ -116,4 +117,20 @@ def test_the_rows_behind_a_number_are_found_and_traced(tmp_path: Path) -> None:
     (path,) = tmp_path.glob("*/*.jsonl")
     end = read_trace(path)[-1]
     assert isinstance(end, RunEnd) and (end.stop_reason, end.tool_calls) == ("answered", 1)
+    assert found["action"] is None
     assert open_rows(screen, "garden_pack", "rain", tmp_path, caller=CALLER) is None
+
+
+def test_a_row_can_offer_the_one_change_its_question_names(tmp_path: Path) -> None:
+    class Weeding(GardenScreen):
+        def questions(self) -> list[Question]:
+            action = RowAction("Pull it up", "weed", "bed", {"now": "yes"})
+            return [replace(question, action=action) for question in super().questions()]
+
+    found = open_rows(Weeding(), "garden_pack", "plants", tmp_path, caller=CALLER)
+    assert found is not None and found["action"] == {
+        "label": "Pull it up",
+        "form": "weed",
+        "column": "bed",
+        "values": {"now": "yes"},
+    }

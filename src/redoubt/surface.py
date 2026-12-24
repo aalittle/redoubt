@@ -149,6 +149,17 @@ class FileImporter(Protocol):
 
 
 @dataclass(frozen=True)
+class RowAction:
+    """A change a person may ask for on one row. The pack's form proposes it, from `values` and the
+    row's own `column`, which the page sends back and does not show."""
+
+    label: str  # what the button says
+    form: str
+    column: str
+    values: Mapping[str, str]
+
+
+@dataclass(frozen=True)
 class Question:
     """One of the fixed questions a screen asks. The pack states the whole reading, so there is no
     text to misread. `id` names it in the trace and ties what is drawn to it."""
@@ -157,6 +168,7 @@ class Question:
     label: str
     reading: Reading
     rows_sql: str | None = None  # finds the rows behind the answer, for the person to check
+    action: RowAction | None = None  # on each of those rows
 
 
 @dataclass(frozen=True)

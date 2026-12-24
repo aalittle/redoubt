@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from contextlib import nullcontext
 from dataclasses import replace
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
@@ -17,6 +18,7 @@ from household_finance.reading import (
     FIELD_HELP,
     FinanceReader,
     FinanceReading,
+    SetAside,
     Vocabulary,
     build_sql,
 )
@@ -655,8 +657,40 @@ def test_naming_a_left_out_category_counts_it_and_says_so() -> None:
     assert measure.endswith("counted here because you named it: Savings")
     # Only the named one: income and every other category keep the view's own rule.
     assert (
-        "CASE WHEN category IN ('Savings') AND NOT is_transfer THEN -amount ELSE spend END" in sql
+        "CASE WHEN category IN ('Savings') AND NOT is_transfer AND NOT left_out THEN"
+        " -amount ELSE spend END" in sql
     )
+
+
+def test_an_answer_says_which_single_purchases_it_does_not_count() -> None:
+    def gone(month: str, category: str | None, amount: str, status: str = "posted") -> SetAside:
+        return SetAside(month, "SOBEYS #412", category, "Visa", status, Decimal(amount))
+
+    rows = (
+        gone("2026-10", "Groceries", "-100"),
+        gone("2026-11", "Groceries", "-20.50"),
+        gone("2026-11", "Groceries", "5"),  # a refund
+        gone("2026-11", None, "-7"),
+        gone("2026-11", "Income", "900"),
+        gone("2026-11", "Savings", "-300"),  # its category is out already
+    )
+    named = FinanceReader(replace(LEFT_OUT, set_aside=rows), TODAY, FakeRun())
+
+    def said(stated: FinanceReading) -> str:
+        return shown(named.stated(stated))["measure"].partition("; not counted: ")[2]
+
+    everything = said(FinanceReading())
+    assert everything == "4 purchases you left out, $122.50 in all"
+    one_month = FinanceReading(categories=["Groceries"], months=["2026-10"])
+    assert said(one_month) == "1 purchase you left out, $100.00 in all"
+    assert said(FinanceReading(merchants=["sobeys"])) == everything
+    assert said(FinanceReading(excluded_merchants=["sobeys"])) == ""
+    assert said(FinanceReading(measure="refunds")) == "1 purchase you left out, $5.00 in all"
+    assert said(FinanceReading(min_amount=Decimal(50))).startswith("1 purchase you left out, $100")
+    assert said(FinanceReading(accounts=["Amex"])) == said(FinanceReading(status="pending")) == ""
+    assert said(FinanceReading(excluded_categories=["Groceries"])).endswith("$7.00 in all")
+    # Asked for by name, a category that is left out has an answer. The purchase still doesn't.
+    assert said(FinanceReading(categories=["Savings"])).endswith("$300.00 in all")
 
 
 def test_nothing_is_said_when_it_makes_no_difference() -> None:
@@ -808,6 +842,8 @@ def test_not_knowing_what_is_left_out_declines_instead_of_hiding_it() -> None:
     unknown = replace(LEFT_OUT, left_out=None)
     reading = FinanceReader(unknown, TODAY, FakeRun()).read("How much on groceries in 2026?", {})
     assert reading.sql is None and "left out of totals" in " ".join(reading.missing)
+    rows_unknown = FinanceReader(replace(LEFT_OUT, set_aside=None), TODAY, FakeRun())
+    assert rows_unknown.read("How much on groceries in 2026?", {}).sql is None
 
 
 def test_a_store_called_transfer_does_not_make_a_transfer_question_answerable() -> None:

@@ -10,7 +10,7 @@ the page is told why. See docs/adr/0028-packs-describe-screens.md.
 import time
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -162,6 +162,7 @@ def open_rows(
         if table is None
         else {"columns": list(table.columns), "rows": [list(row) for row in table.rows]},
         "truncated": result is not None and result.truncated,
+        "action": None if question is None or question.action is None else asdict(question.action),
     }
 
 

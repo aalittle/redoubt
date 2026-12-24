@@ -181,12 +181,15 @@ def table(*rows: tuple[str, ...]) -> ToolResult:
 
 
 PRICES = table(
-    ("2026-12-15", "STREAMLY 777777", "Visa", "posted", "18.99"),
-    *((f"2026-{m}-15", "STREAMLY 123456", "Visa", "posted", "16.49") for m in ("09", "10", "11")),
+    ("2026-12-15", "STREAMLY 777777", "Visa", "posted", "1", "18.99"),
+    *(
+        (f"2026-{m}-15", "STREAMLY 123456", "Visa", "posted", "1", "16.49")
+        for m in ("09", "10", "11")
+    ),
 )
 PAIR = table(
-    ("2026-12-06", "GYM #1", "Visa", "pending", "50.00"),
-    ("2026-12-05", "GYM #1", "Visa", "posted", "50.00"),
+    ("2026-12-06", "GYM #1", "Visa", "pending", "1", "50.00"),
+    ("2026-12-05", "GYM #1", "Visa", "posted", "2", "50.00"),
 )
 
 

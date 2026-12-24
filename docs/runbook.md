@@ -80,6 +80,8 @@ A category shown as a range, such as "$720.00 to $800.00", has purchases that ma
 
 **Worth a second look** appears only when there is something in it: the same amount charged twice within 3 days at one store, or a steady monthly charge that went up, since the start of last month. It may be nothing. **This is expected** proposes to stop flagging that amount at that store. Approve it in Review. To have it flagged again, press **Remove** beside it on the Agent screen. A flag never changes a total.
 
+**Leave out** beside a purchase, in the rows behind a number, proposes to leave that one out of every total. Approve it in Review. Each total then says what it is without, such as "Without 1 purchase you left out, $99.00 in all". To count it again, press **Left out by you** on Home. A pending purchase can't be left out until it has posted.
+
 **Where December is heading** draws this month's running total beside a usual month, with a band between the lowest and highest past months. The dashed lines show where it could finish: this month so far, plus the least and the most that a past month added after the same day. The sentence says how often a range worked out this way came true. Drag the slider to look back at an earlier day. The line stops at the last day with a purchase, so import your newest files first. It needs 3 full months, and the finish needs 6.
 
 ## Year

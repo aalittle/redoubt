@@ -53,3 +53,4 @@ Start with the PRD, then the architecture, then the technical design.
 | [0031](adr/0031-a-change-must-beat-chance.md) | A trend is named only when it beats chance (proposed) |
 | [0032](adr/0032-where-a-month-could-finish.md) | Where a month could finish is a range from past months (proposed) |
 | [0033](adr/0033-two-checks-for-odd-charges.md) | Two checks in code flag odd charges, and a flag is a question (proposed) |
+| [0034](adr/0034-leave-one-purchase-out.md) | One purchase can be left out of every total, and each total says so (proposed) |

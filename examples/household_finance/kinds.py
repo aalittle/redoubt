@@ -114,6 +114,14 @@ class SetCategoryTotals(BaseModel):
         return self
 
 
+class SetPurchaseTotals(BaseModel):
+    """Leave one row out of spending totals, or count it again. ADR 0034."""
+
+    model_config = ConfigDict(extra="forbid")
+    txn: UUID
+    in_totals: bool
+
+
 class AddRule(BaseModel):
     model_config = ConfigDict(extra="forbid")
     pattern: Annotated[str, AfterValidator(rule_pattern)]
@@ -373,6 +381,41 @@ def apply_set_category_totals(
     return [Change("category", str(row[0]), before, after)]
 
 
+def why_not_left_out(conn: Connection, txn: UUID) -> str | None:
+    """Why this row can't be left out of totals, or None if it can."""
+    row = conn.execute(
+        "select t.superseded_by is not null, t.transfer_pair_id is not null, t.status, c.name,"
+        " t.in_totals from txn t left join category c on c.id = t.category_id"
+        " where t.id = %s for no key update of t",
+        (txn,),
+    ).fetchone()
+    if row is None or row[0]:
+        return "there is no such purchase any more"
+    if row[1]:
+        return "that is a move between your own accounts, so no total counts it"
+    if row[3] == INCOME:
+        return "income is in no spending total"
+    if row[2] == "pending":
+        # Its posted version is another row, and would be counted without a word.
+        return "it is still pending; leave it out once it has posted"
+    return None if row[4] else "it is already left out"
+
+
+def apply_set_purchase_totals(
+    conn: Connection, context: ApplyContext, payload: SetPurchaseTotals
+) -> Sequence[Change]:
+    if not payload.in_totals and (why := why_not_left_out(conn, payload.txn)) is not None:
+        raise ApplyError(why)
+    row = conn.execute(
+        "update txn set in_totals = %s where id = %s and in_totals <> %s returning id",
+        (payload.in_totals, payload.txn, payload.in_totals),
+    ).fetchone()
+    if row is None:
+        raise ApplyError("it is already counted")
+    before, after = {"in_totals": not payload.in_totals}, {"in_totals": payload.in_totals}
+    return [Change("txn", str(payload.txn), before, after)]
+
+
 def apply_add_rule(conn: Connection, context: ApplyContext, payload: AddRule) -> Sequence[Change]:
     row = conn.execute(
         "insert into rule (pattern, match_kind, category_id, priority, proposal_id)"
@@ -600,7 +643,7 @@ def describe_set_category_totals(
         "select count(*), coalesce(sum(t.amount_cents) filter (where t.amount_cents < 0), 0),"
         " coalesce(sum(t.amount_cents) filter (where t.amount_cents > 0), 0)"
         " from txn t join category c on c.id = t.category_id where c.name = %s"
-        " and t.superseded_by is null and t.transfer_pair_id is null",
+        " and t.superseded_by is null and t.transfer_pair_id is null and t.in_totals",
         (payload.category,),
     ).fetchone()
     assert row is not None
@@ -621,6 +664,33 @@ def describe_set_category_totals(
         ("Spending, all dates", moves),
         ("Later", "transactions given this category are treated the same way"),
     ]
+
+
+def describe_set_purchase_totals(
+    conn: Connection, payload: SetPurchaseTotals
+) -> list[tuple[str, str]]:
+    row = conn.execute(
+        "select t.norm_description, t.posted_on, t.amount_cents, a.name from txn t"
+        " join account a on a.id = t.account_id where t.id = %s",
+        (payload.txn,),
+    ).fetchone()
+    if row is None:
+        return [("Effect", "none: there is no such purchase")]
+    description, day, cents, account = row
+    # Money out counts as spending, so leaving it out makes the total smaller.
+    up = (cents < 0) == payload.in_totals
+    lines = [
+        ("Purchase" if cents < 0 else "Money back", description),
+        ("When and where", f"{day.isoformat()}, {account}"),
+        ("Effect", "counted again" if payload.in_totals else "left out of every total"),
+        (
+            f"Spending in {day:%B %Y}",
+            f"goes {'up' if up else 'down'} by {format_cents(abs(cents))}",
+        ),
+    ]
+    if cents < 0 and not payload.in_totals:
+        lines.append(("A refund of it", "still counts, unless you leave that out too"))
+    return lines
 
 
 def describe_set_category(conn: Connection, payload: SetCategory) -> list[tuple[str, str]]:
@@ -666,6 +736,13 @@ KINDS: dict[str, ProposalKind[Any]] = {
             "household",
             apply_set_category_totals,
             describe_set_category_totals,
+        ),
+        ProposalKind(
+            "set_purchase_totals",
+            SetPurchaseTotals,
+            "household",
+            apply_set_purchase_totals,
+            describe_set_purchase_totals,
         ),
         ProposalKind("add_rule", AddRule, "household", apply_add_rule, describe_add_rule),
         ProposalKind(

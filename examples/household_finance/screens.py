@@ -22,7 +22,15 @@ from household_finance.categorize import (
 )
 from household_finance.generator.profiles import format_cents
 from household_finance.importer import ACCOUNT_KINDS, PROFILES, ImportFileError, import_data
-from household_finance.kinds import INCOME, SUGGESTED, MatchKind, category_ids, shop_names, shop_of
+from household_finance.kinds import (
+    INCOME,
+    SUGGESTED,
+    MatchKind,
+    category_ids,
+    shop_names,
+    shop_of,
+    why_not_left_out,
+)
 from household_finance.new_categories import renamed, waiting
 from household_finance.record import FinanceRecord, stored_rules
 from redoubt.approvals import Outcome
@@ -258,6 +266,22 @@ class ExpectedForm:
         return Draft("expect_charge", {**payload, "expected": values.get("expected") == "yes"}, 1)
 
 
+class PurchaseTotalsForm:
+    """Filled in by a button on a row, so there is nothing to type."""
+
+    name = "purchase_totals"
+    title = "Leave one purchase out of totals"
+
+    def fields(self, conn: Connection) -> Sequence[FormField]:
+        return []
+
+    def draft(self, conn: Connection, values: Mapping[str, str]) -> Draft:
+        txn, count = _txn_id(values.get("id", "")), values.get("count") == "yes"
+        if not count and (why := why_not_left_out(conn, txn)) is not None:
+            raise SurfaceError(why)
+        return Draft("set_purchase_totals", {"txn": str(txn), "in_totals": count}, 1)
+
+
 class CsvImporter:
     title = "Import a bank CSV"
 
@@ -323,6 +347,7 @@ SURFACE = PackSurface(
         RuleForm(),
         RemoveRuleForm(),
         ExpectedForm(),
+        PurchaseTotalsForm(),
     ),
     importer=CsvImporter(),
     record=FinanceRecord(),

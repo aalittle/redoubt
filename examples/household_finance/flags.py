@@ -8,6 +8,7 @@ from collections.abc import Callable
 from datetime import date
 from decimal import Decimal
 
+from household_finance.left_out import LEAVE_OUT
 from household_finance.reading import FinanceReader, months_back
 from household_finance.stores import STORE_SQL
 from household_finance.unusual import (
@@ -64,16 +65,16 @@ class Flags:
             " ON b.account = a.account AND b.spend = a.spend AND b.id <> a.id"
             f" AND b.posted_on BETWEEN a.posted_on AND a.posted_on + {CLOSE.days}"
             f" WHERE a.spend > 0 AND b.posted_on >= DATE '{self.since}')"
-            " SELECT c.posted_on, c.description, c.account, c.status, c.spend AS amount"
+            " SELECT c.posted_on, c.description, c.account, c.status, c.id, c.spend AS amount"
             " FROM charges c JOIN near ON near.account = c.account AND near.spend = ABS(c.spend)"
             " ORDER BY c.posted_on DESC, c.description"
         )
         few = f"BETWEEN {SAME_BEFORE + 1} AND {2 * RISE_FROM}"
         monthly = (
             "WITH charges AS (SELECT posted_on, description, account, status, spend,"
-            f" {STORE_SQL} AS store FROM ask.transactions"
+            f" id, {STORE_SQL} AS store FROM ask.transactions"
             f" WHERE spend > 0 AND month IN ({self._months(RISE_FROM)}))"
-            " SELECT posted_on, description, account, status, spend AS amount FROM charges"
+            " SELECT posted_on, description, account, status, id, spend AS amount FROM charges"
             f" WHERE store IN (SELECT store FROM charges GROUP BY store HAVING COUNT(*) {few})"
             " ORDER BY posted_on DESC, description"
         )
@@ -89,6 +90,7 @@ class Flags:
                     months=f"the last {HABIT_FROM}, to see whether it is usual there",
                 ),
                 twice,
+                LEAVE_OUT,
             ),
             Question(
                 MONTHLY,
@@ -149,7 +151,7 @@ def _charges(answer: ToolResult | None, name: Callable[[str], str]) -> list[Char
             Decimal(amount or 0),
             status == "pending",
         )
-        for posted_on, description, account, status, amount in answer.table.rows
+        for posted_on, description, account, status, _, amount in answer.table.rows
     ]
 
 
