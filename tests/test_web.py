@@ -624,7 +624,10 @@ def test_a_screen_from_any_pack_is_served_and_is_this_members_own(
 
 
 def test_home_shows_the_household_and_the_rows_behind_a_number(owner: Browser) -> None:
-    assert owner.http.get("/api/pack").json()["screens"] == [{"name": "home", "title": "Home"}]
+    assert owner.http.get("/api/pack").json()["screens"] == [
+        {"name": "home", "title": "Home"},
+        {"name": "year", "title": "Year"},
+    ]
     shown = owner.http.get("/api/screens/home").json()
     assert shown["error"] is None and shown["view"]["headline"]
     behind = owner.http.get("/api/screens/home/by_month").json()

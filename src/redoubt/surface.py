@@ -206,6 +206,26 @@ class Listing:
 
 
 @dataclass(frozen=True)
+class Line:
+    """One thing over time, small. `note` is for a change the pack has tested, and is empty when
+    there is nothing to say: the page adds no words of its own about a line's shape."""
+
+    label: str
+    points: Sequence[Point]
+    question: str
+    note: str = ""
+
+
+@dataclass(frozen=True)
+class Lines:
+    """Several lines under each other, each on its own scale."""
+
+    label: str
+    lines: Sequence[Line]
+    note: str = ""
+
+
+@dataclass(frozen=True)
 class QueueLink:
     """A way to the review queue, with why it matters here. The first `show` of its leading groups
     can be settled on the screen itself. With none left to show, the page leaves the link out."""
@@ -215,11 +235,12 @@ class QueueLink:
     show: int = 0
 
 
-Block = Figure | Series | Listing | QueueLink
+Block = Figure | Series | Listing | Lines | QueueLink
 BLOCK_NAMES: dict[type[Any], str] = {
     Figure: "figure",
     Series: "series",
     Listing: "listing",
+    Lines: "lines",
     QueueLink: "queue_link",
 }
 
@@ -266,7 +287,11 @@ def screen_json(view: ScreenView, asked: Sequence[Question]) -> dict[str, Any]:
     known = {question.id for question in asked}
     blocks: list[dict[str, Any]] = []
     for block in view.blocks:
-        if not isinstance(block, QueueLink) and block.question not in known:
+        if isinstance(block, Lines):
+            named = {line.question for line in block.lines}
+        else:
+            named = set[str]() if isinstance(block, QueueLink) else {block.question}
+        if not named <= known:
             raise SurfaceError(f"the screen shows a figure for a question it did not ask: {block}")
         blocks.append({"type": BLOCK_NAMES[type(block)], **asdict(block, dict_factory=_numbers)})
     return {

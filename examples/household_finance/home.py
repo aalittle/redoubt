@@ -16,12 +16,10 @@ from redoubt.surface import (
     Block,
     Figure,
     Listing,
-    Point,
     Question,
     QueueLink,
     Row,
     ScreenView,
-    Series,
 )
 from redoubt.tools import ToolResult
 
@@ -151,12 +149,6 @@ class HomeScreen:
             side = "over" if gap > 0 else "under"
             note = "The same as usual" if gap == 0 else f"{money(abs(gap))} {side} a usual month"
             blocks.append(Figure(month_name(full[-1]), money(last), BY_MONTH, note))
-        points: list[Point] = []
-        for month in self.months:
-            if month >= started:
-                total = by_month.get(month, Decimal(0))
-                points.append(Point(month_name(month), total, money(total), month == this))
-        blocks.append(Series("Each month", points, BY_MONTH, f"{month_name(this)} is not over yet"))
         headline = f"You've spent {money(spent)} so far in {now}"
         if usual is None:
             return headline, f"A usual month needs {ENOUGH} full months of data first."

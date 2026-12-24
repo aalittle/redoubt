@@ -11,7 +11,7 @@ The harness can draw a pack's queue, forms and importer (ADR 0015), and has no s
 ## Decision
 
 1. **A screen is data.** A pack offers a `Screen`: a name, a list of fixed questions, and a function that turns their answers into a `ScreenView`. A view has a headline, a summary, blocks, and what the figures leave out. The harness draws every pack's screen the same way.
-2. **Four blocks:** one figure, one series over time, one list of parts, and a link to the review queue. A new one is added when a pack needs it.
+2. **Five blocks:** one figure, one series over time, one list of parts, several small lines, and a link to the review queue. A new one is added when a pack needs it.
 3. **A question is a whole reading.** The pack states each field, as a person's correction would, so there is no text to misread. It is the same `Reading` that Ask shows (ADR 0012).
 4. **Every number names its question.** `screen_json` refuses a figure whose question was not asked, because nobody could check it.
 5. **No answer is not a zero.** A question that failed reaches the pack as `None`. The pack says it can't tell.

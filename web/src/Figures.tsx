@@ -94,6 +94,8 @@ export function Figures({
               <Bars key={index} block={block} onPress={press} />
             ) : block.type === "listing" ? (
               <Parts key={index} block={block} onPress={press} />
+            ) : block.type === "lines" ? (
+              <Small key={index} block={block} onPress={press} />
             ) : block.type === "queue_link" && pack.queue && shown ? (
               <Decisions
                 key={index}
@@ -185,6 +187,65 @@ function Parts({ block, onPress }: { block: Of<"listing">; onPress: (id: string)
       <button className="go" onClick={() => onPress(block.question)}>
         See the rows
       </button>
+    </section>
+  );
+}
+
+const WIDE = 300; // of a line's own drawing, which is then stretched to fit
+const HIGH = 56;
+
+/** A small line for each thing. Each has its own scale, from zero, so only its shape is compared. */
+function Small({ block, onPress }: { block: Of<"lines">; onPress: (id: string) => void }) {
+  return (
+    <section>
+      <h3>{block.label}</h3>
+      <p className="quiet">{block.note}</p>
+      <ul className="small-lines">
+        {block.lines.map((line) => {
+          const first = line.points[0];
+          const last = line.points[line.points.length - 1];
+          const most = Math.max(0, ...line.points.map((point) => point.size));
+          const least = Math.min(0, ...line.points.map((point) => point.size));
+          const x = (at: number) => (line.points.length > 1 ? (at / (line.points.length - 1)) * WIDE : WIDE / 2);
+          const y = (size: number) => (most > least ? HIGH - 3 - ((size - least) / (most - least)) * (HIGH - 6) : HIGH / 2);
+          const at = line.points.map((point, index) => `${x(index)},${y(point.size)}`);
+          const whole = line.points.filter((point) => !point.unfinished).length;
+          return (
+            <li key={line.question}>
+              <div className="line-head">
+                <strong>{line.label}</strong>
+                <button className="small" onClick={() => onPress(line.question)}>
+                  See the rows
+                </button>
+              </div>
+              <svg
+                viewBox={`0 0 ${WIDE} ${HIGH}`}
+                preserveAspectRatio="none"
+                role="img"
+                aria-label={line.points
+                  .map((point) => `${point.label}: ${point.value}${point.unfinished ? " so far" : ""}`)
+                  .join(", ")}
+              >
+                <line className="zero" x1="0" x2={WIDE} y1={y(0)} y2={y(0)} />
+                <polyline points={at.slice(0, whole).join(" ")} />
+                {whole > 0 && whole < at.length && (
+                  <polyline className="so-far" points={at.slice(whole - 1).join(" ")} />
+                )}
+              </svg>
+              <div className="ends">
+                <span>
+                  {first?.label}: {first?.value}
+                </span>
+                <span>
+                  {last?.label}: {last?.value}
+                  {last?.unfinished && " so far"}
+                </span>
+              </div>
+              {line.note && <p className="note">{line.note}</p>}
+            </li>
+          );
+        })}
+      </ul>
     </section>
   );
 }

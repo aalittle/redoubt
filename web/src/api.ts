@@ -30,6 +30,17 @@ export type Block =
       note: string;
     }
   | { type: "listing"; label: string; rows: { label: string; size: number; value: string; high: number | null }[]; question: string; note: string }
+  | {
+      type: "lines";
+      label: string;
+      lines: {
+        label: string;
+        points: { label: string; size: number; value: string; unfinished: boolean }[];
+        question: string;
+        note: string;
+      }[];
+      note: string;
+    }
   | { type: "queue_link"; label: string; note: string; show: number };
 export type ScreenQuestion = {
   id: string;
