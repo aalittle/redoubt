@@ -8,8 +8,8 @@ counted against it.
 from collections.abc import Callable, Mapping, Sequence
 from datetime import date
 from decimal import Decimal
-from hashlib import sha256
 
+from household_finance.explain import ExplainScreen, category_question
 from household_finance.home import (
     BY_MONTH,
     CANT_TELL,
@@ -28,9 +28,11 @@ from redoubt.reading import Reading, ReadingField
 from redoubt.surface import (
     Answers,
     Block,
+    Choice,
     Figure,
     Line,
     Lines,
+    Option,
     Point,
     Question,
     ScreenView,
@@ -76,7 +78,9 @@ class YearScreen:
             reading = FinanceReading(
                 "per_period", group_by="month", months=self.months, categories=[category]
             )
-            asked.append(self._question(_id(category), f"{category} in each month", reading))
+            asked.append(
+                self._question(category_question(category), f"{category} in each month", reading)
+            )
         return [*asked, self._unfiled()]
 
     def _question(self, name: str, label: str, reading: FinanceReading) -> Question:
@@ -115,6 +119,12 @@ class YearScreen:
     def rows(self, sql: str) -> ToolResult:
         return self._rows(sql)
 
+    def picked(self, pick: str) -> ExplainScreen | None:
+        """The closer look at one full month. The one that isn't over is never compared."""
+        if pick not in self.months[1:-1]:
+            return None
+        return ExplainScreen(self.reader, self._rows, pick, self.months[:-1], self.categories)
+
     def draw(self, answers: Answers) -> ScreenView:
         by_month = totals(answers[BY_MONTH])
         if by_month is None:
@@ -143,6 +153,8 @@ class YearScreen:
         if halves and (said := _said(change(_values(by_month, halves)), halves)):
             note = f"{said} {note}"
         blocks.append(Series("Each month", self._points(by_month, shown), BY_MONTH, note))
+        if len(full) >= ENOUGH:
+            blocks.append(_explain(full))
 
         lines, changed, unknown = self._lines(answers, shown, halves)
         if lines:
@@ -158,7 +170,7 @@ class YearScreen:
             return None
         sliders: list[tuple[Decimal, Slider]] = []
         for category in self.categories:
-            by_month = totals(answers[_id(category)])
+            by_month = totals(answers[category_question(category)])
             # A category that is empty most months has no usual month to change.
             if category in self.uneven or by_month is None:
                 continue
@@ -170,7 +182,9 @@ class YearScreen:
             past = [Point(month_name(m), v, money(v)) for m, v in zip(full, values, strict=True)]
             start = Point("on average", average, money(average))
             step = next(size for size in STEPS if top <= 200 * size)
-            sliders.append((average, Slider(category, start, top, step, past, _id(category))))
+            sliders.append(
+                (average, Slider(category, start, top, step, past, category_question(category)))
+            )
         if not sliders:
             return None
         sliders.sort(key=lambda pair: (-pair[0], pair[1].label))
@@ -198,7 +212,7 @@ class YearScreen:
         changed: list[str] = []
         unknown: list[str] = []
         for category in self.categories:
-            by_month = totals(answers[_id(category)])
+            by_month = totals(answers[category_question(category)])
             if by_month is None:
                 unknown.append(category)
                 continue
@@ -216,7 +230,7 @@ class YearScreen:
                         unknown.append(category)
             points = self._points(by_month, shown)
             size = sum((point.size for point in points), Decimal(0))
-            found.append((size, Line(category, points, _id(category), said)))
+            found.append((size, Line(category, points, category_question(category), said)))
         found.sort(key=lambda pair: (-pair[0], pair[1].label))
         return [line for _, line in found], changed, unknown
 
@@ -239,10 +253,14 @@ class YearScreen:
         return limits
 
 
-def _id(category: str) -> str:
-    """Not its place in the list, which moves when a category is added, and the rows would then be
-    another one's. Not its name, which can hold anything and goes in an address."""
-    return f"category_{sha256(category.encode()).hexdigest()[:16]}"
+def _explain(full: Sequence[str]) -> Choice:
+    return Choice(
+        "Explain a month",
+        "Month",
+        [Option(month, month_name(month)) for month in reversed(full)],
+        "Explain it",
+        "What made it differ from a usual month, by category, store and purchase.",
+    )
 
 
 def _values(found: Monthly, months: Sequence[str]) -> list[Decimal]:
