@@ -693,6 +693,64 @@ def test_the_agent_screen_lists_a_rule_and_removing_it_waits_for_approval(
     assert owner.http.get("/api/agent").json()["taught"] == []
 
 
+def test_each_member_sees_what_changed_since_their_own_last_visit(
+    world: World, owner: Browser
+) -> None:
+    def news(browser: Browser) -> list[tuple[str, str]] | None:
+        found = browser.post("/api/visit").json()
+        if found["since"] is None:
+            assert found["items"] == []
+            return None
+        return [(item["label"], item["detail"]) for item in found["items"]]
+
+    def time_passes(minutes: int) -> None:
+        """For the bookmarks and for what was done, so that their order stays as it is."""
+        by = f"interval '{minutes} minutes'"
+        for change in (
+            f"update visit set seen_at = seen_at - {by}, started_at = started_at - {by},"
+            f" since = since - {by}",
+            f"update import_batch set imported_at = imported_at - {by}",
+        ):
+            world.conn.execute(change.encode())
+        # The app may not change its own log, so this takes the owner of the tables.
+        with world.settings.connect(OWNER_ROLE) as conn:
+            conn.execute(f"update write_log set applied_at = applied_at - {by}".encode())
+
+    def file(category: str, count: int) -> None:
+        items = [
+            {"id": i["id"], "current": None, "choice": category}
+            for i in owner.http.get("/api/queue").json()["items"][:count]
+        ]
+        assert owner.post("/api/queue/decide", {"items": items}).json()["changes"] == count
+
+    vic = Browser(world.app)
+    vic.become(world.add_viewer())
+    assert news(owner) is None and news(vic) is None  # a first visit
+    assert news(owner) is None and news(vic) is None  # and still the first
+    owner.post(f"/api/proposals/{add_category(world, owner)}/approve")
+    file("Groceries", 2)
+
+    time_passes(40)
+    said = "2 transactions were given a category"
+    assert news(vic) == news(vic) == [(said, "Groceries 2. By owner")]  # a reload keeps it
+    assert news(owner) == [(said, "Groceries 2. By you")]
+    file("Groceries", 1)
+    assert news(owner) == [(said, "Groceries 2. By you")]  # the third is from this visit
+    time_passes(10)
+    assert news(vic) == [("3 transactions were given a category", "Groceries 3. By owner")]
+
+    newer = base64.b64encode(FILE.replace(b"40.00", b"41.00")).decode()
+    values = {"account": "Visa", "kind": "(already exists)", "profile": "card_debit_credit"}
+    assert owner.post("/api/import", {"data": newer, "values": values}).status_code == 200
+    time_passes(40)
+    assert news(vic) == [("1 transaction was imported to Visa", "By owner")]
+    time_passes(40)
+    assert news(vic) == []
+
+    nobody = Browser(world.app)
+    assert nobody.post("/api/visit").status_code == 401
+
+
 def test_a_screen_needs_a_profile(world: World, owner: Browser) -> None:
     world.add_viewer()  # so that there is someone to choose between
     nobody = Browser(world.app)

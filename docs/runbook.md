@@ -76,6 +76,8 @@ The page opens on **Home** once someone has a profile. It shows this month so fa
 
 A category shown as a range, such as "$720.00 to $800.00", has purchases that may still belong to it. The first number is what is filed. The second adds every purchase with no category that could be one of its own. Give them a category and the range closes.
 
+**Since you last looked** says what moved the figures since your last visit, and who did it: files imported, and purchases given a category, moved to another, or left out of totals. Coming back within 30 minutes is the same visit, so a reload keeps the list. What you do while you are there is not in it.
+
 **Worth settling first** shows up to three stores with the most money waiting for a category. Choose one and **Save**, as in Review, and the numbers above change.
 
 **Worth a second look** appears only when there is something in it: the same amount charged twice within 3 days at one store, or a steady monthly charge that went up, since the start of last month. It may be nothing. **This is expected** proposes to stop flagging that amount at that store. Approve it in Review. To have it flagged again, press **Remove** beside it on the Agent screen. A flag never changes a total.

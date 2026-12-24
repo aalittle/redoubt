@@ -1,8 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { get, post, type Block, type Pack, type Queue, type ScreenQuestion, type ScreenRows, type ScreenShown } from "./api";
+import {
+  get,
+  post,
+  postQuietly,
+  type Block,
+  type Pack,
+  type Queue,
+  type ScreenQuestion,
+  type ScreenRows,
+  type ScreenShown,
+  type Since,
+} from "./api";
 import { GroupRow, reject, save } from "./GroupRow";
 import { leading, version } from "./groups";
-import { asText, Heading, Message, useAction } from "./shared";
+import { asText, Heading, Message, useAction, when } from "./shared";
 import type { Target } from "./Talk";
 
 const OLD = 60_000; // ms. Coming back to the window sooner than this shows what is already here.
@@ -10,6 +21,7 @@ const OLD = 60_000; // ms. Coming back to the window sooner than this shows what
 /** A pack's screen. The page knows how to draw a figure, and not what any of them is about. */
 export function Figures({
   name,
+  first,
   pack,
   owner,
   looks,
@@ -19,6 +31,7 @@ export function Figures({
   onSteps,
 }: {
   name: string;
+  first: boolean; // the screen the page opens with, which says what changed since the last visit
   pack: Pack;
   owner: boolean;
   looks: number;
@@ -31,6 +44,7 @@ export function Figures({
   const [open, setOpen] = useState<string | null>(null); // the question whose rows are shown
   const [asked, setAsked] = useState<ReadonlySet<string>>(new Set()); // changes that now wait in Review
   const onAsked = (key: string) => setAsked((before) => new Set(before).add(key));
+  const [news, setNews] = useState<Since | "lost" | null>(null);
   const loaded = useRef({ at: 0, changes: -1 });
   const newest = useRef(0);
   const pressed = useRef<HTMLElement | null>(null); // where the keyboard goes when the rows close
@@ -46,12 +60,20 @@ export function Figures({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [name],
   );
+  const visit = useCallback(async () => {
+    try {
+      setNews(await postQuietly<Since>("/api/visit"));
+    } catch {
+      setNews("lost");
+    }
+  }, []);
   useEffect(() => {
     const { at, changes: then } = loaded.current;
     if (then === changes && Date.now() - at < OLD) return;
     loaded.current = { at: Date.now(), changes };
     void load();
-  }, [load, looks, changes]);
+    if (first) void visit();
+  }, [load, visit, first, looks, changes]);
 
   const press = (question: string) => {
     pressed.current = document.activeElement as HTMLElement | null;
@@ -77,6 +99,7 @@ export function Figures({
         <>
           <Heading about="figures">{view.headline}</Heading>
           <p className="lead">{view.summary}</p>
+          {news && <Changed news={news} />}
           <div className="tiles">
             {view.blocks.map((block, index) =>
               block.type === "figure" ? <Tile key={index} block={block} open={open} onPress={press} /> : null,
@@ -137,6 +160,31 @@ export function Figures({
         </>
       )}
     </div>
+  );
+}
+
+/** What changed since this member last looked. On their first visit there is nothing to say. */
+function Changed({ news }: { news: Since | "lost" }) {
+  if (news === "lost") return <p className="quiet">What changed since you last looked can't be read right now.</p>;
+  if (news.since === null) return null;
+  if (news.items.length === 0) {
+    return <p className="quiet">Nothing has changed since you last looked, on {when(news.since)}.</p>;
+  }
+  return (
+    <section>
+      <Heading about="since">Since you last looked</Heading>
+      <p className="quiet">That was on {when(news.since)}.</p>
+      <ul className="lines">
+        {news.items.map((item) => (
+          <li key={item.label}>
+            <div>
+              <strong>{item.label}</strong>
+              <p className="quiet">{item.detail}</p>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

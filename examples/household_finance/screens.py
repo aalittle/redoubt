@@ -32,6 +32,7 @@ from household_finance.kinds import (
     why_not_left_out,
 )
 from household_finance.new_categories import renamed, waiting
+from household_finance.news import FinanceNews
 from household_finance.record import FinanceRecord, stored_rules
 from redoubt.approvals import Outcome
 from redoubt.members import Member
@@ -351,6 +352,7 @@ SURFACE = PackSurface(
     ),
     importer=CsvImporter(),
     record=FinanceRecord(),
+    news=FinanceNews(),
     wording=Wording(
         example="How much did I spend on groceries last month?",
         item="transaction",

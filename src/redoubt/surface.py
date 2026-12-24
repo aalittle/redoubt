@@ -10,6 +10,7 @@ Everything here is text, numbers and choices. Nothing a pack returns is treated 
 
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Protocol
@@ -422,6 +423,24 @@ class TrackRecord(Protocol):
         ...
 
 
+# --- since the person last looked ---
+
+
+@dataclass(frozen=True)
+class Happened:
+    label: str
+    detail: str
+
+
+class News(Protocol):
+    def since(
+        self, conn: Connection, member: UUID, seen: datetime, started: datetime
+    ) -> Sequence[Happened]:
+        """What changed after `seen`, for this member, in the pack's words. `started` is when this
+        visit began: what they did since then is not news to them. Reads only."""
+        ...
+
+
 # --- all of it ---
 
 
@@ -442,4 +461,5 @@ class PackSurface:
     importer: FileImporter | None = None
     screens: Sequence[Screen] = ()
     record: TrackRecord | None = None
+    news: News | None = None
     wording: Wording = Wording()

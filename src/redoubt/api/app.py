@@ -71,6 +71,7 @@ from redoubt.trace import (
     TraceWriter,
     trace_path,
 )
+from redoubt.visits import look
 
 MAX_BLOCKS_TRACED = 200  # for each reason: a page that keeps trying must not fill the disk
 MAX_ERRORS_TRACED = 20  # for each endpoint and reason, each day
@@ -390,6 +391,19 @@ def create_app(services: Services) -> Guard:
         if shown is None:
             raise HTTPException(404, "no such question on this screen")
         return strip_controls_value(shown)
+
+    @app.post("/api/visit")
+    def visit(request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        """What changed since this member last looked. It also notes that they are looking now, so
+        it is a post: opening an address must change nothing."""
+        with database() as conn:
+            member = member_of(conn, request)
+            this = look(conn, member.id)
+            if this.since is None or surface.news is None:
+                return {"since": None, "items": []}
+            items = surface.news.since(conn, member.id, this.since, this.started)
+        found = {"since": this.since.isoformat(), "items": [asdict(item) for item in items]}
+        return strip_controls_value(found)
 
     @app.get("/api/agent")
     def agent(request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
