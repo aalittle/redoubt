@@ -226,6 +226,39 @@ class Lines:
 
 
 @dataclass(frozen=True)
+class Span:
+    low: Decimal
+    high: Decimal
+
+
+@dataclass(frozen=True)
+class BuildupNames:
+    """What the pack calls each part of the drawing. They finish a sentence, so no capitals but a
+    name's own."""
+
+    so_far: str
+    usual: str
+    spread: str
+    ends: str
+
+
+@dataclass(frozen=True)
+class Buildup:
+    """One total growing step by step, beside how earlier ones grew, and where it could end. All of
+    it is on one scale, so the shapes can be compared."""
+
+    label: str
+    so_far: Sequence[Point]  # one for each step there has been
+    usual: Sequence[Point]  # one for each step there will be
+    spread: Sequence[Span]  # the lowest and highest of the earlier ones, at each of those steps
+    ends: Sequence[Point]  # where it could end: the low end and the high end, or nothing
+    marks: Sequence[Point]  # the lines of the scale, lowest first. The last is the top
+    names: BuildupNames
+    question: str
+    note: str = ""
+
+
+@dataclass(frozen=True)
 class QueueLink:
     """A way to the review queue, with why it matters here. The first `show` of its leading groups
     can be settled on the screen itself. With none left to show, the page leaves the link out."""
@@ -235,12 +268,13 @@ class QueueLink:
     show: int = 0
 
 
-Block = Figure | Series | Listing | Lines | QueueLink
+Block = Figure | Series | Listing | Lines | Buildup | QueueLink
 BLOCK_NAMES: dict[type[Any], str] = {
     Figure: "figure",
     Series: "series",
     Listing: "listing",
     Lines: "lines",
+    Buildup: "buildup",
     QueueLink: "queue_link",
 }
 

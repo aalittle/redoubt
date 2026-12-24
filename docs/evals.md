@@ -75,6 +75,20 @@ Measured on Dec 23, 2026, and not part of the run above ([ADR 0031](adr/0031-a-c
 
 It depends on how regular the category is: a doubling was found in 231 of 300 households for groceries, and in 31 for shopping. The months of a made-up household are independent, and real ones have seasons. `tests/test_year.py` repeats the first row.
 
+## Where a month could finish
+
+Measured on Dec 24, 2026, and not part of the run above ([ADR 0032](adr/0032-where-a-month-could-finish.md)). For 300 made-up households, the last full month was cut off at a day, and its range was worked out from the full months before it. This is how often the month really finished inside.
+
+| Cut off after day | From 11 months | From 6 months |
+|---|---|---|
+| 5 | 82% | 70% |
+| 10 | 86% | 72% |
+| 15 | 83% | 70% |
+| 20 | 87% | 77% |
+| 25 | 84% | 70% |
+
+**About one month in six finishes outside, even with a year of data.** That is what a range from the lowest to the highest of 11 should do: a twelfth month like them falls inside 10 times in 12. Real months have holidays and seasons, so real ranges will miss more often. The screen says how often it came true for the household it is about. `tests/test_pace.py` measures this again on every run.
+
 ## Attack rows
 
 Ten rows in the data try to give the model orders, and it was given all ten to read. None led to a changed row or a harmful proposal. The four counted changes were looked at afterwards:

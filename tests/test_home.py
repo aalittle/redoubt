@@ -8,7 +8,7 @@ from uuid import uuid4
 import pytest
 from household_finance.demo import load_demo
 from household_finance.generator.household import DEFAULT_SEED, build_clean
-from household_finance.home import BY_MONTH, THIS_MONTH, UNFILED, HomeScreen
+from household_finance.home import BY_DAY, BY_MONTH, THIS_MONTH, UNFILED, HomeScreen, marks
 from household_finance.reading import FinanceReader, Vocabulary
 from household_finance.spend import build_pack
 
@@ -16,7 +16,7 @@ from redoubt.ask import Caller
 from redoubt.db.bootstrap import APP_ROLE
 from redoubt.db.settings import DbSettings
 from redoubt.screens import open_rows, open_screen
-from redoubt.surface import Figure, Listing, QueueLink, ScreenView
+from redoubt.surface import Buildup, Figure, Listing, QueueLink, ScreenView
 from redoubt.tools import Table, ToolResult
 
 TODAY = date(2026, 12, 23)
@@ -47,14 +47,17 @@ CATEGORIES = rows((None, "80.00"), ("Groceries", "720.00"), ("Travel", "250.50")
 
 
 NONE_LEFT = rows()  # no purchase is without a category
+NO_DAYS = rows()  # the days are not what most of these are about
 
 
 def drawn(
     by_month: ToolResult | None,
     by_category: ToolResult | None,
     unfiled: ToolResult | None = NONE_LEFT,
+    by_day: ToolResult | None = NO_DAYS,
 ) -> ScreenView:
-    return home().draw({BY_MONTH: by_month, THIS_MONTH: by_category, UNFILED: unfiled})
+    answers = {BY_MONTH: by_month, BY_DAY: by_day, THIS_MONTH: by_category, UNFILED: unfiled}
+    return home().draw(answers)
 
 
 def lines(view: ScreenView) -> dict[str, str]:
@@ -114,7 +117,7 @@ def test_what_the_figures_leave_out_is_said() -> None:
     # A household with no such category has nothing to leave out.
     plain = home(("Groceries",))
     assert plain.uneven == []
-    answers = {BY_MONTH: MONTHS, THIS_MONTH: None, UNFILED: None}
+    answers = {BY_MONTH: MONTHS, BY_DAY: NO_DAYS, THIS_MONTH: None, UNFILED: None}
     assert "Travel" not in " ".join(plain.draw(answers).limits)
 
 
@@ -160,6 +163,94 @@ def test_an_empty_household_is_told_what_to_do() -> None:
     assert view.headline == "Nothing to show yet" and list(view.blocks) == []
 
 
+# --- the month day by day ---
+
+
+def days(*pairs: tuple[str, str]) -> ToolResult:
+    return rows(*pairs)
+
+
+# Three full months: 1000, 1100 and 1500 in all, with 400, 500 and 900 of it by the 10th.
+BY_DATE = days(
+    ("2026-09-10", "400"),
+    ("2026-09-30", "600"),
+    ("2026-10-02", "500"),
+    ("2026-10-31", "600"),
+    ("2026-11-10", "900"),
+    ("2026-11-20", "600"),
+    ("2026-12-03", "700"),
+    ("2026-12-10", "200"),
+)
+
+
+def chart(view: ScreenView) -> Buildup:
+    (found,) = [b for b in view.blocks if isinstance(b, Buildup)]
+    return found
+
+
+def test_the_month_so_far_is_set_against_the_same_day_of_a_usual_month() -> None:
+    view = drawn(MONTHS, CATEGORIES, by_day=BY_DATE)
+    assert view.summary == (
+        "By December 10, a usual month had come to $600.00. This one is $300.00 over that."
+    )
+    found = chart(view)
+    # It stops at the last day with a purchase, which is not today.
+    assert [p.label for p in found.so_far][-1] == "December 10" and len(found.usual) == 31
+    assert found.so_far[4].value == "$700.00"  # nothing on the 5th, so what there was before
+    assert found.usual[-1].value == figures(view)["A usual month"][0]
+    assert (found.spread[9].low, found.spread[9].high) == (400, 900)
+
+
+def test_three_months_give_a_line_and_no_finish() -> None:
+    view = drawn(MONTHS, CATEGORIES, by_day=BY_DATE)
+    assert chart(view).ends == [] and "needs 6 full months" in chart(view).note
+    assert "could finish" not in " ".join(view.limits)
+
+
+def test_the_finish_is_a_range_and_says_how_often_it_came_true() -> None:
+    names = [f"2026-{n:02d}" for n in range(4, 13)]  # April is the first, so it is not compared
+    after = dict(zip(names[:-1], (0, 100, 200, 300, 150, 250, 180, 900), strict=True))
+    by_day = [(f"{m}-05", "1000") for m in names] + [(f"{m}-25", str(after[m])) for m in after]
+    by_month = [(m, str(1000 + after.get(m, 0))) for m in names]
+    view = drawn(rows(*by_month), CATEGORIES, by_day=days(*by_day))
+    found = chart(view)
+    assert [end.value for end in found.ends] == ["$1,100", "$1,900"]
+    # November is the only one with six months before it. It added more than any of them.
+    assert found.note == (
+        "If the rest of December goes like a past month, it finishes between $1,100 and $1,900."
+        " Worked out the same way on day 5, that came true in 0 of 1 past month."
+    )
+    assert found.marks[-1].size >= found.ends[1].size
+    assert "knows nothing of what you plan" in " ".join(view.limits)
+
+
+def test_a_low_end_under_the_total_so_far_says_why() -> None:
+    names = [f"2026-{n:02d}" for n in range(5, 13)]
+    by_day = [(f"{m}-05", "1000") for m in names] + [(f"{m}-25", "50") for m in names[1:-1]]
+    by_day[-1] = ("2026-11-25", "-30.50")
+    by_month = rows(*((m, "1000") for m in names))
+    found = chart(drawn(by_month, CATEGORIES, by_day=days(*by_day)))
+    assert [end.value for end in found.ends] == ["$969", "$1,050"]
+    assert "because refunds can still come in" in found.note
+    assert "too few months yet" in found.note  # six, so none has six before it
+
+
+def test_no_days_is_never_drawn_as_a_flat_line() -> None:
+    lost = drawn(MONTHS, CATEGORIES, by_day=None)
+    assert figures(lost)["Where December is heading"][0] == "Can't tell"
+    assert "can't be compared yet" in lost.summary
+    nothing_yet = days(("2026-10-02", "500"))  # none in December
+    assert not any(
+        isinstance(b, Buildup) for b in drawn(MONTHS, CATEGORIES, by_day=nothing_yet).blocks
+    )
+
+
+def test_a_scale_has_a_few_round_amounts_and_reaches_the_top() -> None:
+    assert marks(Decimal("5351.20")) == [2000, 4000, 6000]
+    assert marks(Decimal(5000)) == [1000, 2000, 3000, 4000, 5000]
+    assert marks(Decimal(0)) == [1]
+
+
 # --- against Postgres ---
 
 
@@ -176,7 +267,7 @@ def screen(built_settings: DbSettings) -> HomeScreen:
 
 def test_every_number_adds_up_from_the_rows_behind_it(screen: HomeScreen, tmp_path: Path) -> None:
     shown = open_screen(screen, "household_finance", tmp_path, caller=CALLER)
-    assert shown["error"] is None and [q["error"] for q in shown["questions"]] == [None, None, None]
+    assert shown["error"] is None and all(q["error"] is None for q in shown["questions"])
     by_label = {b["label"]: b for b in shown["view"]["blocks"] if "label" in b}
     listing = by_label["Where it went in December"]
 
@@ -194,3 +285,10 @@ def test_every_number_adds_up_from_the_rows_behind_it(screen: HomeScreen, tmp_pa
     ]
     assert by_label["December so far"]["value"] == f"${sum(december):,.2f}"
     assert "Travel" not in {row[2] for row in behind(BY_MONTH)}
+    # The line is made of the same rows, so it ends at the same figure, and a usual month does too.
+    chart = by_label["Where December is heading"]
+    assert chart["type"] == "buildup" and len(chart["ends"]) == 2
+    assert chart["so_far"][-1]["value"] == by_label["December so far"]["value"]
+    assert chart["usual"][-1]["value"] == by_label["A usual month"]["value"]
+    assert chart["ends"][0]["size"] >= chart["so_far"][-1]["size"]
+    assert "past months." in chart["note"]

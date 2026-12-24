@@ -11,6 +11,8 @@ import pytest
 from garden import ANSWERS, GardenScreen
 
 from redoubt.surface import (
+    Buildup,
+    BuildupNames,
     Figure,
     Line,
     Lines,
@@ -18,6 +20,7 @@ from redoubt.surface import (
     Point,
     Screen,
     ScreenView,
+    Span,
     SurfaceError,
     screen_json,
 )
@@ -49,6 +52,30 @@ def test_a_number_with_no_question_behind_it_is_refused() -> None:
     view = ScreenView("h", "s", [Figure("Water", "9 L", "made_up")])
     with pytest.raises(SurfaceError, match="did not ask"):
         screen_json(view, GardenScreen().questions())
+
+
+def test_a_total_that_grows_reaches_the_page_as_numbers_and_needs_a_question() -> None:
+    points = [Point("Mon", Decimal(1), "1 L"), Point("Tue", Decimal(3), "3 L")]
+
+    def growing(question: str) -> Buildup:
+        return Buildup(
+            "Water",
+            so_far=points[:1],
+            usual=points,
+            spread=[Span(Decimal(0), Decimal(2)), Span(Decimal(1), Decimal(4))],
+            ends=[Point("at the least", Decimal(2), "2 L")],
+            marks=[Point("5 L", Decimal(5), "5 L")],
+            names=BuildupNames("this week", "a usual week", "past weeks", "where it could end"),
+            question=question,
+        )
+
+    asked = GardenScreen().questions()
+    (block,) = screen_json(ScreenView("h", "s", [growing("water")]), asked)["blocks"]
+    assert block["type"] == "buildup" and block["spread"][1] == {"low": 1.0, "high": 4.0}
+    assert block["names"]["usual"] == "a usual week"
+    json.dumps(block)
+    with pytest.raises(SurfaceError, match="did not ask"):
+        screen_json(ScreenView("h", "s", [growing("made_up")]), asked)
 
 
 def test_each_small_line_needs_a_question_too() -> None:

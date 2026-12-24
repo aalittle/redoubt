@@ -1,29 +1,36 @@
 """The Home screen: where this month stands, from fixed questions. No question is read.
 
-A reading covers whole months, so this never compares part of a month with a whole one. It says what
-this month has come to so far, and compares the last full month with a usual one.
+Part of a month is never compared with a whole one. This month so far is compared with where past
+months were on the same day, and the last full month with a usual one.
 """
 
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 
 from household_finance.kinds import INCOME
+from household_finance.pace import FOR_FINISH, Pace, pace
 from household_finance.reading import FinanceReader, FinanceReading, months_back
 from redoubt.reading import Reading, ReadingField
 from redoubt.surface import (
     Answers,
     Block,
+    Buildup,
+    BuildupNames,
     Figure,
     Listing,
+    Point,
     Question,
     QueueLink,
     Row,
     ScreenView,
+    Span,
 )
 from redoubt.tools import ToolResult
 
-BY_MONTH, THIS_MONTH, UNFILED = "by_month", "this_month", "unfiled"
+BY_MONTH, BY_DAY = "by_month", "by_day"
+THIS_MONTH, UNFILED = "this_month", "unfiled"
 # One trip can be bigger than a month of everything else, and then no month looks usual. It is left
 # out of the monthly figures, and the screen says so each time.
 UNEVEN = "Travel"
@@ -38,8 +45,26 @@ def money(amount: Decimal) -> str:
     return f"{'-' if amount < 0 else ''}${abs(amount):,.2f}"
 
 
+def whole(amount: Decimal, rounding: str = ROUND_FLOOR) -> str:
+    """Whole dollars. Cents on a guess about the end of the month would look exact."""
+    dollars = amount.quantize(Decimal(1), rounding=rounding)
+    return f"{'-' if dollars < 0 else ''}${abs(dollars):,}"
+
+
 def month_name(month: str) -> str:
     return f"{date(int(month[:4]), int(month[5:]), 1):%B %Y}"
+
+
+def marks(most: Decimal) -> list[Decimal]:
+    """At most five round amounts for a scale, the last one not under `most`."""
+    step = Decimal(1)
+    while True:
+        for times in (1, 2, 5):
+            if most <= 5 * times * step:
+                size = times * step
+                many = int((most / size).to_integral_value(ROUND_CEILING))
+                return [size * n for n in range(1, max(1, many) + 1)]
+        step *= 10
 
 
 def totals(answer: ToolResult | None) -> dict[str | None, Decimal] | None:
@@ -77,6 +102,7 @@ class HomeScreen:
         this_month = FinanceReading("per_group", group_by="category", months=self.months[-1:])
         return [
             self._question(BY_MONTH, "Spending in each month", by_month),
+            self._by_day(by_month),
             self._question(THIS_MONTH, f"Spending in {self._now()}, by category", this_month),
             self._unfiled(),
         ]
@@ -84,6 +110,24 @@ class HomeScreen:
     def _question(self, name: str, label: str, reading: FinanceReading) -> Question:
         stated = self.reader.stated(reading)
         return Question(name, label, stated, self.reader.rows_sql(reading))
+
+    def _by_day(self, by_month: FinanceReading) -> Question:
+        """The same rows as the months are made of, added up by date. So a month's last day always
+        comes to the month's own figure. No typed question can ask for days."""
+        stated = self.reader.stated(by_month)
+        rows = self.reader.rows_sql(by_month)
+        sql = None
+        if rows is not None:
+            sql = (
+                f"SELECT posted_on, SUM(amount) AS total FROM ({rows}) AS counted"
+                " GROUP BY posted_on ORDER BY posted_on"
+            )
+        fields = tuple(
+            replace(field, value="day") if field.name == "group_by" else field
+            for field in stated.fields
+        )
+        reading = Reading(fields, sql, stated.missing)
+        return Question(BY_DAY, "Spending on each day", reading, rows)
 
     def _unfiled(self) -> Question:
         """This month's purchases with no category, by what is suggested for them. Its reading is
@@ -106,7 +150,9 @@ class HomeScreen:
         return Question(UNFILED, label, Reading(fields, total), rows)
 
     def run(self, sql: str) -> ToolResult:
-        return self.reader.run(sql)
+        # The runner for rows, because a year of days is more rows than the reader's gives. It is
+        # the same read role and isolation, and says when there were more.
+        return self._rows(sql)
 
     def rows(self, sql: str) -> ToolResult:
         return self._rows(sql)
@@ -125,19 +171,18 @@ class HomeScreen:
             headline, summary = "Nothing to show yet", "Import a bank file, and this fills in."
         else:
             headline, summary = self._months(by_month, blocks)
+            summary = self._pace(by_month, totals(answers[BY_DAY]), blocks) or summary
         unfiled = totals(answers[UNFILED])
         self._categories(by_category, unfiled, blocks, now)
-        return ScreenView(headline, summary, blocks, self._limits(by_category, unfiled))
+        return ScreenView(headline, summary, blocks, self._limits(by_category, unfiled, blocks))
 
     def _months(
         self, by_month: Mapping[str | None, Decimal], blocks: list[Block]
     ) -> tuple[str, str]:
-        *before, this = self.months
-        now, spent = f"{self.today:%B}", by_month.get(this, Decimal(0))
+        now, spent = f"{self.today:%B}", by_month.get(self.months[-1], Decimal(0))
         as_of = f"As of {self.today:%B} {self.today.day}"
         blocks.append(Figure(f"{now} so far", money(spent), BY_MONTH, as_of))
-        started = min(month for month in by_month if month is not None)
-        full = [month for month in before if month > started]
+        full = self._full(by_month)
         usual: Decimal | None = None
         if len(full) >= ENOUGH:
             # A month with no rows between two others is a month with no spending.
@@ -155,6 +200,88 @@ class HomeScreen:
         return headline, (
             f"A usual month comes to {money(usual)}. {now} isn't over, so the two can't be"
             " compared yet."
+        )
+
+    def _full(self, by_month: Mapping[str | None, Decimal]) -> list[str]:
+        started = min(month for month in by_month if month is not None)
+        return [month for month in self.months[:-1] if month > started]
+
+    def _pace(
+        self,
+        by_month: Mapping[str | None, Decimal],
+        by_day: Mapping[str | None, Decimal] | None,
+        blocks: list[Block],
+    ) -> str | None:
+        """Adds the chart, and returns how this month compares with a usual one on the same day."""
+        full = self._full(by_month)
+        now = f"{self.today:%B}"
+        label = f"Where {now} is heading"
+        if len(full) < ENOUGH:
+            return None  # the summary already says that a usual month needs more
+        if by_day is None:
+            blocks.append(Figure(label, CANT_TELL, BY_DAY))
+            return None
+        dated = {day: total for day, total in by_day.items() if day is not None}
+        found = pace(self.months[-1], dated, full)
+        if found is None:
+            return None
+        blocks.append(self._buildup(label, found))
+        day = len(found.so_far)
+        gap = found.so_far[-1] - found.usual[day - 1]
+        by_then = f"By {now} {day}, a usual month had come to {money(found.usual[day - 1])}."
+        if money(abs(gap)) == money(Decimal(0)):
+            return f"{by_then} This one has come to the same."
+        return f"{by_then} This one is {money(abs(gap))} {'over' if gap > 0 else 'under'} that."
+
+    def _buildup(self, label: str, found: Pace) -> Buildup:
+        now = f"{self.today:%B}"
+
+        def points(running: Sequence[Decimal]) -> list[Point]:
+            return [Point(f"{now} {day}", sum_, money(sum_)) for day, sum_ in enumerate(running, 1)]
+
+        ends: list[Point] = []
+        most = max(*found.so_far, *found.highest)
+        if found.finish is not None:
+            low, high = found.finish
+            most = max(most, high)
+            ends = [
+                Point("at the least", low, whole(low)),
+                Point("at the most", high, whole(high, ROUND_CEILING)),
+            ]
+        return Buildup(
+            label,
+            so_far=points(found.so_far),
+            usual=points(found.usual),
+            spread=[Span(*pair) for pair in zip(found.lowest, found.highest, strict=True)],
+            ends=ends,
+            marks=[Point(whole(size), size, whole(size)) for size in marks(most)],
+            names=BuildupNames(
+                so_far=now,
+                usual="a usual month",
+                spread="between the lowest and highest past month",
+                ends="where it could finish",
+            ),
+            question=BY_DAY,
+            note=self._finish_note(found, ends),
+        )
+
+    def _finish_note(self, found: Pace, ends: Sequence[Point]) -> str:
+        now, day = f"{self.today:%B}", len(found.so_far)
+        if day == len(found.usual):
+            return ""  # the last day: there is nothing left to say about how it could finish
+        if not ends:
+            return f"Saying where {now} could finish needs {FOR_FINISH} full months of data first."
+        low, high = ends
+        said = f"If the rest of {now} goes like a past month, it finishes between {low.value} and"
+        said = f"{said} {high.value}."
+        if found.finish is not None and found.finish[0] < found.so_far[-1]:
+            said = f"{said} The low end is under what it is now, because refunds can still come in."
+        if not found.tried:
+            return f"{said} There are too few months yet to check how often that comes true."
+        months = "month" if found.tried == 1 else "months"
+        return (
+            f"{said} Worked out the same way on day {day}, that came true in {found.held} of"
+            f" {found.tried} past {months}."
         )
 
     def _categories(
@@ -200,6 +327,7 @@ class HomeScreen:
         self,
         by_category: Mapping[str | None, Decimal] | None,
         unfiled: Mapping[str | None, Decimal] | None,
+        blocks: Sequence[Block],
     ) -> list[str]:
         limits: list[str] = []
         if self.uneven:
@@ -215,6 +343,12 @@ class HomeScreen:
             limits.append(
                 "A range starts at what is filed, and ends with every purchase that could still"
                 " join it. A refund with no category yet could take a line lower."
+            )
+        if any(isinstance(block, Buildup) and block.ends for block in blocks):
+            limits.append(
+                f"Where {self.today:%B} could finish adds the least and the most that a past month"
+                " added after the same day. It knows nothing of what you plan. If one account's"
+                " newest file ends sooner than another's, both ends are too low."
             )
         limits.append("Pending purchases count. Income and moves between your accounts don't.")
         return limits

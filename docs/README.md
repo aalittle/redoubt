@@ -51,3 +51,4 @@ Start with the PRD, then the architecture, then the technical design.
 | [0029](adr/0029-a-stores-other-purchases-suggest.md) | A store's other purchases suggest its category (proposed) |
 | [0030](adr/0030-an-agent-screen.md) | An agent has a screen of its own, and a rule can be taken back (proposed) |
 | [0031](adr/0031-a-change-must-beat-chance.md) | A trend is named only when it beats chance (proposed) |
+| [0032](adr/0032-where-a-month-could-finish.md) | Where a month could finish is a range from past months (proposed) |

@@ -19,13 +19,14 @@ export type Pack = {
 };
 /** What the pack calls things. The page itself has no words for what the data is about. */
 export type Wording = { example: string; item: string; group: string; guarded: string };
+export type Point = { label: string; size: number; value: string; unfinished: boolean };
 /** A pack's screen: what its fixed questions came to. `size` only sets how long a bar is. */
 export type Block =
   | { type: "figure"; label: string; value: string; question: string; note: string }
   | {
       type: "series";
       label: string;
-      points: { label: string; size: number; value: string; unfinished: boolean }[];
+      points: Point[];
       question: string;
       note: string;
     }
@@ -35,10 +36,22 @@ export type Block =
       label: string;
       lines: {
         label: string;
-        points: { label: string; size: number; value: string; unfinished: boolean }[];
+        points: Point[];
         question: string;
         note: string;
       }[];
+      note: string;
+    }
+  | {
+      type: "buildup";
+      label: string;
+      so_far: Point[];
+      usual: Point[];
+      spread: { low: number; high: number }[];
+      ends: Point[];
+      marks: Point[];
+      names: { so_far: string; usual: string; spread: string; ends: string };
+      question: string;
       note: string;
     }
   | { type: "queue_link"; label: string; note: string; show: number };
