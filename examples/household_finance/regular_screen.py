@@ -341,8 +341,8 @@ class RegularScreen:
         elif without:
             limits.append(
                 f"{len(without)} of these payments have no kind yet, so one that is for the same"
-                " thing as another isn't named. In a terminal, redoubt payments suggest asks the local model. Or"
-                " set one on Review."
+                " thing as another isn't named. Set them on Review, or have the local model suggest"
+                " them: redoubt payments suggest."
                 if len(without) > 1
                 else "1 of these payments has no kind yet. Set it on Review."
             )
