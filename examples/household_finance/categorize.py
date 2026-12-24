@@ -137,8 +137,7 @@ def _suggest(conn: Connection, job_id: UUID, trace: TraceWriter) -> JobResult:
         refused: set[tuple[UUID, int]] = set()
         refused_categories: set[tuple[UUID, int]] = set()
         for txn_id, rule_id, category_id in conn.execute(
-            "select txn_id, rule_id, category_id from category_suggestion"
-            " where status = 'rejected'"
+            "select txn_id, rule_id, category_id from category_suggestion where status = 'rejected'"
         ).fetchall():
             refused.add((txn_id, rule_id))
             refused_categories.add((txn_id, category_id))
