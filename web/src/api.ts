@@ -55,6 +55,14 @@ export type Block =
       note: string;
     }
   | {
+      type: "sliders";
+      label: string;
+      sliders: { label: string; start: Point; top: number; step: number; past: Point[]; question: string }[];
+      times: number;
+      names: { unit: string; each: string; all: string; past: string };
+      note: string;
+    }
+  | {
       type: "notices";
       label: string;
       items: {

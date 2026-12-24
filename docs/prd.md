@@ -53,7 +53,7 @@ A local agent that answers questions about your spending, categorizes transactio
 ## Non-goals
 
 1. Not a product. No bank connections (no Plaid or screen scraping), no accounts, no hosting.
-2. No investment or budgeting advice.
+2. No investment or budgeting advice. Arithmetic on past months is not advice, and is allowed: What if says what a different month would come to over a year. It sets no target, saves nothing, and never says what to do.
 3. No cloud model, ever, not even as a fallback.
 4. No mobile app in v1.
 

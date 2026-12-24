@@ -308,6 +308,41 @@ class QueueLink:
 
 
 @dataclass(frozen=True)
+class Slider:
+    """One amount that a person can move, to see what it would come to. It starts at `start`."""
+
+    label: str
+    start: Point
+    top: Decimal  # the far end. The near end is 0
+    step: Decimal
+    past: Sequence[Point]  # what it really was each time before, oldest first
+    question: str
+
+
+@dataclass(frozen=True)
+class SliderNames:
+    """The pack's words around the amounts. The page adds the numbers, and says nothing about
+    whether a change is a good one."""
+
+    unit: str  # stands before each amount
+    each: str  # after an amount: how often there is one
+    all: str  # after a sum: the time it covers
+    past: str  # what `past` counts
+
+
+@dataclass(frozen=True)
+class Sliders:
+    """What it would come to if some amounts were different. The page works it out: the change,
+    `times` over. Nothing is sent or kept."""
+
+    label: str
+    sliders: Sequence[Slider]
+    times: int
+    names: SliderNames
+    note: str = ""
+
+
+@dataclass(frozen=True)
 class Notice:
     """One thing worth a second look, and one way to settle it. Settling it is a change like any
     other, so it names the pack's form that proposes it, and what to put in it."""
@@ -327,13 +362,14 @@ class Notices:
     note: str = ""
 
 
-Block = Figure | Series | Listing | Lines | Buildup | Notices | QueueLink
+Block = Figure | Series | Listing | Lines | Buildup | Sliders | Notices | QueueLink
 BLOCK_NAMES: dict[type[Any], str] = {
     Figure: "figure",
     Series: "series",
     Listing: "listing",
     Lines: "lines",
     Buildup: "buildup",
+    Sliders: "sliders",
     Notices: "notices",
     QueueLink: "queue_link",
 }
@@ -383,6 +419,8 @@ def screen_json(view: ScreenView, asked: Sequence[Question]) -> dict[str, Any]:
     for block in view.blocks:
         if isinstance(block, Lines):
             named = {line.question for line in block.lines}
+        elif isinstance(block, Sliders):
+            named = {slider.question for slider in block.sliders}
         elif isinstance(block, Notices):
             named = {item.question for item in block.items}
         else:

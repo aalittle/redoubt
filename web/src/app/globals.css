@@ -308,7 +308,7 @@ td { font-weight: 600; }
 /* The high end sits above its line and the low end below, so the two never cover each other. */
 .ending { position: absolute; left: 100%; margin-left: 8px; font-weight: 800; line-height: 22px; font-variant-numeric: tabular-nums; transform: translateY(-100%); }
 .ending.low { transform: none; }
-.room input { display: block; width: 100%; min-height: 44px; padding: 0; border: 0; background: none; accent-color: var(--ink); }
+.room input, .what-if input { display: block; width: 100%; min-height: 44px; padding: 0; border: 0; background: none; accent-color: var(--ink); }
 .lines { padding: 0; list-style: none; }
 .lines > li { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 10px 0; border-top: 2px solid var(--line); overflow-wrap: anywhere; }
 .lines button { flex-shrink: 0; }
