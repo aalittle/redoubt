@@ -297,8 +297,12 @@ def test_the_model_is_asked_only_about_what_is_open(world: World) -> None:
         "update txn set category_id = 1, category_source = 'human' where norm_description = 'DONE'"
     )
     world.job(answer("1: Dining"))
-    asked = str(world.provider.requests[0].messages[-1])
-    assert "OPEN" in asked and "BY RULE" not in asked and "DONE" not in asked
+    document = world.provider.requests[0].messages[-1]
+    assert isinstance(document, ToolMessage)
+    data = document.content[0].document.data
+    assert [asked["store"] for asked in data["transactions"]] == ["OPEN"]
+    # The other two are filed, so they are shown as examples and not asked about.
+    assert {one["store"] for one in data["filed"]} == {"BY RULE", "DONE"}
 
 
 def test_someone_faster_than_the_model_wins(world: World) -> None:
