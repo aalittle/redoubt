@@ -5,7 +5,7 @@ import { Info, plural, sentence, when } from "./shared";
 import type { Target } from "./Talk";
 
 const SAID: Record<Name, { long: string; short: string }> = {
-  approval: { long: "No category or rule changes without approval", short: "Approval" },
+  approval: { long: "Changes wait for approval", short: "Approval" },
   cloud: { long: "No question is answered by a cloud model", short: "Cloud" },
   blocked: { long: "You can see what was blocked", short: "Blocked" },
 };
@@ -26,6 +26,7 @@ const ROUTES: Record<string, string> = {
  * says this browser is someone else, or nobody, so that the page can find out who. */
 export function Strip({
   member,
+  guarded,
   idle,
   looks,
   onRun,
@@ -33,6 +34,7 @@ export function Strip({
   onLost,
 }: {
   member: string | null;
+  guarded: string | null; // what the pack calls the things only an approval changes, once known
   idle: string | null;
   looks: number;
   onRun: (open: Target) => void;
@@ -128,6 +130,8 @@ export function Strip({
   };
   const settled = checking || idle !== null ? null : facts;
   const verdicts = judge(settled, idle !== null ? "Not checked yet" : checking ? "Checking…" : CANT);
+  const long = (name: Name) =>
+    name === "approval" && guarded ? `No ${guarded} changes without approval` : SAID[name].long;
   const failed = idle === null && !facts && problem !== ""; // also while it is asked again
   return (
     <section
@@ -154,7 +158,7 @@ export function Strip({
           >
             <Sign verdict={verdicts[name]} checking={checking} />
             <span>
-              <span className="long">{SAID[name].long}</span>
+              <span className="long">{long(name)}</span>
               <span className="brief">{SAID[name].short}</span>
               <strong className="long">{verdicts[name].text}</strong>
               <strong className="brief">{verdicts[name].short}</strong>
@@ -184,7 +188,7 @@ export function Strip({
           <>
             <div className="heading">
               <h2 ref={heading} tabIndex={-1}>
-                {SAID[open].long}
+                {long(open)}
               </h2>
               <Info about={`promise_${open}`} />
               <button className="small" onClick={close}>
@@ -357,7 +361,7 @@ const REFUSED: Record<string, string> = {
 
 const LIMITS: Record<Name, string> = {
   approval:
-    "Importing a file adds its rows at once, so totals can change. Demo data is loaded at once too, categories included. Suggestions in Review are not counted: they change nothing until you choose. And Redoubt can’t see a change made straight in the database.",
+    "Importing a file adds its rows at once, so answers can change. Demo data is loaded at once too, with the choices it came with. Suggestions in Review are not counted: they change nothing until you choose. And Redoubt can’t see a change made straight in the database.",
   cloud:
     "Only questions you may see are counted: your own, and for an owner also those from the terminal that don’t say who asked. A job, such as an import, is counted only if it used a model. Network traffic is not recorded, so this does not say that nothing left your computer.",
   blocked:

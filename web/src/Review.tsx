@@ -85,7 +85,7 @@ export function Review({
       : outcome.message === "applied"
         ? ""
         : `Note: ${outcome.message}.`;
-    return `${plural(outcome.changes, "transaction")} set to ${choice}. ${rule}`;
+    return `${plural(outcome.changes, pack.wording.item)} set to ${choice}. ${rule}`;
   }
 
   return (
@@ -197,7 +197,7 @@ export function Review({
               Approve {plural(sure.length, "suggestion")}
             </button>
           </div>
-          {groups.length === 0 && <p className="quiet">Every transaction has one.</p>}
+          {groups.length === 0 && <p className="quiet">Every {pack.wording.item} has one.</p>}
           {groups.length > 0 && queue.choices.length === 0 && (
             <p className="quiet">There is nothing to choose from yet. Add some above and approve them.</p>
           )}
@@ -206,6 +206,7 @@ export function Review({
               <GroupRow
                 key={version(group)}
                 group={group}
+                same={pack.wording.group}
                 off={off}
                 setOff={setOff}
                 options={queue.choices}
@@ -233,6 +234,7 @@ export function Review({
 
 function GroupRow({
   group,
+  same,
   off,
   setOff,
   options,
@@ -241,6 +243,7 @@ function GroupRow({
   onReject,
 }: {
   group: Group;
+  same: string; // what the rows of a group have in common
   off: ReadonlySet<string>;
   setOff: (off: ReadonlySet<string>) => void;
   options: string[];
@@ -265,7 +268,7 @@ function GroupRow({
           <span className="label">{group.name}</span>
           <span className="quiet">{about(group)}</span>
         </summary>
-        <p className="quiet">Untick a row that is not this store, or needs another choice. Every button here, and the one that approves by confidence, leaves unticked rows alone.</p>
+        <p className="quiet">Untick a row that is not this {same}, or needs another choice. Every button here, and the one that approves by confidence, leaves unticked rows alone.</p>
         <ul className="details">
           {group.items.map((item) => (
             <li key={item.id}>

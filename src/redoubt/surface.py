@@ -1,14 +1,16 @@
 """What a pack may add to the web UI, in shapes the harness can show without knowing the domain.
 
 The harness must not learn what a category is (rule 1 in CLAUDE.md). So a pack offers a queue of
-items that each need a choice, simple forms that turn into proposals, and a file importer. The
-server calls them and the browser draws them, all from these shapes.
+items that each need a choice, simple forms that turn into proposals, a file importer, and screens
+of figures. The server calls them and the browser draws them, all from these shapes. The words for
+what the data is about come from the pack too (`Wording`). See ADR 0028.
 
-Everything here is text and choices. Nothing a pack returns is treated as HTML.
+Everything here is text, numbers and choices. Nothing a pack returns is treated as HTML.
 """
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Protocol
 from uuid import UUID
@@ -18,6 +20,8 @@ from psycopg.rows import TupleRow
 
 from redoubt.approvals import Outcome
 from redoubt.members import Member
+from redoubt.reading import Reading
+from redoubt.tools import ToolResult
 
 Connection = psycopg.Connection[TupleRow]
 
@@ -132,8 +136,144 @@ class FileImporter(Protocol):
         ...
 
 
+# --- a screen of figures ---
+
+
+@dataclass(frozen=True)
+class Question:
+    """One of the fixed questions a screen asks. The pack states the whole reading, so there is no
+    text to misread. `id` names it in the trace and ties what is drawn to it."""
+
+    id: str
+    label: str
+    reading: Reading
+
+
+@dataclass(frozen=True)
+class Figure:
+    """One number, as the person reads it."""
+
+    label: str
+    value: str
+    question: str  # the id of the question it came from: every number has one
+    note: str = ""
+
+
+@dataclass(frozen=True)
+class Point:
+    label: str
+    size: Decimal  # how far along the scale it is drawn
+    value: str  # the same, as the person reads it
+    unfinished: bool = False  # still being added to, so not comparable with the others
+
+
+@dataclass(frozen=True)
+class Series:
+    """The same thing over time, in order."""
+
+    label: str
+    points: Sequence[Point]
+    question: str
+    note: str = ""
+
+
+@dataclass(frozen=True)
+class Row:
+    label: str
+    size: Decimal
+    value: str
+
+
+@dataclass(frozen=True)
+class Listing:
+    """Parts beside each other, largest first or in whatever order the pack gives."""
+
+    label: str
+    rows: Sequence[Row]
+    question: str
+    note: str = ""
+
+
+@dataclass(frozen=True)
+class QueueLink:
+    """A way to the review queue, with why it matters here."""
+
+    label: str
+    note: str = ""
+
+
+Block = Figure | Series | Listing | QueueLink
+BLOCK_NAMES: dict[type[Any], str] = {
+    Figure: "figure",
+    Series: "series",
+    Listing: "listing",
+    QueueLink: "queue_link",
+}
+
+
+@dataclass(frozen=True)
+class ScreenView:
+    headline: str
+    summary: str
+    blocks: Sequence[Block]
+    limits: Sequence[str] = ()  # what the figures leave out, always shown
+
+
+# A question's result, or None if it could not be answered. None is never drawn as a zero.
+Answers = Mapping[str, ToolResult | None]
+
+
+class Screen(Protocol):
+    """Figures from fixed questions. The harness runs the questions, as the pack's read role, and
+    the pack turns the answers into words and blocks."""
+
+    @property
+    def name(self) -> str: ...
+    @property
+    def title(self) -> str: ...
+    def questions(self) -> Sequence[Question]: ...
+    def draw(self, answers: Answers) -> ScreenView: ...
+
+
+def screen_json(view: ScreenView, asked: Sequence[Question]) -> dict[str, Any]:
+    """What the browser gets. Refuses a figure whose question was not asked: a number with no
+    question behind it can't be checked, so it must not be shown."""
+    known = {question.id for question in asked}
+    blocks: list[dict[str, Any]] = []
+    for block in view.blocks:
+        if not isinstance(block, QueueLink) and block.question not in known:
+            raise SurfaceError(f"the screen shows a figure for a question it did not ask: {block}")
+        blocks.append({"type": BLOCK_NAMES[type(block)], **asdict(block, dict_factory=_numbers)})
+    return {
+        "headline": view.headline,
+        "summary": view.summary,
+        "blocks": blocks,
+        "limits": list(view.limits),
+    }
+
+
+def _numbers(fields: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Sizes as plain numbers. They only set how long a bar is; `value` holds the exact text."""
+    return {name: float(v) if isinstance(v, Decimal) else v for name, v in fields}
+
+
+# --- all of it ---
+
+
+@dataclass(frozen=True)
+class Wording:
+    """What the pack calls things, where the page has to name them. The defaults name nothing."""
+
+    example: str = "What would you like to know?"  # in the empty question box
+    item: str = "item"  # one thing in the review queue
+    group: str = "group"  # what a group of them has in common
+    guarded: str = "choice or rule"  # "No ... changes without approval"
+
+
 @dataclass(frozen=True)
 class PackSurface:
     queue: ReviewQueue | None = None
     forms: Sequence[Form] = ()
     importer: FileImporter | None = None
+    screens: Sequence[Screen] = ()
+    wording: Wording = Wording()

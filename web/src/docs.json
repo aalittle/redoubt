@@ -1,10 +1,10 @@
 {
   "profile": { "text": "Says who you are, so each member sees their own runs and only an owner can approve. It is a switch, not a login: anyone at this computer can pick any name.", "doc": "docs/adr/0004-household-auth-stand-in.md" },
   "proposal": { "text": "A change someone asked for. Nothing is written until an owner approves it, and what is stored can't be edited in between.", "doc": "docs/technical-design.md#approval-flow-end-to-end" },
-  "queue": { "text": "Transactions with no category. A rule or the local model may suggest one. A suggestion changes nothing until you approve it, and each approval is one all-or-nothing change.", "doc": "docs/technical-design.md#categorization-is-a-batch-job-not-an-agent-run" },
-  "import": { "text": "Reads one bank export. Rows already imported are skipped, so importing the same file twice is safe. The file stays on this computer.", "doc": "docs/technical-design.md#dedupe-and-transfers" },
+  "queue": { "text": "What still needs a choice. A rule or the local model may suggest one. A suggestion changes nothing until you approve it, and each approval is one all-or-nothing change.", "doc": "docs/technical-design.md#categorization-is-a-batch-job-not-an-agent-run" },
+  "import": { "text": "Reads one file. Rows already imported are skipped, so importing the same file twice is safe. The file stays on this computer.", "doc": "docs/technical-design.md#dedupe-and-transfers" },
   "reading": { "text": "How the question was understood, field by field, and where each value came from. Ordinary code writes the SQL from these fields. No model does.", "doc": "docs/adr/0012-show-the-reading.md" },
-  "sql": { "text": "The exact query that produced the answer. It ran as a role that can only read the finance views.", "doc": "docs/technical-design.md#6-query-isolation" },
+  "sql": { "text": "The exact query that produced the answer. It ran as a role that can only read the views the data pack offers.", "doc": "docs/technical-design.md#6-query-isolation" },
   "trace": { "text": "Every decision the harness made for one run, in order. If it is not here, it did not happen.", "doc": "docs/technical-design.md#9-trace-schema" },
   "run_start": { "text": "Who asked, from where, and the question as it was typed.", "doc": "docs/technical-design.md#9-trace-schema" },
   "route": { "text": "Which way the question was answered: by rules, by the local model, or by a cloud model.", "doc": "docs/technical-design.md#routing-policy-table" },
@@ -13,7 +13,7 @@
   "capability_token": { "text": "A short-lived permission for one tool. One is issued for each tool this member may use, and revoked when the run ends. Withheld means this member may not use the tool.", "doc": "docs/technical-design.md#5-capability-tokens-and-the-approval-flow" },
   "tool_call": { "text": "The tool that was called, and with what.", "doc": "docs/technical-design.md#tool-definition" },
   "tool_result": { "text": "Whether the tool worked, how many rows came back, and how long it took.", "doc": "docs/technical-design.md#tool-definition" },
-  "injection_check": { "text": "Data from the bank can contain text that looks like instructions. This counts what was found and made harmless.", "doc": "docs/technical-design.md#7-injection-defense" },
+  "injection_check": { "text": "Imported data can contain text that looks like instructions. This counts what was found and made harmless.", "doc": "docs/technical-design.md#7-injection-defense" },
   "blocked": { "text": "Something was refused, and why.", "doc": "docs/technical-design.md#11-failure-behaviour" },
   "memory": { "text": "Short notes about you. Each is saved only after you approve it, and only you can see it. Erasing one removes its text for good. A log keeps that it existed, without the text.", "doc": "docs/technical-design.md#8-memory" },
   "memory_read": { "text": "Which saved notes were used, by id. Their text is never put in a trace.", "doc": "docs/technical-design.md#8-memory" },
@@ -23,7 +23,7 @@
   "notice": { "text": "A note the harness left about what it did.", "doc": "docs/technical-design.md#9-trace-schema" },
   "error": { "text": "Something went wrong, where, and whether the run could go on.", "doc": "docs/technical-design.md#11-failure-behaviour" },
   "run_end": { "text": "Why the run stopped, and its totals.", "doc": "docs/technical-design.md#loop-limits-and-stop-conditions" },
-  "promise_approval": { "text": "A category or rule changes only when a member who may do so approves the exact change shown. This lists what waits and what was decided today.", "doc": "docs/technical-design.md#approval-flow-end-to-end" },
+  "promise_approval": { "text": "These change only when a member who may do so approves the exact change shown. This lists what waits and what was decided today.", "doc": "docs/technical-design.md#approval-flow-end-to-end" },
   "promise_cloud": { "text": "How each question you can see today was answered. A job, such as an import, is counted only if it used a model. A run whose trace can't be read, or has no end, is never counted as local.", "doc": "docs/adr/0017-promises-report-what-they-cannot-check.md" },
   "promise_blocked": { "text": "What a rule or a limit stopped today, as far as you may see it. If a refusal could not be recorded, this says so instead of showing a lower number.", "doc": "docs/adr/0017-promises-report-what-they-cannot-check.md" }
 }

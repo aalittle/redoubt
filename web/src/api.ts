@@ -14,7 +14,10 @@ export type Pack = {
   queue: { title: string } | null;
   forms: { name: string; title: string; fields: Field[] }[];
   importer: { title: string; fields: Field[] } | null;
+  wording: Wording;
 };
+/** What the pack calls things. The page itself has no words for what the data is about. */
+export type Wording = { example: string; item: string; group: string; guarded: string };
 export type Proposal = {
   id: string;
   kind: string;

@@ -355,6 +355,7 @@ def create_app(services: Services) -> Guard:
                     "title": importer.title,
                     "fields": [asdict(f) for f in importer.fields(conn)],
                 },
+                "wording": asdict(surface.wording),
             }
         return strip_controls_value(result)
 
