@@ -61,12 +61,12 @@ It took about 11 seconds for a year of the made-up household on an M5. Then, on 
    To write your own list instead, open **Add categories**, type it with commas, choose **Propose**, then **Approve**.
 2. Under **Categories to set**, each store is one group, however the bank writes it. Those with a suggestion come first, then those with the most rows. Open a group to see each row's own description, and **untick any that is not that store**. Choose a category and **Save**. This sets the ticked rows, and proposes a rule for the next import when one fits. What you unticked stays in the list, unticked: tick it again to give it a category.
 3. Approve the rule if it is right. The card shows what it matches today. It may miss some ways the store is written: those come back to this list after an import.
-4. Choose **Look for suggestions**. Your rules suggest categories for the rest. A suggestion changes nothing yet.
+4. Choose **Look for suggestions**. Your rules suggest categories for the rest. Where no rule fits, a store whose filed purchases all have one category suggests that one. A suggestion changes nothing yet.
 5. Open a group to see its rows. **Reject** drops the ticked rows' suggestions, so here tick only the wrong ones. They won't be suggested by that rule again. Then approve all the ticked ones that are left at or above the confidence shown.
 
 Some categories are money moving, not spending: a payment to your card, or a move to savings. Open **Leave a category out of totals**, choose the category, choose **Propose**, then approve it. The card shows how much your spending total will change. Do this for card payments: when they are counted, they look like refunds and make spending too low. Transfers with both sides imported, and `Income`, are left out already.
 
-A rule's suggestion always has confidence 1, because the rule is yours. A model's guess has no score, so the bulk approval never takes it: approve each one, or choose another category.
+A rule's suggestion always has confidence 1, because the rule is yours. A model's guess has no score, and neither has a suggestion from a store's other purchases. So the bulk approval never takes them: approve each one, or choose another category.
 
 After each import, do steps 4 and 5 again.
 

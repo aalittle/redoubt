@@ -26,6 +26,7 @@ from household_finance.kinds import (
     category_ids,
     fold,
     matches,
+    settled_shops,
     shop_names,
     shop_of,
 )
@@ -80,9 +81,17 @@ class Suggestion:
 @dataclass(frozen=True)
 class JobResult:
     job_id: UUID
-    suggested: int
+    suggested: int  # by rules
     unmatched: int
-    rejected: int = 0  # every rule that matches was rejected for that transaction earlier
+    rejected: int = 0  # everything that would be suggested for it was rejected earlier
+    by_store: int = 0  # suggested because the store's other purchases all have that category
+
+    @property
+    def summary(self) -> str:
+        found = f"{self.suggested} suggested by rules"
+        if self.by_store:
+            found += f", {self.by_store} by the store's other purchases"
+        return found
 
 
 def refused(member: Member, trace_root: Path, why: str) -> CategorizeError:
@@ -104,31 +113,55 @@ def _suggest(conn: Connection, job_id: UUID, trace: TraceWriter) -> JobResult:
     with conn.transaction():
         # One job at a time, or two could each leave a suggestion for the same transaction.
         conn.execute("lock table category_suggestion in share row exclusive mode")
-        # The model's guesses stay, because this job can't make them again. A rule that matches
-        # takes a guess's place below.
-        conn.execute("delete from category_suggestion where status = 'pending' and source = 'rule'")
+        # The model's guesses stay, because this job can't make them again. What this job finds for
+        # the same row takes a guess's place below.
+        conn.execute(
+            "delete from category_suggestion"
+            " where status = 'pending' and source in ('rule', 'store')"
+        )
         rules = _rules(conn)
         # A paired transfer is not spending, so it needs no category.
         rows = conn.execute(
             "select id, norm_description from txn where category_id is null"
             " and superseded_by is null and transfer_pair_id is null"
         ).fetchall()
-        # A rejected suggestion must not come back every time the job runs.
-        refused = {
-            (row[0], row[1])
-            for row in conn.execute(
-                "select txn_id, rule_id from category_suggestion where status = 'rejected'"
-            ).fetchall()
-        }
+        # What a person already decided about the store's other purchases.
+        shops = shop_names(conn)
+        filed = conn.execute(
+            "select distinct norm_description, category_id from txn where category_id is not null"
+            " and superseded_by is null and transfer_pair_id is null"
+        ).fetchall()
+        settled = settled_shops(shops, [(str(row[0]), int(row[1])) for row in filed])
+        # A rejected suggestion must not come back every time the job runs. A rule is refused by
+        # itself, so the next rule can still try. For a store, the category is what was refused.
+        refused: set[tuple[UUID, int]] = set()
+        refused_categories: set[tuple[UUID, int]] = set()
+        for txn_id, rule_id, category_id in conn.execute(
+            "select txn_id, rule_id, category_id from category_suggestion"
+            " where status = 'rejected'"
+        ).fetchall():
+            refused.add((txn_id, rule_id))
+            refused_categories.add((txn_id, category_id))
         used: Counter[int] = Counter()
+        by_store = 0
         rejected = 0
         for txn_id, description in rows:
             open_rules = [r for r in rules if (txn_id, r.id) not in refused]
             rule = first_match(description, open_rules)
-            if rule is None:
-                rejected += first_match(description, rules) is not None
-                continue
-            used[rule.id] += 1
+            if rule is not None:
+                used[rule.id] += 1
+                # The rule was approved, so it is certain of itself.
+                found = (rule.category_id, "rule", rule.id, 1.0)
+            else:
+                category = settled.get(shop_of(shops, description))
+                if category is None or (txn_id, category) in refused_categories:
+                    known = category is not None or first_match(description, rules) is not None
+                    rejected += known
+                    continue
+                by_store += 1
+                # No score: which purchases are one store is a guess from their names. So the
+                # approval by confidence never takes these.
+                found = (category, "store", None, None)
             conn.execute(
                 "delete from category_suggestion where txn_id = %s and status = 'pending'",
                 (txn_id,),
@@ -136,13 +169,16 @@ def _suggest(conn: Connection, job_id: UUID, trace: TraceWriter) -> JobResult:
             conn.execute(
                 "insert into category_suggestion"
                 " (txn_id, job_id, category_id, source, rule_id, confidence)"
-                " values (%s, %s, %s, 'rule', %s, 1.0)",
-                (txn_id, job_id, rule.category_id, rule.id),
+                " values (%s, %s, %s, %s, %s, %s)",
+                (txn_id, job_id, *found),
             )
         suggested = sum(used.values())
-        unmatched = len(rows) - suggested - rejected
+        unmatched = len(rows) - suggested - by_store - rejected
         for rule_id, count in sorted(used.items()):
             reason = f"rule_match:rule_{rule_id} ({count} transactions)"
+            trace.emit(RouteEvent, route="rules", provider="rules", reason=reason)
+        if by_store:
+            reason = f"store_has_one_category ({by_store} transactions)"
             trace.emit(RouteEvent, route="rules", provider="rules", reason=reason)
         if unmatched:
             reason = f"no_rule_match ({unmatched} transactions)"
@@ -150,7 +186,7 @@ def _suggest(conn: Connection, job_id: UUID, trace: TraceWriter) -> JobResult:
         if rejected:
             reason = f"rejected_before ({rejected} transactions)"
             trace.emit(RouteEvent, route="rules", provider="rules", reason=reason)
-    return JobResult(job_id, suggested, unmatched, rejected)
+    return JobResult(job_id, suggested, unmatched, rejected, by_store)
 
 
 def run_job(conn: Connection, member: Member, trace_root: Path, surface: str = "cli") -> JobResult:
@@ -605,15 +641,15 @@ def configure_categorize(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--model",
         action="store_true",
-        help="then ask the local model about what no rule matches (a few seconds for each 20)",
+        help="then ask the local model about what is left (a few seconds for each 20)",
     )
     _add_member(parser)
 
     def run(conn: Connection, member: Member, args: argparse.Namespace) -> int:
         result = run_job(conn, member, trace_dir())
-        print(f"{result.suggested} suggested by rules, {result.unmatched} matched no rule")
+        print(f"{result.summary}, {result.unmatched} matched no rule")
         if result.rejected:
-            print(f"{result.rejected} matched only rules you rejected for them")
+            print(f"{result.rejected} matched only what you rejected for them")
         if args.model:
             _ask_model(conn, member)
         print("Nothing is changed yet. Review with `redoubt suggestions`.")

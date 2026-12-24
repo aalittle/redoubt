@@ -301,7 +301,7 @@ create table txn (
   raw_description text not null,
   norm_description text not null,
   category_id     int references category(id),
-  category_source text check (category_source in ('rule','model','human')),
+  category_source text check (category_source in ('rule','store','model','human')),
   category_confidence real,
   transfer_pair_id uuid,
   import_batch    uuid not null references import_batch(id),
@@ -333,7 +333,7 @@ create table category_suggestion (             -- the review queue; nothing here
   txn_id       uuid not null references txn(id),
   job_id       uuid not null,                  -- one `redoubt categorize` run
   category_id  int references category(id),    -- null = model abstained
-  source       text not null check (source in ('rule','classifier','model')),
+  source       text not null check (source in ('rule','store','classifier','model')),
   rule_id      int references rule(id),
   confidence   real,
   status       text not null default 'pending' check (status in ('pending','approved','rejected','corrected')),
@@ -731,7 +731,7 @@ Conditions for Step 3, all required, each checked and traced:
 - Rules match the normalized description, ignoring case: `exact`, `prefix` or `contains`. Lower priority numbers run first, then older rules. Rules added by hand have priority 100 unless told otherwise.
 - The review queue in the web UI has one group per store, by the same grouping (`shop_names`). Each row shows its own description and can be unticked. The page sends the ticked rows' ids, and they change together or not at all ([ADR 0027](adr/0027-review-by-store.md)). What a group shows and sends is worked out in `web/src/groups.ts`, which `tests/test_review_groups.py` runs as it is.
 - A correction proposes at most one rule (`rule_for`): `exact` with priority 50, or, for a store written in several ways, a `prefix` or `contains` rule with priority 75. The wider one must match more of the corrected rows and, today, nothing else. Rows a rule covers already are not counted.
-- The job looks only at transactions with no category that are shown and not a paired transfer. Running it again replaces what rules suggested. The model's waiting guesses stay, unless a rule now matches.
+- The job looks only at transactions with no category that are shown and not a paired transfer. Rules go first. Where none matches, a store whose filed purchases all have one category suggests it, with `source='store'` and no score ([ADR 0029](adr/0029-a-stores-other-purchases-suggest.md)). Running it again replaces both kinds. The model's waiting guesses stay, unless the job now finds something for the row.
 - A `set_category` proposal lists each transaction, its category now, and the new one. If any transaction's category changed since, the whole batch is refused.
 - `redoubt suggestions --approve-above` and `redoubt correct` propose and approve in one command, because the person has just made the choice. They go through the same checks and leave the same records.
 - The approval card groups a batch by store and shows every group. The exact list of ids is behind `redoubt proposals --full`.

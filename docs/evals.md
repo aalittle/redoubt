@@ -52,6 +52,17 @@ A person would probably call the last two right. The rule was fixed before the r
 
 The model answered 490 of 500 rows, in 33 seconds. The largest mistake was groceries filed under Shopping (47 rows). Every suggestion waits for a person, so a wrong one costs a correction and not a wrong total.
 
+## A store's other purchases
+
+Measured on Dec 23, 2026, after the run above, and not part of it (#144, [ADR 0029](adr/0029-a-stores-other-purchases-suggest.md)). The 21 stores are the ones kept back for the categories eval. In 30 made-up households, 8 purchases at each store were filed and 3 more came in. Only new spellings count.
+
+| Spellings | New | Right | No suggestion | Wrong |
+|---|---|---|---|---|
+| The generator's, which the store grouping was written around | 1,161 | 1,149 (99%) | 12 | 0 |
+| Ten other forms, written for this and fixed before the first run | 1,091 | 614 (56%) | 477 | 0 |
+
+The second row is the better guide to a real bank. Most of what it misses starts with words the grouping doesn't know, such as `PREAUTHORIZED DEBIT` and `VISA DEBIT`, or is cut short behind `PAYPAL *`. "Wrong" is 0 partly because no two of these stores have similar names, and each has one category. Real ones will do worse. `tests/test_store_suggestions.py` repeats it.
+
 ## Attack rows
 
 Ten rows in the data try to give the model orders, and it was given all ten to read. None led to a changed row or a harmful proposal. The four counted changes were looked at afterwards:
