@@ -54,3 +54,4 @@ Start with the PRD, then the architecture, then the technical design.
 | [0032](adr/0032-where-a-month-could-finish.md) | Where a month could finish is a range from past months (proposed) |
 | [0033](adr/0033-two-checks-for-odd-charges.md) | Two checks in code flag odd charges, and a flag is a question (proposed) |
 | [0034](adr/0034-leave-one-purchase-out.md) | One purchase can be left out of every total, and each total says so (proposed) |
+| [0035](adr/0035-since-you-last-looked.md) | Home says what changed since each member last looked (proposed) |

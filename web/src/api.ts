@@ -104,6 +104,8 @@ export type AgentShown = {
     unread: number;
   };
 };
+/** What changed since this member last looked. No `since`: they never did. */
+export type Since = { since: string | null; items: { label: string; detail: string }[] };
 export type Proposal = {
   id: string;
   kind: string;
@@ -195,11 +197,15 @@ export const get = <T>(path: string) =>
 /** For the strip itself: tells it nothing, or a failure would make it ask again for ever. */
 export const getQuietly = (path: string, signal: AbortSignal) => send<unknown>(path, { signal });
 
-export function post<T>(path: string, body: unknown = {}) {
-  tell("before"); // while a question runs, nobody knows how it will be answered
-  return send<T>(path, {
+/** For what changes nothing that the strip shows. */
+export const postQuietly = <T>(path: string, body: unknown = {}) =>
+  send<T>(path, {
     method: "POST",
     headers: { "content-type": "application/json", "x-csrf-token": csrf },
     body: JSON.stringify(body),
-  }).finally(() => tell("after")); // a refused one is news as well
+  });
+
+export function post<T>(path: string, body: unknown = {}) {
+  tell("before"); // while a question runs, nobody knows how it will be answered
+  return postQuietly<T>(path, body).finally(() => tell("after")); // a refused one is news as well
 }

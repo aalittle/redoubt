@@ -166,6 +166,7 @@ export default function Page() {
               <Figures
                 key={name}
                 name={name}
+                first={name === own[0]?.name}
                 pack={pack}
                 owner={owner}
                 looks={looks}
