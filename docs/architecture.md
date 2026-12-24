@@ -94,6 +94,7 @@ redoubt/
 │   │   ├── r7b_template.py        # Chat v2 <-> R7B template and output (no MLX import)
 │   │   ├── mlx_local.py           # Command R7B via mlx-lm
 │   │   ├── cohere_api.py          # Command A via httpx
+│   │   ├── local_server.py        # another model on this computer, for measuring
 │   │   └── rules.py               # "no model" provider
 │   ├── routing.py                 # policy table, budget-driven degradation
 │   ├── budget.py

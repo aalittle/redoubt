@@ -467,7 +467,8 @@ def test_no_other_module_builds_a_message_for_the_model() -> None:
     assert harness / "loop.py" in paths
     outside = [path for path in paths if path != harness / "loop.py"]
     assert not [use for path in outside for use in message_class_uses(path, names)]
-    parsers = {harness / "providers" / name for name in ("r7b_template.py", "cohere_api.py")}
+    parsing = ("r7b_template.py", "cohere_api.py", "local_server.py")
+    parsers = {harness / "providers" / name for name in parsing}
     assert parsers <= set(outside)
     assistant = [path for path in outside if path not in parsers]
     assert not [use for path in assistant for use in message_class_uses(path, {"AssistantMessage"})]

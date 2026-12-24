@@ -2,7 +2,7 @@
 
 Only subtraction and sorting, so each line can be checked by hand, and all of them add up to the
 whole difference to the cent. It says what differed. It never says why, or that it is a trend: any
-month differs from the average by something. See ADR 0041.
+month differs from the average by something. See ADR 0044.
 """
 
 from collections.abc import Callable, Mapping, Sequence

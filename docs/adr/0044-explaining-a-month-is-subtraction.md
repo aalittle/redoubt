@@ -1,4 +1,4 @@
-# ADR 0041: Explaining a month is subtraction, and says what differed
+# ADR 0044: Explaining a month is subtraction, and says what differed
 
 Status: proposed (#169)
 

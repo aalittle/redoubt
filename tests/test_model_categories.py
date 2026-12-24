@@ -29,6 +29,7 @@ from household_finance.model_categories import (
 from household_finance.spend import build_pack
 from psycopg.rows import TupleRow
 
+import redoubt.providers.local_server
 import redoubt.providers.mlx_local
 from redoubt.approvals import approve
 from redoubt.cli import main
@@ -235,9 +236,35 @@ def test_the_comparison_saves_nothing_and_never_shows_a_store_its_own_answer(wor
         assert isinstance(document, ToolMessage)
         data = str(document)
         assert all(data.count(f"{name}'") <= 1 for name in names)
+    # A round that fails counts as no answer, unless nothing has worked yet.
+    found = go(right, ProviderError("too slow"), right, right)
+    assert found == Comparison(asked=20, alone=20, shown=10, alone_silent=0, shown_silent=10)
+    with pytest.raises(CategorizeError, match=r"gave no answer: .*too slow"):
+        go(ProviderError("too slow"))
     file_store(world, names[0], "Dining", source="model")
     with pytest.raises(CategorizeError, match="there are 19"):
         go()
+
+
+def test_another_model_can_be_compared_but_not_used(
+    world: World, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def chat(_: Any, request: ChatRequest) -> ChatResponse:
+        return FakeProvider(answer("\n".join(f"{n}: Dining" for n in range(1, 11)))).chat(request)
+
+    monkeypatch.setattr(redoubt.providers.local_server.LocalServerProvider, "chat", chat)
+    names = [f"SHOP {chr(65 + n)}{chr(65 + n)}" for n in range(20)]
+    world.buy(*names)
+    for name in names:
+        file_store(world, name, "Dining")
+    other = ["--server-model", "north-mini", "--as", "ann"]
+    assert main(["categorize", "--compare", *other]) == 0
+    printed = capsys.readouterr().out
+    assert "Model: server:north-mini" in printed
+    assert "With your examples: 20 of 20 right (100%), 0 with no answer" in printed
+    assert "SHOP" not in printed
+    assert main(["categorize", "--model", *other]) == 1
+    assert "use it with --compare" in capsys.readouterr().err
 
 
 def test_a_round_with_no_answer_says_why(world: World) -> None:
