@@ -109,13 +109,26 @@ def test_what_has_no_category_is_its_own_line_and_leads_to_review() -> None:
 
 def test_what_the_figures_leave_out_is_said() -> None:
     limits = " ".join(drawn(MONTHS, CATEGORIES).limits)
-    assert "Travel is left out" in limits and "December has $250.50 of it" in limits
+    assert "Travel is left out" in limits
+    assert "December has $250.50 of it. It is in the list of categories." in limits
     assert "Card payments" in limits
     # A household with no such category has nothing to leave out.
     plain = home(("Groceries",))
     assert plain.uneven == []
     answers = {BY_MONTH: MONTHS, THIS_MONTH: None, UNFILED: None}
     assert "Travel" not in " ".join(plain.draw(answers).limits)
+
+
+def test_it_points_to_travel_in_the_list_only_when_it_is_there() -> None:
+    def said(by_category: ToolResult | None, unfiled: ToolResult = NONE_LEFT) -> str:
+        return drawn(MONTHS, by_category, unfiled).limits[0]
+
+    groceries = rows(("Groceries", "800.00"))
+    assert said(groceries).endswith("else. December has none filed so far.")
+    # Only suggested, so nothing is filed. It has a line all the same.
+    assert said(groceries, rows(("Travel", "35.00"))).endswith("It is in the list of categories.")
+    # The categories could not be added up, so there is no list, and nothing to say of December.
+    assert said(None).endswith("hide everything else.")
 
 
 def test_a_category_is_a_range_while_something_could_join_it() -> None:

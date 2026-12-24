@@ -127,7 +127,7 @@ class HomeScreen:
             headline, summary = self._months(by_month, blocks)
         unfiled = totals(answers[UNFILED])
         self._categories(by_category, unfiled, blocks, now)
-        return ScreenView(headline, summary, blocks, self._limits(by_category, unfiled))
+        return ScreenView(headline, summary, blocks, self._limits(by_category, unfiled, blocks))
 
     def _months(
         self, by_month: Mapping[str | None, Decimal], blocks: list[Block]
@@ -200,14 +200,20 @@ class HomeScreen:
         self,
         by_category: Mapping[str | None, Decimal] | None,
         unfiled: Mapping[str | None, Decimal] | None,
+        blocks: Sequence[Block],
     ) -> list[str]:
         limits: list[str] = []
         if self.uneven:
             trips = (by_category or {}).get(UNEVEN)
-            so_far = f" {self.today:%B} has {money(trips)} of it." if trips else ""
+            where = f" {self.today:%B} has {money(trips)} of it." if trips else ""
+            # Said from what is drawn: a month without a trip has no such line to point to.
+            if any(row.label == UNEVEN for b in blocks if isinstance(b, Listing) for row in b.rows):
+                where += " It is in the list of categories."
+            elif by_category is not None:
+                where = f" {self.today:%B} has none filed so far."
             limits.append(
                 f"{UNEVEN} is left out of the monthly figures, because one trip can hide everything"
-                f" else.{so_far} It is in the list of categories."
+                f" else.{where}"
             )
         if out := self.reader.vocab.left_out:
             limits.append(f"Left out of every total, because you chose to: {', '.join(out)}.")
