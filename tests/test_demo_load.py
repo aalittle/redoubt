@@ -124,6 +124,41 @@ def test_only_money_coming_into_savings_stops_counting(loaded: DbSettings) -> No
     assert fee == [(Decimal("9.00"),)]
 
 
+def test_the_read_role_sees_what_waits_for_a_person_and_never_as_the_category(
+    loaded: DbSettings,
+) -> None:
+    with loaded.connect(APP_ROLE) as conn:
+        names = [r[0] for r in conn.execute(b"select name from category order by name limit 2")]
+        found = conn.execute(b"select id from txn where superseded_by is null order by id limit 5")
+        ids = [row[0] for row in found.fetchall()]
+        conn.execute("update txn set category_id = null where id = any(%s)", (ids[:4],))
+        # One waiting, one already rejected, two that disagree, none at all, and one for a row that
+        # a person has filed since.
+        for number, name, status in (
+            (0, names[0], "pending"),
+            (1, names[0], "rejected"),
+            (2, names[0], "pending"),
+            (2, names[1], "pending"),
+            (4, names[0], "pending"),
+        ):
+            conn.execute(
+                "insert into category_suggestion (txn_id, job_id, category_id, source, status)"
+                " select %s, gen_random_uuid(), id, 'model', %s from category where name = %s",
+                (ids[number], status, name),
+            )
+    with loaded.connect("redoubt_ask") as conn:
+        seen = {
+            row[0]: row[1:]
+            for row in conn.execute(
+                "select id, category, suggested_category from ask.transactions where id = any(%s)",
+                (ids,),
+            ).fetchall()
+        }
+    assert all(seen[i][0] is None for i in ids[:4])
+    assert [seen[i][1] for i in ids[:4]] == [names[0], None, None, None]
+    assert seen[ids[4]][0] is not None and seen[ids[4]][1] is None
+
+
 def test_date_helper_columns(loaded: DbSettings) -> None:
     with loaded.connect("redoubt_ask") as conn:
         bad = conn.execute(

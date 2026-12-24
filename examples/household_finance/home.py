@@ -8,7 +8,9 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import date
 from decimal import Decimal
 
+from household_finance.kinds import INCOME
 from household_finance.reading import FinanceReader, FinanceReading, months_back
+from redoubt.reading import Reading, ReadingField
 from redoubt.surface import (
     Answers,
     Block,
@@ -23,7 +25,7 @@ from redoubt.surface import (
 )
 from redoubt.tools import ToolResult
 
-BY_MONTH, THIS_MONTH = "by_month", "this_month"
+BY_MONTH, THIS_MONTH, UNFILED = "by_month", "this_month", "unfiled"
 # One trip can be bigger than a month of everything else, and then no month looks usual. It is left
 # out of the monthly figures, and the screen says so each time.
 UNEVEN = "Travel"
@@ -78,11 +80,32 @@ class HomeScreen:
         return [
             self._question(BY_MONTH, "Spending in each month", by_month),
             self._question(THIS_MONTH, f"Spending in {self._now()}, by category", this_month),
+            self._unfiled(),
         ]
 
     def _question(self, name: str, label: str, reading: FinanceReading) -> Question:
         stated = self.reader.stated(reading)
         return Question(name, label, stated, self.reader.rows_sql(reading))
+
+    def _unfiled(self) -> Question:
+        """This month's purchases with no category, by what is suggested for them. Its reading is
+        written here, because what is only suggested is not something a typed question can ask."""
+        where = (
+            "FROM ask.transactions WHERE category IS NULL AND spend > 0"
+            f" AND month = '{self.months[-1]}'"
+        )
+        fields = (
+            ReadingField("measure", "purchases with no category yet", "fixed"),
+            ReadingField("group_by", "the category suggested for them, if any", "fixed"),
+            ReadingField("months", self._now(), "fixed"),
+        )
+        total = f"SELECT suggested_category, SUM(spend) AS total {where} GROUP BY 1 ORDER BY 1"
+        rows = (
+            f"SELECT posted_on, description, suggested_category, account, spend AS amount {where}"
+            " ORDER BY posted_on DESC, description, amount"
+        )
+        label = f"Purchases in {self._now()} with no category yet"
+        return Question(UNFILED, label, Reading(fields, total), rows)
 
     def run(self, sql: str) -> ToolResult:
         return self.reader.run(sql)
@@ -104,8 +127,9 @@ class HomeScreen:
             headline, summary = "Nothing to show yet", "Import a bank file, and this fills in."
         else:
             headline, summary = self._months(by_month, blocks)
-        self._categories(by_category, blocks, now)
-        return ScreenView(headline, summary, blocks, self._limits(by_category))
+        unfiled = totals(answers[UNFILED])
+        self._categories(by_category, unfiled, blocks, now)
+        return ScreenView(headline, summary, blocks, self._limits(by_category, unfiled))
 
     def _months(
         self, by_month: Mapping[str | None, Decimal], blocks: list[Block]
@@ -142,7 +166,11 @@ class HomeScreen:
         )
 
     def _categories(
-        self, found: Mapping[str | None, Decimal] | None, blocks: list[Block], now: str
+        self,
+        found: Mapping[str | None, Decimal] | None,
+        unfiled: Mapping[str | None, Decimal] | None,
+        blocks: list[Block],
+        now: str,
     ) -> None:
         label = f"Where it went in {now}"
         if found is None:
@@ -150,17 +178,37 @@ class HomeScreen:
             return
         if not found:
             return
-        parts = sorted(found.items(), key=lambda item: (-item[1], item[0] or ""))
-        rows = [Row(name or NO_CATEGORY, amount, money(amount)) for name, amount in parts]
+        # A category with nothing filed yet still gets a line, if something is suggested for it.
+        no_line = {INCOME, *(self.reader.vocab.left_out or ())}
+        waiting = {name for name in unfiled or () if name is not None and name not in no_line}
+        parts = {**dict.fromkeys(sorted(waiting), Decimal(0)), **found}
+        ordered = sorted(parts.items(), key=lambda item: (-item[1], item[0] or ""))
+        rows = [self._row(name, amount, unfiled) for name, amount in ordered]
         total = sum(found.values(), Decimal(0))
         blocks.append(Listing(label, rows, THIS_MONTH, f"{money(total)} in all"))
         note = "Some purchases from other months have no category yet."
         if None in found:
-            unfiled = money(found[None])
-            note = f"{unfiled} of {now} has no category yet, so another line may be too low."
+            still_open = money(found[None])
+            note = f"{still_open} of {now} has no category yet, so some of its lines are ranges."
         blocks.append(QueueLink("See them all in Review", note, SETTLE_HERE))
 
-    def _limits(self, by_category: Mapping[str | None, Decimal] | None) -> list[str]:
+    @staticmethod
+    def _row(name: str | None, filed: Decimal, unfiled: Mapping[str | None, Decimal] | None) -> Row:
+        if name is None:
+            return Row(NO_CATEGORY, filed, money(filed))
+        if unfiled is None:  # what could join it is not known, so this is only the low end
+            return Row(name, filed, f"{money(filed)} or more")
+        # What is suggested for this category, and what nothing is suggested for.
+        more = unfiled.get(name, Decimal(0)) + unfiled.get(None, Decimal(0))
+        if not more:
+            return Row(name, filed, money(filed))
+        return Row(name, filed, f"{money(filed)} to {money(filed + more)}", filed + more)
+
+    def _limits(
+        self,
+        by_category: Mapping[str | None, Decimal] | None,
+        unfiled: Mapping[str | None, Decimal] | None,
+    ) -> list[str]:
         limits: list[str] = []
         if self.uneven:
             trips = (by_category or {}).get(UNEVEN)
@@ -171,5 +219,10 @@ class HomeScreen:
             )
         if out := self.reader.vocab.left_out:
             limits.append(f"Left out of every total, because you chose to: {', '.join(out)}.")
+        if by_category and unfiled:
+            limits.append(
+                "A range starts at what is filed, and ends with every purchase that could still"
+                " join it. A refund with no category yet could take a line lower."
+            )
         limits.append("Pending purchases count. Income and moves between your accounts don't.")
         return limits

@@ -163,7 +163,7 @@ function Bars({ block, onPress }: { block: Of<"series">; onPress: (id: string) =
 }
 
 function Parts({ block, onPress }: { block: Of<"listing">; onPress: (id: string) => void }) {
-  const most = Math.max(0, ...block.rows.map((row) => row.size));
+  const most = Math.max(0, ...block.rows.map((row) => row.high ?? row.size));
   return (
     <section>
       <h3>{block.label}</h3>
@@ -173,6 +173,9 @@ function Parts({ block, onPress }: { block: Of<"listing">; onPress: (id: string)
             <span>{row.label}</span>
             <span className="bar" aria-hidden="true">
               <span style={{ width: `${share(row.size, most)}%` }} />
+              {row.high !== null && (
+                <span className="maybe" style={{ width: `${share(row.high, most) - share(row.size, most)}%` }} />
+              )}
             </span>
             <span className="amount">{row.value}</span>
           </li>
