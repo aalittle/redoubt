@@ -2,6 +2,7 @@
   "profile": { "text": "Says who you are, so each member sees their own runs and only an owner can approve. It is a switch, not a login: anyone at this computer can pick any name.", "doc": "docs/adr/0004-household-auth-stand-in.md" },
   "figures": { "text": "The same questions each time, so none is read and no model runs. Press a number to see the rows behind it.", "doc": "docs/adr/0028-packs-describe-screens.md" },
   "buildup": { "text": "The total so far, beside earlier ones at the same point. The dashed lines add the least and the most that an earlier one still added from there. Drag to look back.", "doc": "docs/adr/0032-where-a-month-could-finish.md" },
+  "sliders": { "text": "Sums on what was, worked out in the page. Moving one changes nothing and is not kept. It says how often it was really like that, and never what to do.", "doc": "docs/adr/0037-what-if-is-arithmetic.md" },
   "since": { "text": "Read from the record of every change. Coming back within 30 minutes is the same visit, so a reload keeps the list. What you did in this visit is not in it.", "doc": "docs/adr/0035-since-you-last-looked.md" },
   "notices": { "text": "Found by fixed checks in code, and not by a model. Each is a question for you and may be nothing. Marking one as expected waits for approval, and then it stays quiet.", "doc": "docs/adr/0033-two-checks-for-odd-charges.md" },
   "rows": { "text": "Every row that this number counts, with what it counts for. Found by the same conditions as the number.", "doc": "docs/adr/0028-packs-describe-screens.md" },

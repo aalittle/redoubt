@@ -56,3 +56,4 @@ Start with the PRD, then the architecture, then the technical design.
 | [0034](adr/0034-leave-one-purchase-out.md) | One purchase can be left out of every total, and each total says so (proposed) |
 | [0035](adr/0035-since-you-last-looked.md) | Home says what changed since each member last looked (proposed) |
 | [0036](adr/0036-one-approval-for-two-changes.md) | Filing a store and adding its rule is one approval (proposed) |
+| [0037](adr/0037-what-if-is-arithmetic.md) | What if is arithmetic on past months, and not advice (proposed) |

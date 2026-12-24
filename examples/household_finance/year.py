@@ -13,7 +13,9 @@ from hashlib import sha256
 from household_finance.home import (
     BY_MONTH,
     CANT_TELL,
+    ENOUGH,
     UNEVEN,
+    marks,
     money,
     month_name,
     totals,
@@ -33,11 +35,15 @@ from redoubt.surface import (
     Question,
     ScreenView,
     Series,
+    Slider,
+    SliderNames,
+    Sliders,
 )
 from redoubt.tools import ToolResult
 
 UNFILED = "unfiled"
 SHOWN = 13  # this month and the twelve before it
+STEPS = [Decimal(size) * 10**power for power in range(9) for size in (1, 5)]  # of a slider
 Monthly = Mapping[str | None, Decimal]
 
 
@@ -141,7 +147,41 @@ class YearScreen:
         lines, changed, unknown = self._lines(answers, shown, halves)
         if lines:
             blocks.append(Lines("Each category", lines, "Each line has its own scale"))
+        if (sliders := self._what_if(answers, full)) is not None:
+            blocks.append(sliders)
         return ScreenView(headline, _summary(halves, changed, unknown), blocks, self._limits())
+
+    def _what_if(self, answers: Answers, full: Sequence[str]) -> Sliders | None:
+        """Sliders over each category's average month (ADR 0037). Arithmetic on past months, and
+        nothing about what anyone should spend."""
+        if len(full) < ENOUGH:
+            return None
+        sliders: list[tuple[Decimal, Slider]] = []
+        for category in self.categories:
+            by_month = totals(answers[_id(category)])
+            # A category that is empty most months has no usual month to change.
+            if category in self.uneven or by_month is None:
+                continue
+            values = _values(by_month, full)
+            average = sum(values, Decimal(0)) / len(full)
+            if average <= 0 or sum(1 for value in values if value) * 2 < len(full):
+                continue
+            top = marks(max(values))[-1]
+            past = [Point(month_name(m), v, money(v)) for m, v in zip(full, values, strict=True)]
+            start = Point("on average", average, money(average))
+            step = next(size for size in STEPS if top <= 200 * size)
+            sliders.append((average, Slider(category, start, top, step, past, _id(category))))
+        if not sliders:
+            return None
+        sliders.sort(key=lambda pair: (-pair[0], pair[1].label))
+        return Sliders(
+            "What if",
+            [slider for _, slider in sliders],
+            times=12,
+            names=SliderNames("$", "a month", "over a year", "full months"),
+            note=f"Each starts at its average, {month_name(full[0])} to {month_name(full[-1])}."
+            " This is arithmetic on what was filed, and not advice. Nothing is saved.",
+        )
 
     def _points(self, found: Monthly, shown: Sequence[str]) -> list[Point]:
         this = self.months[-1]

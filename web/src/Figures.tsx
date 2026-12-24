@@ -14,6 +14,7 @@ import {
 import { GroupRow, reject, save } from "./GroupRow";
 import { leading, version } from "./groups";
 import { asText, Heading, Message, useAction, when } from "./shared";
+import { amount, before, place, said, type Moved, type Sliders } from "./sliders";
 import type { Target } from "./Talk";
 
 const OLD = 60_000; // ms. Coming back to the window sooner than this shows what is already here.
@@ -127,6 +128,8 @@ export function Figures({
               <Small key={index} block={block} onPress={press} />
             ) : block.type === "buildup" ? (
               <Growing key={index} block={block} onPress={press} />
+            ) : block.type === "sliders" ? (
+              <WhatIf key={index} block={block} onPress={press} />
             ) : block.type === "notices" ? (
               <Looks
                 key={index}
@@ -404,6 +407,61 @@ function Growing({ block, onPress }: { block: Of<"buildup">; onPress: (id: strin
       <button className="go" onClick={() => onPress(block.question)}>
         See the rows
       </button>
+    </section>
+  );
+}
+
+/** Amounts to move, and what that comes to. It is worked out here, and nothing is sent or kept. */
+function WhatIf({ block, onPress }: { block: Sliders; onPress: (id: string) => void }) {
+  const [moved, setMoved] = useState<Moved>({});
+  return (
+    <section className="what-if">
+      <Heading about="sliders">{block.label}</Heading>
+      <p aria-live="polite">
+        <strong>{said(block, moved)}</strong>
+      </p>
+      {before(block, moved).map((line) => (
+        <p key={line}>{line}</p>
+      ))}
+      <ul className="small-lines">
+        {block.sliders.map((slider) => {
+          const now = slider.label in moved ? amount(block, place(slider, moved)) : slider.start.value;
+          return (
+            <li key={slider.label}>
+              <div className="line-head">
+                <strong>{slider.label}</strong>
+                <button className="small" onClick={() => onPress(slider.question)}>
+                  See the rows
+                </button>
+              </div>
+              <input
+                type="range"
+                aria-label={slider.label}
+                aria-valuetext={`${now} ${block.names.each}`}
+                min={0}
+                max={slider.top}
+                step={slider.step}
+                value={place(slider, moved)}
+                onChange={(event) => setMoved({ ...moved, [slider.label]: Number(event.target.value) })}
+              />
+              <div className="ends">
+                <span>
+                  {now} {block.names.each}
+                </span>
+                <span>
+                  {slider.start.value} {slider.start.label}
+                </span>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {Object.keys(moved).length > 0 && (
+        <button className="go" onClick={() => setMoved({})}>
+          Put them back
+        </button>
+      )}
+      <p className="quiet">{block.note}</p>
     </section>
   );
 }
