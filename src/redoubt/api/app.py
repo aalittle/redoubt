@@ -25,7 +25,7 @@ from fastapi.responses import JSONResponse
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException
 
-from redoubt.agents import AgentSpec
+from redoubt.agents import AgentSpec, PackSpec
 from redoubt.api.agent import agent_json
 from redoubt.api.guard import COOKIE, Guard, csrf_token, policy, read_cookies
 from redoubt.api.promises import NO_MORE, report, start_of_today
@@ -57,6 +57,7 @@ from redoubt.db.settings import DbSettings
 from redoubt.injection import strip_controls, strip_controls_value
 from redoubt.members import Member, list_members
 from redoubt.memory import MAX_TEXT, Entry, MemberMemory, MemorySetup, MemoryUnavailable
+from redoubt.providers.base import ModelProvider
 from redoubt.reading import Reader
 from redoubt.screens import open_rows, open_screen
 from redoubt.sessions import SessionError
@@ -94,6 +95,9 @@ class Services:
     # The pack's name and its screens. Built each time one is opened, for the same reason.
     screens: Callable[[], tuple[str, Sequence[Screen]]] = lambda: ("", ())
     tests: Path | None = None  # where `redoubt evals` saves its results
+    # The model on this Mac, which loads when it is first asked, and the pack it is asked for.
+    local: ModelProvider | None = None
+    pack: Callable[[], PackSpec] | None = None
 
 
 def _storable(text: str) -> str:
@@ -133,6 +137,10 @@ class DecideQueue(_Body):
 
 class DecideForNextTime(DecideQueue):
     values: dict[Text, Text]
+
+
+class GuessQueue(_Body):
+    asked: list[Text] = Field(max_length=20_000)
 
 
 class RejectQueue(_Body):
@@ -452,6 +460,22 @@ def create_app(services: Services) -> Guard:
         with database() as conn:
             member = owner_of(conn, request, "look for suggestions")
             return {"message": queue_of().refresh(conn, member, services.trace_root)}
+
+    @app.post("/api/queue/guess")
+    def guess_queue(body: GuessQueue, request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        """One short round of asking the local model. The page asks for the next one."""
+        with database() as conn:
+            member = owner_of(conn, request, "ask the model for suggestions")
+            if services.local is None or services.pack is None:
+                raise HTTPException(409, "there is no local model to ask")
+            root, key, pack = services.trace_root, services.master_key, services.pack()
+            try:
+                found = queue_of().guess(conn, member, root, pack, services.local, key, body.asked)
+            except SessionError as error:
+                raise HTTPException(503, str(error)) from None
+        failed = None if found.failed is None else strip_controls(found.failed)
+        # `asked` comes back in the next round, so it is sent as it is.
+        return {**asdict(found), "failed": failed}
 
     @app.post("/api/queue/decide")
     def decide_queue(body: DecideQueue, request: Request) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]

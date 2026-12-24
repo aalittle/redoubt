@@ -7,8 +7,10 @@ import base64
 import json
 import os
 import socket
+import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from pathlib import Path
@@ -53,6 +55,9 @@ from redoubt.db.bootstrap import APP_ROLE, OWNER_ROLE
 from redoubt.db.settings import SUPERUSER, DbSettings
 from redoubt.members import list_members
 from redoubt.memory import memory_setup
+from redoubt.messages import UserMessage
+from redoubt.providers.base import ChatRequest, ChatResponse, ProviderError
+from redoubt.providers.one_thread import OneThread
 from redoubt.query_isolation import QueryResult, QueryTimedOut, _fetch_capped  # pyright: ignore[reportPrivateUsage]
 from redoubt.reading import Reader, Reading, ReadingField
 from redoubt.signing import derive_key
@@ -454,6 +459,7 @@ def test_a_viewer_can_look_but_change_nothing(world: World, owner: Browser) -> N
         (f"/api/proposals/{proposal}/approve", {}),
         (f"/api/proposals/{proposal}/reject", {}),
         ("/api/queue/refresh", {}),
+        ("/api/queue/guess", {"asked": []}),
         ("/api/queue/decide", {"items": [item]}),
         ("/api/queue/correct", {"items": [item]}),
         ("/api/queue/decide-next", {"items": [item], "values": {}}),
@@ -928,6 +934,43 @@ def test_a_correction_that_worked_never_reads_as_undone(
     owner.post(f"/api/proposals/{reply.json()['proposal']}/approve")
     world.conn.execute("update txn set category_id = null, category_source = null")
     assert owner.post("/api/queue/refresh").json()["message"].startswith("3 suggested")
+
+
+def test_the_page_can_ask_the_local_model(world: World, owner: Browser) -> None:
+    assert owner.post("/api/queue/guess", {"asked": []}).status_code == 409  # there is none here
+    provider = FakeProvider(answer("1: Groceries\n2: Groceries"))
+    local = OneThread(provider)
+    services = replace(world.services, local=local, pack=lambda: build_pack(world.settings))
+    asking = Browser(create_app(services))
+    asking.become(str(world.owner()))
+    refused = asking.post("/api/queue/guess", {"asked": []})
+    assert refused.status_code == 400 and "no categories" in refused.json()["error"]
+    owner.post(f"/api/proposals/{add_category(world, owner)}/approve")
+
+    before = world.value("select count(*) from write_log")
+    found = asking.post("/api/queue/guess", {"asked": []}).json()
+    assert found["suggested"] >= 1 and found["left"] == 0 and found["failed"] is None
+    assert world.value("select count(*) from category_suggestion where source = 'model'") >= 1
+    assert world.value("select count(*) from write_log") == before  # a guess changes nothing
+    again = asking.post("/api/queue/guess", {"asked": found["asked"]}).json()
+    assert again["asked"] == [] and len(provider.requests) == 1
+
+
+def test_one_thread_does_all_of_the_models_work() -> None:
+    seen: list[int] = []
+
+    class Watched(FakeProvider):
+        def chat(self, request: ChatRequest) -> ChatResponse:
+            seen.append(threading.get_ident())
+            return super().chat(request)
+
+    provider = OneThread(Watched(answer("a"), answer("b"), answer("c"), ProviderError("full")))
+    request = ChatRequest(messages=[UserMessage(content="hi")], tools=[])
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        assert len(list(pool.map(provider.chat, [request] * 3))) == 3
+    with pytest.raises(ProviderError, match="full"):
+        provider.chat(request)
+    assert len(set(seen)) == 1 and seen[0] != threading.get_ident()
 
 
 def test_rejecting_one_rule_leaves_the_next_one(world: World, owner: Browser) -> None:

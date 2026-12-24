@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { get, post, type Outcome, type Pack, type Proposal, type Queue } from "./api";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { get, post, type Guesses, type Outcome, type Pack, type Proposal, type Queue } from "./api";
 import { decide, done, GroupRow, reject, save } from "./GroupRow";
 import { grouped, sureOf, version } from "./groups";
 import { asText, Fields, filled, Heading, Message, plural, sentence, useAction, when } from "./shared";
 import type { Target } from "./Talk";
 
 const PAGE = 50;
+const FAILURES = 2; // rounds with no answer; then more tries won't help
 const NO_QUEUE: Queue = { items: [], choices: [], sections: [], first: [] };
 
 const stored = (payload: Proposal["payload"]): [string, string][] =>
@@ -61,6 +62,45 @@ export function Review({
         onChanged();
       }
     });
+
+  const [progress, setProgress] = useState<string | null>(null);
+  const stop = useRef(false);
+  /** First what is known without a model, then the model, a few groups at a time. Each round is saved
+   * and shown as it comes, so stopping keeps what there is. */
+  async function suggest(): Promise<string> {
+    const { message } = await post<{ message: string }>("/api/queue/refresh");
+    if (queue.choices.length === 0) return `${message}.`;
+    stop.current = false;
+    setProgress("Asking the model on this computer. It has to load first, so the start is slow.");
+    const asked: string[] = [];
+    let suggested = 0;
+    let unsure = 0;
+    let failures = 0;
+    let why = "";
+    try {
+      for (;;) {
+        const round = await post<Guesses>("/api/queue/guess", { asked });
+        asked.push(...round.asked);
+        suggested += round.suggested;
+        unsure += round.unsure;
+        if (round.failed !== null) {
+          failures += 1;
+          why = round.failed;
+        }
+        if (round.left === 0 || stop.current || failures === FAILURES) break;
+        const all = asked.length + round.left;
+        setProgress(`The model has read ${asked.length} of ${plural(all, pack.wording.group)}.`);
+        await load();
+      }
+    } finally {
+      setProgress(null);
+    }
+    if (asked.length === 0) return `${message}. The model had no ${pack.wording.group} to look at.`;
+    const none = unsure === 0 ? "" : ` It had no answer for ${plural(unsure, pack.wording.group)}.`;
+    const stopped = failures === FAILURES ? "It stopped early" : "One round had no answer";
+    const failed = failures === 0 ? "" : ` ${stopped}: ${why}.`;
+    return `${message}. The model suggested ${suggested} more.${none}${failed} Check each one: it guesses.`;
+  }
 
   const groups = useMemo(() => grouped(queue.items), [queue.items]);
   const limit = Number(above);
@@ -153,9 +193,7 @@ export function Review({
           <div className="row">
             <button
               disabled={busy || !owner}
-              onClick={() =>
-                change(async () => (await post<{ message: string }>("/api/queue/refresh")).message)
-              }
+              onClick={() => change(suggest)}
             >
               Look for suggestions
             </button>
@@ -178,6 +216,19 @@ export function Review({
               Approve {plural(sure.length, "suggestion")}
             </button>
           </div>
+          {progress !== null && (
+            <div className="row" role="status">
+              <span>{progress}</span>
+              <button
+                onClick={() => {
+                  stop.current = true;
+                  setProgress("Stopping after this round.");
+                }}
+              >
+                Stop
+              </button>
+            </div>
+          )}
           {groups.length === 0 && <p className="quiet">Every {pack.wording.item} has one.</p>}
           {groups.length > 0 && queue.choices.length === 0 && (
             <p className="quiet">There is nothing to choose from yet. Add some above and approve them.</p>
