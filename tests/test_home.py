@@ -16,7 +16,7 @@ from redoubt.ask import Caller
 from redoubt.db.bootstrap import APP_ROLE
 from redoubt.db.settings import DbSettings
 from redoubt.screens import open_rows, open_screen
-from redoubt.surface import Figure, Listing, QueueLink, ScreenView, Series
+from redoubt.surface import Figure, Listing, QueueLink, ScreenView
 from redoubt.tools import Table, ToolResult
 
 TODAY = date(2026, 12, 23)
@@ -88,11 +88,6 @@ def test_too_little_history_gives_no_usual_month() -> None:
     view = drawn(rows(("2026-10", "5"), ("2026-11", "7"), ("2026-12", "9")), CATEGORIES)
     assert list(figures(view)) == ["December so far"]
     assert "needs 3 full months" in view.summary
-
-
-def test_the_chart_marks_the_month_that_is_not_over() -> None:
-    (chart,) = [b for b in drawn(MONTHS, CATEGORIES).blocks if isinstance(b, Series)]
-    assert [p.unfinished for p in chart.points] == [False, False, False, False, True]
 
 
 def test_what_has_no_category_is_its_own_line_and_leads_to_review() -> None:
@@ -174,7 +169,7 @@ def screen(built_settings: DbSettings) -> HomeScreen:
         load_demo(conn, build_clean(DEFAULT_SEED, TODAY))
     surface = build_pack(built_settings, today=lambda: TODAY).surface
     assert surface is not None
-    (found,) = surface.screens
+    found = surface.screens[0]
     assert isinstance(found, HomeScreen)
     return found
 

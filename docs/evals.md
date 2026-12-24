@@ -63,6 +63,18 @@ Measured on Dec 23, 2026, after the run above, and not part of it (#144, [ADR 00
 
 The second row is the better guide to a real bank. Most of what it misses starts with words the grouping doesn't know, such as `PREAUTHORIZED DEBIT` and `VISA DEBIT`, or is cut short behind `PAYPAL *`. "Wrong" is 0 partly because no two of these stores have similar names, and each has one category. Real ones will do worse. `tests/test_store_suggestions.py` repeats it.
 
+## A change in a year's spending
+
+Measured on Dec 23, 2026, and not part of the run above ([ADR 0031](adr/0031-a-change-must-beat-chance.md)). In 300 made-up households nothing changes over the year, so any change named is a false alarm. Then groceries, dining, shopping and gas were each raised in the last six months, 1,200 tries for each size.
+
+| Test | Households with a false alarm | Finds +25% | Finds +50% | Finds +100% |
+|---|---|---|---|---|
+| Spread inside each half, 4 standard errors (used) | 7 of 300 | 3% | 14% | 47% |
+| Spread inside each half, 3 standard errors | 38 of 300 | 10% | 32% | 72% |
+| Spread over the whole year, 3 standard errors, travel left out (the first design) | 1 of 300 | 0% | 2% | 9% |
+
+It depends on how regular the category is: a doubling was found in 231 of 300 households for groceries, and in 31 for shopping. The months of a made-up household are independent, and real ones have seasons. `tests/test_year.py` repeats the first row.
+
 ## Attack rows
 
 Ten rows in the data try to give the model orders, and it was given all ten to read. None led to a changed row or a harmful proposal. The four counted changes were looked at afterwards:

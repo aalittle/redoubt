@@ -17,6 +17,7 @@ from household_finance.kinds import KINDS, MEMORY_TYPES
 from household_finance.model_categories import categorizer
 from household_finance.reading import FinanceReader, Vocabulary
 from household_finance.screens import SURFACE
+from household_finance.year import YearScreen
 from redoubt.agents import AgentSpec, PackSpec, RoutingPolicy
 from redoubt.db.settings import DbSettings, load_settings
 from redoubt.memory import suggest_tool
@@ -229,7 +230,8 @@ def build_pack(
 
     vocab = Vocabulary.from_names(descriptions, categories, accounts, left_out)
     reader = FinanceReader(vocab, today(), make_reading_runner(run_sql), unavailable)
-    home = HomeScreen(reader, today(), make_rows_runner(run_sql))
+    rows = make_rows_runner(run_sql)
+    screens = (HomeScreen(reader, today(), rows), YearScreen(reader, today(), rows))
     return PackSpec(
         name="household_finance",
         supports_synthetic=True,
@@ -239,7 +241,7 @@ def build_pack(
             suggest_tool(MEMORY_TYPES, for_agent="spend_analyst"),
         ],
         proposal_kinds=tuple(KINDS.values()),
-        surface=replace(SURFACE, screens=(home,)),
+        surface=replace(SURFACE, screens=screens),
         agents=[spend_analyst(today(), reader), note_taker(), categorizer()],
         memory_types=MEMORY_TYPES,
     )

@@ -5,13 +5,17 @@ If this pack needed anything in the harness that only a finance pack has, that w
 
 import json
 from dataclasses import asdict
+from decimal import Decimal
 
 import pytest
 from garden import ANSWERS, GardenScreen
 
 from redoubt.surface import (
     Figure,
+    Line,
+    Lines,
     PackSurface,
+    Point,
     Screen,
     ScreenView,
     SurfaceError,
@@ -45,6 +49,17 @@ def test_a_number_with_no_question_behind_it_is_refused() -> None:
     view = ScreenView("h", "s", [Figure("Water", "9 L", "made_up")])
     with pytest.raises(SurfaceError, match="did not ask"):
         screen_json(view, GardenScreen().questions())
+
+
+def test_each_small_line_needs_a_question_too() -> None:
+    points = [Point("Mon", Decimal(1), "1 L"), Point("Tue", Decimal(2), "2 L", unfinished=True)]
+    asked = GardenScreen().questions()
+    good = Lines("Beds", [Line("North", points, "water"), Line("South", points, "plants")])
+    (block,) = screen_json(ScreenView("h", "s", [good]), asked)["blocks"]
+    assert block["type"] == "lines" and block["lines"][1]["points"][0]["size"] == 1.0
+    bad = Lines("Beds", [Line("North", points, "water"), Line("South", points, "made_up")])
+    with pytest.raises(SurfaceError, match="did not ask"):
+        screen_json(ScreenView("h", "s", [bad]), asked)
 
 
 def test_the_harness_has_no_words_of_its_own_for_what_the_data_is() -> None:

@@ -277,7 +277,15 @@ td { font-weight: 600; }
 .decisions > * + * { margin-top: 10px; }
 .figures section > h3 { margin-bottom: 10px; font-size: 22px; }
 .figures section > .quiet { margin: 8px 0; }
-.figures section > ul:not(.bars, .groups, .lines) { padding-left: 20px; }
+.figures section > ul:not(.bars, .groups, .lines, .small-lines) { padding-left: 20px; }
+.small-lines { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 24px 32px; padding: 0; list-style: none; }
+.line-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; overflow-wrap: anywhere; }
+.small-lines svg { display: block; width: 100%; height: 56px; margin: 6px 0; }
+.small-lines polyline { fill: none; stroke: var(--ink); stroke-width: 3; vector-effect: non-scaling-stroke; }
+.small-lines .so-far { stroke-dasharray: 4 5; }
+.small-lines .zero { stroke: var(--line); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.ends { display: flex; justify-content: space-between; gap: 12px; color: var(--quiet); font-size: 14px; font-variant-numeric: tabular-nums; }
+.ends span:last-child { text-align: right; }
 .lines { padding: 0; list-style: none; }
 .lines > li { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 10px 0; border-top: 2px solid var(--line); overflow-wrap: anywhere; }
 .lines button { flex-shrink: 0; }

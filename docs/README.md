@@ -50,3 +50,4 @@ Start with the PRD, then the architecture, then the technical design.
 | [0028](adr/0028-packs-describe-screens.md) | A pack describes a screen, and owns the words for its data (proposed) |
 | [0029](adr/0029-a-stores-other-purchases-suggest.md) | A store's other purchases suggest its category (proposed) |
 | [0030](adr/0030-an-agent-screen.md) | An agent has a screen of its own, and a rule can be taken back (proposed) |
+| [0031](adr/0031-a-change-must-beat-chance.md) | A trend is named only when it beats chance (proposed) |
