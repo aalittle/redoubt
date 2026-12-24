@@ -59,3 +59,4 @@ Start with the PRD, then the architecture, then the technical design.
 | [0037](adr/0037-what-if-is-arithmetic.md) | What if is arithmetic on past months, and not advice (proposed) |
 | [0038](adr/0038-categories-are-listed-in-sections.md) | A long list of categories is chosen from in sections (proposed) |
 | [0039](adr/0039-the-page-asks-the-local-model.md) | The page asks the local model, a few stores at a time (proposed) |
+| [0040](adr/0040-show-the-model-how-the-household-files.md) | The model is shown how the household files (proposed) |

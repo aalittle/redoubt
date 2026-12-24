@@ -68,6 +68,14 @@ With more than 12 categories, every list of them has headings, such as Car or Fo
 
 Some categories are money moving, not spending: a payment to your card, or a move to savings. Open **Leave a category out of totals**, choose the category, choose **Propose**, then approve it. The card shows how much your spending total will change. Do this for card payments: when they are counted, they look like refunds and make spending too low. Transfers with both sides imported, and `Income`, are left out already.
 
+The model doesn't learn, but it is shown how you file. Each time it is asked, it gets some of the stores you have filed and the categories you rejected. So file a few stores in each category first. To see what your examples change, run this in a terminal:
+
+```bash
+uv run redoubt categorize --compare
+```
+
+It needs 20 stores that you filed yourself, asks about each one twice, and saves nothing. It prints only counts.
+
 A rule's suggestion always has confidence 1, because the rule is yours. A model's guess has no score, and neither has a suggestion from a store's other purchases. So the bulk approval never takes them: approve each one, or choose another category.
 
 After each import, do steps 4 and 5 again.

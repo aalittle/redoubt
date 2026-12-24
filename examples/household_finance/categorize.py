@@ -680,9 +680,17 @@ def configure_categorize(parser: argparse.ArgumentParser) -> None:
         action="store_true",
         help="then ask the local model about what is left (a few seconds for each 20)",
     )
+    parser.add_argument(
+        "--compare",
+        action="store_true",
+        help="save nothing: ask the local model about stores you filed, with and without your own"
+        " examples, and count how often it agrees with you",
+    )
     _add_member(parser)
 
     def run(conn: Connection, member: Member, args: argparse.Namespace) -> int:
+        if args.compare:
+            return _compare(conn, member)
         result = run_job(conn, member, trace_dir())
         print(f"{result.summary}, {result.unmatched} matched no rule")
         if result.rejected:
@@ -723,6 +731,21 @@ def _ask_model(conn: Connection, member: Member) -> None:
     if job.stopped:
         print(f"It stopped early: {one_line(job.stopped)}. {job.left} stores are left.")
     print(f"Trace of the model's job: {job.job_id}")
+
+
+def _compare(conn: Connection, member: Member) -> int:
+    from household_finance.model_categories import compare  # it imports this module
+
+    print("Asking about stores you filed, twice each. This can take a few minutes.", flush=True)
+    found = compare(conn, member, trace_dir(), *model_tools())
+    for name, right, silent in (
+        ("Without your examples", found.alone, found.alone_silent),
+        ("With your examples", found.shown, found.shown_silent),
+    ):
+        share = f"{100 * right / found.asked:.0f}%"
+        print(f"{name}: {right} of {found.asked} right ({share}), {silent} with no answer")
+    print("Nothing was saved. These are only counts, with no store or amount in them.")
+    return 0
 
 
 def _confidence(text: str) -> float:
