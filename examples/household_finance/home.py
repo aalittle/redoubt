@@ -9,6 +9,7 @@ from dataclasses import replace
 from datetime import date
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 
+from household_finance.flags import Flags
 from household_finance.kinds import INCOME
 from household_finance.pace import FOR_FINISH, Pace, pace
 from household_finance.reading import FinanceReader, FinanceReading, months_back
@@ -91,6 +92,7 @@ class HomeScreen:
         # month of a new household may have started part way through.
         self.months = months_back(today, USUAL_FROM + 2)
         self.uneven = [UNEVEN] if UNEVEN in reader.vocab.categories else []
+        self.flags = Flags(reader, today)
 
     def questions(self) -> Sequence[Question]:
         by_month = FinanceReading(
@@ -105,6 +107,7 @@ class HomeScreen:
             self._by_day(by_month),
             self._question(THIS_MONTH, f"Spending in {self._now()}, by category", this_month),
             self._unfiled(),
+            *self.flags.questions(),
         ]
 
     def _question(self, name: str, label: str, reading: FinanceReading) -> Question:
@@ -164,6 +167,7 @@ class HomeScreen:
         by_month, by_category = totals(answers[BY_MONTH]), totals(answers[THIS_MONTH])
         now = f"{self.today:%B}"
         blocks: list[Block] = []
+        checked: list[str] = []
         if by_month is None:
             headline = f"{CANT_TELL} how {now} is going"
             summary = "The months could not be added up."
@@ -171,10 +175,14 @@ class HomeScreen:
             headline, summary = "Nothing to show yet", "Import a bank file, and this fills in."
         else:
             headline, summary = self._months(by_month, blocks)
+            flagged = self.flags.block(answers)
+            blocks += [] if flagged is None else [flagged]
+            checked = [self.flags.limit(flagged)]
             summary = self._pace(by_month, totals(answers[BY_DAY]), blocks) or summary
         unfiled = totals(answers[UNFILED])
         self._categories(by_category, unfiled, blocks, now)
-        return ScreenView(headline, summary, blocks, self._limits(by_category, unfiled, blocks))
+        limits = [*self._limits(by_category, unfiled, blocks), *checked]
+        return ScreenView(headline, summary, blocks, limits)
 
     def _months(
         self, by_month: Mapping[str | None, Decimal], blocks: list[Block]

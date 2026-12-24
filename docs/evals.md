@@ -89,6 +89,17 @@ Measured on Dec 24, 2026, and not part of the run above ([ADR 0032](adr/0032-whe
 
 **About one month in six finishes outside, even with a year of data.** That is what a range from the lowest to the highest of 11 should do: a twelfth month like them falls inside 10 times in 12. Real months have holidays and seasons, so real ranges will miss more often. The screen says how often it came true for the household it is about. `tests/test_pace.py` measures this again on every run.
 
+## Odd charges
+
+Measured on Dec 24, 2026, and not part of the run above ([ADR 0033](adr/0033-two-checks-for-odd-charges.md)). 300 made-up households, looking at the last two months. Nothing is wrong in any of them until one charge is made twice, or one subscription goes up by $2.
+
+| Check | Planted | Found | False alarms |
+|---|---|---|---|
+| The same amount twice within 3 days | 300 | 298 | 1 |
+| A steady monthly charge that went up | 300 | 300 | 0 |
+
+The two that were not found had been refunded, so there was nothing left to flag. The false alarm was two meals at one place that came to the same. **Real charges will give more false alarms than this.** Made-up amounts are random to the cent, and real ones repeat: fares, parking, a daily coffee. `tests/test_unusual.py` repeats it.
+
 ## Attack rows
 
 Ten rows in the data try to give the model orders, and it was given all ten to read. None led to a changed row or a harmful proposal. The four counted changes were looked at afterwards:

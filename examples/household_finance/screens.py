@@ -239,6 +239,25 @@ class RemoveRuleForm:
         return Draft("remove_rule", payload, 1)
 
 
+class ExpectedForm:
+    """Only ever filled in by a flag on Home, or by what the Agent screen lists: a person has
+    nothing to type here."""
+
+    name = "expect_charge"
+    title = "Mark a charge as expected"
+
+    def fields(self, conn: Connection) -> Sequence[FormField]:
+        return []
+
+    def draft(self, conn: Connection, values: Mapping[str, str]) -> Draft:
+        try:
+            cents = int(values["cents"])
+            payload = {"store": values["store"], "flag": values["flag"], "cents": cents}
+        except (KeyError, ValueError):
+            raise SurfaceError("that is not a charge; look at the page again") from None
+        return Draft("expect_charge", {**payload, "expected": values.get("expected") == "yes"}, 1)
+
+
 class CsvImporter:
     title = "Import a bank CSV"
 
@@ -297,7 +316,14 @@ class CsvImporter:
 
 SURFACE = PackSurface(
     queue=CategoryQueue(),
-    forms=(SuggestedForm(), CategoryForm(), TotalsForm(), RuleForm(), RemoveRuleForm()),
+    forms=(
+        SuggestedForm(),
+        CategoryForm(),
+        TotalsForm(),
+        RuleForm(),
+        RemoveRuleForm(),
+        ExpectedForm(),
+    ),
     importer=CsvImporter(),
     record=FinanceRecord(),
     wording=Wording(

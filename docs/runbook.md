@@ -78,6 +78,8 @@ A category shown as a range, such as "$720.00 to $800.00", has purchases that ma
 
 **Worth settling first** shows up to three stores with the most money waiting for a category. Choose one and **Save**, as in Review, and the numbers above change.
 
+**Worth a second look** appears only when there is something in it: the same amount charged twice within 3 days at one store, or a steady monthly charge that went up, since the start of last month. It may be nothing. **This is expected** proposes to stop flagging that amount at that store. Approve it in Review. To have it flagged again, press **Remove** beside it on the Agent screen. A flag never changes a total.
+
 **Where December is heading** draws this month's running total beside a usual month, with a band between the lowest and highest past months. The dashed lines show where it could finish: this month so far, plus the least and the most that a past month added after the same day. The sentence says how often a range worked out this way came true. Drag the slider to look back at an earlier day. The line stops at the last day with a purchase, so import your newest files first. It needs 3 full months, and the finish needs 6.
 
 ## Year
@@ -86,7 +88,7 @@ A category shown as a range, such as "$720.00 to $800.00", has purchases that ma
 
 ## Agent
 
-**Agent** shows how its suggestions turned out, by month, with rules and guesses counted apart. A suggestion is right if you approved it and never changed it, so one approved without a close look counts as right too. Below that are the rules you approved, your notes, what the agent may do, and the last result of `redoubt evals` on this computer.
+**Agent** shows how its suggestions turned out, by month, with rules and guesses counted apart. A suggestion is right if you approved it and never changed it, so one approved without a close look counts as right too. Below that are the rules you approved, the charges you marked as expected, your notes, what the agent may do, and the last result of `redoubt evals` on this computer.
 
 **Remove** beside a rule proposes to take it back. Approve it in Review. It then suggests nothing, and what it filed keeps its category.
 

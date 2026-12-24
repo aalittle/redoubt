@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import pytest
 from household_finance.demo import load_demo
+from household_finance.flags import EXPECTED, MONTHLY, TWICE
 from household_finance.generator.household import DEFAULT_SEED, build_clean
 from household_finance.home import BY_DAY, BY_MONTH, THIS_MONTH, UNFILED, HomeScreen, marks
 from household_finance.reading import FinanceReader, Vocabulary
@@ -50,6 +51,9 @@ NONE_LEFT = rows()  # no purchase is without a category
 NO_DAYS = rows()  # the days are not what most of these are about
 
 
+NO_FLAGS = {TWICE: rows(), MONTHLY: rows(), EXPECTED: rows()}
+
+
 def drawn(
     by_month: ToolResult | None,
     by_category: ToolResult | None,
@@ -57,7 +61,7 @@ def drawn(
     by_day: ToolResult | None = NO_DAYS,
 ) -> ScreenView:
     answers = {BY_MONTH: by_month, BY_DAY: by_day, THIS_MONTH: by_category, UNFILED: unfiled}
-    return home().draw(answers)
+    return home().draw({**answers, **NO_FLAGS})
 
 
 def lines(view: ScreenView) -> dict[str, str]:
@@ -119,7 +123,7 @@ def test_what_the_figures_leave_out_is_said() -> None:
     plain = home(("Groceries",))
     assert plain.uneven == []
     answers = {BY_MONTH: MONTHS, BY_DAY: NO_DAYS, THIS_MONTH: None, UNFILED: None}
-    assert "Travel" not in " ".join(plain.draw(answers).limits)
+    assert "Travel" not in " ".join(plain.draw({**answers, **NO_FLAGS}).limits)
 
 
 def test_it_points_to_travel_in_the_list_only_when_it_is_there() -> None:

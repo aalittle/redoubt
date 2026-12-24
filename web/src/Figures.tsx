@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { get, type Block, type Pack, type Queue, type ScreenQuestion, type ScreenRows, type ScreenShown } from "./api";
+import { get, post, type Block, type Pack, type Queue, type ScreenQuestion, type ScreenRows, type ScreenShown } from "./api";
 import { GroupRow, reject, save } from "./GroupRow";
 import { leading, version } from "./groups";
 import { asText, Heading, Message, useAction } from "./shared";
@@ -98,6 +98,8 @@ export function Figures({
               <Small key={index} block={block} onPress={press} />
             ) : block.type === "buildup" ? (
               <Growing key={index} block={block} onPress={press} />
+            ) : block.type === "notices" ? (
+              <Looks key={index} block={block} owner={owner} onPress={press} onChanged={onChanged} onReview={onReview} />
             ) : block.type === "queue_link" && pack.queue && shown ? (
               <Decisions
                 key={index}
@@ -340,6 +342,70 @@ function Growing({ block, onPress }: { block: Of<"buildup">; onPress: (id: strin
       <button className="go" onClick={() => onPress(block.question)}>
         See the rows
       </button>
+    </section>
+  );
+}
+
+/** What the pack found worth a second look. Settling one asks for a change: Review decides it. */
+function Looks({
+  block,
+  owner,
+  onPress,
+  onChanged,
+  onReview,
+}: {
+  block: Of<"notices">;
+  owner: boolean;
+  onPress: (id: string) => void;
+  onChanged: () => void;
+  onReview: () => void;
+}) {
+  const [asked, setAsked] = useState<ReadonlySet<string>>(new Set()); // what a change now waits for
+  const { busy, note, act } = useAction();
+  return (
+    <section>
+      <Heading about="notices">{block.label}</Heading>
+      <Message note={note} />
+      <ul className="lines">
+        {block.items.map((item) => {
+          const key = JSON.stringify([item.form, item.values]);
+          return (
+            <li key={key}>
+              <div>
+                <strong>{item.label}</strong>
+                <p className="quiet">{item.detail}</p>
+              </div>
+              <span>
+                <button className="small" onClick={() => onPress(item.question)}>
+                  See the rows
+                </button>{" "}
+                {asked.has(key) ? (
+                  <button className="small" onClick={onReview}>
+                    Waiting in Review
+                  </button>
+                ) : (
+                  <button
+                    className="small"
+                    disabled={busy || !owner}
+                    onClick={() =>
+                      void act(async () => {
+                        await post(`/api/forms/${item.form}`, { values: item.values });
+                        setAsked((before) => new Set(before).add(key));
+                        onChanged();
+                        return "Nothing has changed yet. Approve it in Review.";
+                      })
+                    }
+                  >
+                    {item.action}
+                  </button>
+                )}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="quiet">{block.note}</p>
+      {!owner && <p className="quiet">Only an owner can settle these.</p>}
     </section>
   );
 }

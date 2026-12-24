@@ -8,7 +8,9 @@ from datetime import datetime
 import psycopg
 from psycopg.rows import TupleRow
 
+from household_finance.generator.profiles import format_cents
 from household_finance.kinds import MatchKind
+from household_finance.unusual import DOUBLE
 from redoubt.surface import Record, Source, Tally, Taught
 
 Connection = psycopg.Connection[TupleRow]
@@ -82,6 +84,25 @@ def tallies(decided: Sequence[tuple[str, str, bool, datetime]]) -> list[Source]:
     return found
 
 
+def _expected(conn: Connection) -> list[Taught]:
+    """What a person said not to flag, so that it can be flagged again."""
+    rows = conn.execute(
+        "select flag, norm_description, lower(amount_band_cents) from flag_dismissal"
+        " order by norm_description, 1, 3"
+    ).fetchall()
+    return [
+        Taught(
+            f"{format_cents(cents)} at {store.upper()} is expected",
+            "Two of these within 3 days are not flagged."
+            if flag == DOUBLE
+            else "A rise to this price is not flagged.",
+            form="expect_charge",
+            values={"store": store, "flag": flag, "cents": str(cents), "expected": "no"},
+        )
+        for flag, store, cents in rows
+    ]
+
+
 class FinanceRecord:
     def read(self, conn: Connection) -> Record:
         decided = conn.execute(
@@ -100,6 +121,7 @@ class FinanceRecord:
                     values={"rule": rule.label},
                 )
                 for rule in stored_rules(conn)
-            ],
+            ]
+            + _expected(conn),
             limits=[("Move money", "Never. It has no connection to a bank")],
         )
