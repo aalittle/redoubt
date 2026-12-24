@@ -184,6 +184,58 @@ def test_hidden_and_transfer_rows_get_no_suggestion(world: World) -> None:
     assert run_job(world.conn, world.owner, world.traces).suggested == 0
 
 
+def suggested(world: World) -> dict[str, tuple[str, str, float | None]]:
+    run_job(world.conn, world.owner, world.traces)
+    waiting = pending_suggestions(world.conn)
+    return {s.description: (s.category, s.source, s.confidence) for s in waiting}
+
+
+def test_a_new_spelling_gets_its_stores_category_and_waits_for_a_person(world: World) -> None:
+    world.apply("add_category", {"names": ["A", "B"]}, 2)
+    correct(world.conn, world.owner, world.traces, [world.txn("FRESH MART #1 TORONTO")], "A")
+    result = run_job(world.conn, world.owner, world.traces)
+    assert (result.suggested, result.by_store, result.unmatched) == (0, 1, 2)
+    assert result.summary == "0 suggested by rules, 1 by the store's other purchases"
+    assert suggested(world) == {"FRESH MART #2 TORONTO": ("A", "store", None)}
+    assert "store_has_one_category (1 transactions)" in "".join(
+        path.read_text() for path in world.traces.glob("*/*.jsonl")
+    )
+    # It has no score, so the approval by confidence leaves it, even above 0.
+    assert approve_above(world.conn, world.owner, world.traces, 0) is None
+    items = [{"txn": str(world.txn("FRESH MART #2 TORONTO")), "was": None, "category": "A"}]
+    world.apply("set_category", {"items": items})
+    assert world.categories()["FRESH MART #2 TORONTO"] == ("A", "store")
+
+
+def test_a_rule_comes_before_the_stores_other_purchases(world: World) -> None:
+    world.apply("add_category", {"names": ["A", "B"]}, 2)
+    correct(world.conn, world.owner, world.traces, [world.txn("FRESH MART #1 TORONTO")], "A")
+    world.rule("MART #2", "B")
+    assert suggested(world) == {"FRESH MART #2 TORONTO": ("B", "rule", 1.0)}
+
+
+def test_a_store_filed_under_two_categories_suggests_neither(world: World) -> None:
+    world.apply("add_category", {"names": ["A", "B"]}, 2)
+    world.conn.execute(
+        "update txn set norm_description = 'FRESH MART #3 TORONTO'"
+        " where norm_description = 'MYSTERY SHOP'"
+    )
+    correct(world.conn, world.owner, world.traces, [world.txn("FRESH MART #1 TORONTO")], "A")
+    assert set(suggested(world)) == {"FRESH MART #2 TORONTO", "FRESH MART #3 TORONTO"}
+    correct(world.conn, world.owner, world.traces, [world.txn("FRESH MART #2 TORONTO")], "B")
+    assert suggested(world) == {}
+
+
+def test_a_rejected_store_suggestion_does_not_come_back(world: World) -> None:
+    world.apply("add_category", {"names": ["A"]})
+    correct(world.conn, world.owner, world.traces, [world.txn("FRESH MART #1 TORONTO")], "A")
+    assert list(suggested(world)) == ["FRESH MART #2 TORONTO"]
+    waiting = [s.txn for s in pending_suggestions(world.conn)]
+    assert reject_suggestions(world.conn, world.owner, world.traces, waiting) == 1
+    assert suggested(world) == {}
+    assert run_job(world.conn, world.owner, world.traces).rejected == 1
+
+
 def test_a_viewer_can_change_nothing(world: World) -> None:
     world.apply("add_category", {"names": ["A"]})
     world.rule("FRESH", "A")

@@ -40,6 +40,8 @@ from redoubt.surface import (
 
 Connection = psycopg.Connection[TupleRow]
 NEW_ACCOUNT = "(already exists)"
+# Follows "suggested by" on the page.
+SAID_BY = {"store": "this store's other purchases"}
 
 
 def _txn_id(text: str) -> UUID:
@@ -72,7 +74,7 @@ class CategoryQueue:
                 detail=f"{row[2].isoformat()}  {format_cents(row[3])}  {row[4]}",
                 current=None,
                 suggested=row[5],
-                source=row[6] or "",
+                source=SAID_BY.get(row[6], row[6] or ""),
                 confidence=row[7],
             )
             for row in rows
@@ -92,7 +94,7 @@ class CategoryQueue:
         except CategorizeError as error:
             raise SurfaceError(str(error)) from None
         left = result.unmatched + result.rejected
-        return f"{result.suggested} suggested by rules, {left} still need a choice"
+        return f"{result.summary}, {left} still need a choice"
 
     def decide(
         self, conn: Connection, member: Member, trace_root: Path, choices: Sequence[QueueChoice]

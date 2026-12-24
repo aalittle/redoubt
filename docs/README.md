@@ -48,3 +48,4 @@ Start with the PRD, then the architecture, then the technical design.
 | [0026](adr/0026-suggested-categories-come-from-a-fixed-list.md) | Suggested categories come from a fixed list, as one proposal (proposed) |
 | [0027](adr/0027-review-by-store.md) | The review queue goes store by store, and a correction proposes one rule (proposed) |
 | [0028](adr/0028-packs-describe-screens.md) | A pack describes a screen, and owns the words for its data (proposed) |
+| [0029](adr/0029-a-stores-other-purchases-suggest.md) | A store's other purchases suggest its category (proposed) |

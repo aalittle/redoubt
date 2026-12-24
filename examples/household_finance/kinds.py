@@ -6,7 +6,7 @@ approval card. The harness runs them; nothing else in the pack may write these t
 
 import json
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 from uuid import UUID
@@ -251,6 +251,15 @@ def shop_of(shops: Mapping[str, str], description: str) -> str:
     return shops.get(store_name(description), description.upper())
 
 
+def settled_shops(shops: Mapping[str, str], filed: Iterable[tuple[str, int]]) -> dict[str, int]:
+    """Each store whose filed purchases all have one category -> that category. `filed` is every
+    description with the category it was given. A store with two is left out."""
+    found: dict[str, set[int]] = {}
+    for description, category in filed:
+        found.setdefault(shop_of(shops, description), set()).add(category)
+    return {shop: min(given) for shop, given in found.items() if len(given) == 1}
+
+
 def open_shops(conn: Connection, shops: dict[str, str] | None = None) -> list[OpenStore]:
     """For suggesting categories: every spelling of a store is one, and its refunds with it."""
     names = shop_names(conn) if shops is None else shops
@@ -397,7 +406,7 @@ def apply_set_category(
         ).fetchone()
         source, confidence = "human", None
         if suggestion is not None and suggestion[0] == "approved":
-            source = "rule" if suggestion[1] == "rule" else "model"
+            source = suggestion[1] if suggestion[1] in ("rule", "store") else "model"
             confidence = suggestion[2]
         conn.execute(
             "update txn set category_id = %s, category_source = %s, category_confidence = %s"
