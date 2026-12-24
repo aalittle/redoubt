@@ -60,7 +60,7 @@ def test_home_year_and_ask_agree_and_it_can_be_undone(
         month = shown(world, year)["Each month"]["points"][-1]
         analyst = build_pack(built_settings, today=lambda: TODAY).agents[0]
         assert analyst.reader is not None
-        asked = "How much did I spend in December 2026?"
+        asked = "How much did I spend in total in December 2026?"
         answer, _ = run_reading(asked, analyst, analyst.reader, [], world.traces, caller=CALLER)
         assert answer.result is not None and answer.result.table is not None
         total = f"${Decimal(answer.result.table.rows[0][0] or 0):,.2f}"
