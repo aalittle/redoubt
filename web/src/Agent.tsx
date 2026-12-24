@@ -87,7 +87,7 @@ export function Agent({
 
       <section>
         <Heading about="taught">What you taught it</Heading>
-        {shown.taught.length === 0 && <p>There are no rules yet. It suggests one when you correct it.</p>}
+        {shown.taught.length === 0 && <p>Nothing yet. It suggests a rule when you correct it.</p>}
         <ul className="lines">
           {shown.taught.map((rule) => {
             const key = JSON.stringify([rule.form, rule.values]);
@@ -120,7 +120,7 @@ export function Agent({
             );
           })}
         </ul>
-        {!owner && shown.taught.length > 0 && <p className="quiet">Only an owner can remove a rule.</p>}
+        {!owner && shown.taught.length > 0 && <p className="quiet">Only an owner can remove one.</p>}
       </section>
 
       <section>

@@ -100,7 +100,7 @@ Tagged Must, Should, or Could. Musts fit the 40-hour plan; Shoulds land if time 
 12. **Categorize \[Should\]:** Command R7B proposes a category and confidence; low confidence goes to a review queue. For a household with no categories, it first suggests which ones its transactions need, from a starter list.
 13. **Rules \[Should\]:** a correction produces a proposed rule; rules run before any model.
 14. **Web UI \[Should\]:** thin React and TypeScript two-pane view over the same trace.
-15. **Flag unusual charges \[Could\].**
+15. **Flag unusual charges \[Could\]:** two checks in code, for a charge made twice and a monthly charge that went up. Each flag has a one-line reason and can be marked as expected.
 16. **OFX import \[Could\].**
 17. **Expose tools over MCP \[Could\].**
 18. **Skills library \[Could\].**

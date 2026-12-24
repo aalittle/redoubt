@@ -18,6 +18,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validat
 from household_finance.generator.profiles import format_cents
 from household_finance.importer import normalize
 from household_finance.stores import group_stores, store_name
+from household_finance.unusual import DOUBLE, Flagged
 from redoubt.agents import MemoryType
 from redoubt.approvals import ApplyContext, ApplyError, Change, NotNow, ProposalKind
 from redoubt.memory import memory_kind
@@ -119,6 +120,16 @@ class AddRule(BaseModel):
     match: MatchKind
     category: CategoryName
     priority: int = Field(ge=1, le=1000)
+
+
+class ExpectCharge(BaseModel):
+    """Stop flagging one amount at one store for one reason, or start again. ADR 0033."""
+
+    model_config = ConfigDict(extra="forbid")
+    store: str = Field(min_length=1, max_length=200)
+    flag: Flagged
+    cents: int = Field(gt=0, lt=10**12)
+    expected: bool
 
 
 class RemoveRule(BaseModel):
@@ -402,6 +413,29 @@ def apply_remove_rule(
     return [Change("rule", str(payload.rule), before, {"removed": True})]
 
 
+def apply_expect_charge(
+    conn: Connection, context: ApplyContext, payload: ExpectCharge
+) -> Sequence[Change]:
+    band = (payload.flag, payload.store, payload.cents, payload.cents)
+    if payload.expected:
+        row = conn.execute(
+            "insert into flag_dismissal (flag, norm_description, amount_band_cents, proposal_id)"
+            " values (%s, %s, int8range(%s, %s, '[]'), %s) on conflict do nothing returning id",
+            (*band, context.proposal_id),
+        ).fetchone()
+    else:
+        row = conn.execute(
+            "delete from flag_dismissal where flag = %s and norm_description = %s"
+            " and amount_band_cents = int8range(%s, %s, '[]') returning id",
+            band,
+        ).fetchone()
+    if row is None:
+        raise ApplyError("it is already set that way")
+    said = {"store": payload.store, "flag": payload.flag, "cents": payload.cents}
+    before, after = (None, said) if payload.expected else (said, None)
+    return [Change("flag_dismissal", str(row[0]), before, after)]
+
+
 def apply_set_category(
     conn: Connection, context: ApplyContext, payload: SetCategory
 ) -> Sequence[Change]:
@@ -490,6 +524,19 @@ def describe_remove_rule(conn: Connection, payload: RemoveRule) -> list[tuple[st
         ("Effect", "it suggests nothing from now on"),
         ("Waiting suggestions dropped", str(row[0])),
         ("Already filed by it", f"{_count(int(row[1]), 'transaction')}, which keep their category"),
+    ]
+
+
+def describe_expect_charge(conn: Connection, payload: ExpectCharge) -> list[tuple[str, str]]:
+    amount = format_cents(payload.cents)
+    what = f"two charges of {amount} within 3 days"
+    if payload.flag != DOUBLE:
+        what = f"a rise to {amount} a month"
+    return [
+        ("Store", payload.store.upper()),
+        ("Effect", f"{what} {'is not' if payload.expected else 'is'} flagged there from now on"),
+        ("Any other amount", "is still flagged"),
+        ("Your purchases and totals", "stay as they are"),
     ]
 
 
@@ -623,6 +670,9 @@ KINDS: dict[str, ProposalKind[Any]] = {
         ProposalKind("add_rule", AddRule, "household", apply_add_rule, describe_add_rule),
         ProposalKind(
             "remove_rule", RemoveRule, "household", apply_remove_rule, describe_remove_rule
+        ),
+        ProposalKind(
+            "expect_charge", ExpectCharge, "household", apply_expect_charge, describe_expect_charge
         ),
         ProposalKind(
             "set_category", SetCategory, "household", apply_set_category, describe_set_category

@@ -16,6 +16,8 @@ from redoubt.surface import (
     Figure,
     Line,
     Lines,
+    Notice,
+    Notices,
     PackSurface,
     Point,
     Screen,
@@ -87,6 +89,19 @@ def test_each_small_line_needs_a_question_too() -> None:
     bad = Lines("Beds", [Line("North", points, "water"), Line("South", points, "made_up")])
     with pytest.raises(SurfaceError, match="did not ask"):
         screen_json(ScreenView("h", "s", [bad]), asked)
+
+
+def test_a_notice_names_its_question_and_the_change_that_settles_it() -> None:
+    asked = GardenScreen().questions()
+
+    def noticed(question: str) -> Notices:
+        found = Notice("Dry bed", "No water in 3 days", question, "It is fine", "f", {"bed": "N"})
+        return Notices("Look at this", [found])
+
+    (block,) = screen_json(ScreenView("h", "s", [noticed("water")]), asked)["blocks"]
+    assert block["type"] == "notices" and block["items"][0]["values"] == {"bed": "N"}
+    with pytest.raises(SurfaceError, match="did not ask"):
+        screen_json(ScreenView("h", "s", [noticed("made_up")]), asked)
 
 
 def test_the_harness_has_no_words_of_its_own_for_what_the_data_is() -> None:

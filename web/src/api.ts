@@ -54,6 +54,19 @@ export type Block =
       question: string;
       note: string;
     }
+  | {
+      type: "notices";
+      label: string;
+      items: {
+        label: string;
+        detail: string;
+        question: string;
+        action: string;
+        form: string;
+        values: Record<string, string>;
+      }[];
+      note: string;
+    }
   | { type: "queue_link"; label: string; note: string; show: number };
 export type ScreenQuestion = {
   id: string;

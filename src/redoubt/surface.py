@@ -268,13 +268,34 @@ class QueueLink:
     show: int = 0
 
 
-Block = Figure | Series | Listing | Lines | Buildup | QueueLink
+@dataclass(frozen=True)
+class Notice:
+    """One thing worth a second look, and one way to settle it. Settling it is a change like any
+    other, so it names the pack's form that proposes it, and what to put in it."""
+
+    label: str
+    detail: str
+    question: str
+    action: str  # what the button says
+    form: str
+    values: Mapping[str, str]
+
+
+@dataclass(frozen=True)
+class Notices:
+    label: str
+    items: Sequence[Notice]
+    note: str = ""
+
+
+Block = Figure | Series | Listing | Lines | Buildup | Notices | QueueLink
 BLOCK_NAMES: dict[type[Any], str] = {
     Figure: "figure",
     Series: "series",
     Listing: "listing",
     Lines: "lines",
     Buildup: "buildup",
+    Notices: "notices",
     QueueLink: "queue_link",
 }
 
@@ -323,6 +344,8 @@ def screen_json(view: ScreenView, asked: Sequence[Question]) -> dict[str, Any]:
     for block in view.blocks:
         if isinstance(block, Lines):
             named = {line.question for line in block.lines}
+        elif isinstance(block, Notices):
+            named = {item.question for item in block.items}
         else:
             named = set[str]() if isinstance(block, QueueLink) else {block.question}
         if not named <= known:
