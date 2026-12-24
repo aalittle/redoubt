@@ -334,7 +334,6 @@ function Apart({
   title: "h3" | "h5";
   onPress: (id: string) => void;
 }) {
-  const most = Math.max(0, ...block.items.map((item) => item.size));
   return (
     <section>
       <Title>{block.label}</Title>
@@ -347,7 +346,7 @@ function Apart({
                 <strong className="amount">{item.value}</strong>
               </div>
               <span className="bar" aria-hidden="true">
-                <span style={{ width: `${share(item.size, most)}%` }} />
+                <span style={{ width: `${share(item.size, block.top)}%` }} />
               </span>
               {item.details.map((detail, index) => (
                 <p key={index} className="quiet">

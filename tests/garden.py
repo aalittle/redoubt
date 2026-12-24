@@ -98,7 +98,7 @@ class BedScreen(GardenScreen):
         return ScreenView(
             headline=f"{self.title} has 7 more",
             summary="Than the other one.",
-            blocks=[Differences("What was more", items, "plants")],
+            blocks=[Differences("What was more", items, Decimal(7), "plants")],
             behind=[question("bean", "Beans")],
         )
 

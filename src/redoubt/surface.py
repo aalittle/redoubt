@@ -421,6 +421,7 @@ class Differences:
 
     label: str
     items: Sequence[Difference]
+    top: Decimal  # the length of a full bar, the same in blocks that are read together
     question: str  # what the amounts and the details were worked out from
     note: str = ""
 

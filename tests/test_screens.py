@@ -168,8 +168,8 @@ ONE = Decimal(1)
 @pytest.mark.parametrize(
     "block",
     [
-        Differences("More", [], "rain"),
-        Differences("More", [Difference("Beans", ONE, "1", "rain")], "water"),
+        Differences("More", [], ONE, "rain"),
+        Differences("More", [Difference("Beans", ONE, "1", "rain")], ONE, "water"),
         Listing("Beds", [Row("North", ONE, "1", question="rain")], "water"),
     ],
 )

@@ -84,6 +84,7 @@ export type Block =
       type: "differences";
       label: string;
       items: { label: string; size: number; value: string; question: string; details: string[] }[];
+      top: number;
       question: string;
       note: string;
     }
