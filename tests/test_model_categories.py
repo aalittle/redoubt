@@ -1,6 +1,6 @@
 """Category suggestions from the local model. Only the model is scripted."""
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +19,7 @@ from household_finance.kinds import KINDS
 from household_finance.model_categories import (
     BATCH,
     ModelResult,
+    ask_a_few,
     parse_answer,
     run_model_job,
 )
@@ -33,6 +34,7 @@ from redoubt.db.settings import SUPERUSER, DbSettings
 from redoubt.members import find_member
 from redoubt.messages import ToolMessage
 from redoubt.providers.base import ChatRequest, ChatResponse, ProviderError
+from redoubt.surface import Guesses
 from redoubt.trace import InjectionCheck, RouteEvent, RunStart, read_trace
 
 Conn = psycopg.Connection[TupleRow]
@@ -128,6 +130,36 @@ def test_suggestions_wait_and_change_nothing(world: World) -> None:
         "FRESH MART": ("Groceries", "model", None),
     }
     assert world.conn.execute("select count(category_id) from txn").fetchone() == (0,)
+
+
+def test_the_page_asks_about_a_few_stores_at_a_time(world: World) -> None:
+    world.buy(*(f"SHOP {name}" for name in "ABCDEFGHIJKL"))
+    world.buy("SHOP L", "SHOP L")  # three rows, so it is asked about first
+    world.provider = FakeProvider(answer("1: Dining\n2: none"), answer("1: Groceries"))
+
+    def step(asked: Sequence[str]) -> Guesses:
+        pack, provider = world.pack, world.provider
+        return ask_a_few(world.conn, world.owner, world.root, pack, provider, b"m" * 32, asked)
+
+    first = step([])
+    assert (first.suggested, first.unsure, first.left, first.failed) == (3, 9, 2, None)
+    assert first.asked[0] == "SHOP L" and len(first.asked) == 10
+    assert world.waiting() == {"SHOP L": ("Dining", "model", None)}
+    # What the model had no answer for is still open, and is not asked about again.
+    second = step(first.asked)
+    assert (second.suggested, second.unsure, second.left) == (1, 1, 0)
+    assert not set(second.asked) & set(first.asked)
+    everything = step([*first.asked, *second.asked])
+    assert (everything.asked, everything.left) == ([], 0) and len(world.provider.requests) == 2
+
+
+def test_a_round_with_no_answer_says_why(world: World) -> None:
+    world.buy("SHOP A")
+    provider = FakeProvider(ProviderError("no model here"))
+    found = ask_a_few(world.conn, world.owner, world.root, world.pack, provider, b"m" * 32, [])
+    assert (found.suggested, found.asked, found.left) == (0, ["SHOP A"], 0)
+    assert found.failed is not None and "no model here" in found.failed
+    assert world.waiting() == {}
 
 
 def test_the_store_names_go_in_as_data(world: World) -> None:
