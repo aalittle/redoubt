@@ -26,6 +26,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException
 
 from redoubt.agents import AgentSpec
+from redoubt.api.agent import agent_json
 from redoubt.api.guard import COOKIE, Guard, csrf_token, policy, read_cookies
 from redoubt.api.promises import NO_MORE, report, start_of_today
 from redoubt.api.runs import list_runs, may_correct, show_run

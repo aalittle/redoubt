@@ -9,7 +9,7 @@ import psycopg
 from psycopg.rows import TupleRow
 
 from household_finance.kinds import MatchKind
-from redoubt.surface import Record, Source, Taught, Tally
+from redoubt.surface import Record, Source, Tally, Taught
 
 Connection = psycopg.Connection[TupleRow]
 
