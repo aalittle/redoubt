@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { get, post, setToken, type Pack, type Session } from "../api";
+import { Agent } from "../Agent";
 import { Figures } from "../Figures";
 import { Import } from "../Import";
 import { Memory } from "../Memory";
@@ -10,7 +11,7 @@ import { Info, Message, useAction } from "../shared";
 import { Strip } from "../Strip";
 import { Talk, type Target, type Wanted } from "../Talk";
 
-const SCREENS = ["Ask", "Import", "Review", "Memory"] as const;
+const SCREENS = ["Ask", "Import", "Review", "Memory", "Agent"] as const;
 /** One of ours, or one of the pack's, which has its name after a colon. */
 type Screen = (typeof SCREENS)[number] | `pack:${string}`;
 
@@ -176,6 +177,9 @@ export default function Page() {
             ))}
         {pack && member && screen === "Review" && <Review pack={pack} owner={owner} onChanged={reload} onSteps={openSteps} />}
         {pack && member && screen === "Memory" && <Memory onChanged={reload} />}
+        {pack && member && screen === "Agent" && (
+          <Agent owner={owner} onChanged={reload} onReview={() => setScreen("Review")} />
+        )}
         {pack?.importer && screen === "Import" && (
           <Import importer={pack.importer} first={first ?? false} owner={owner || (first ?? false)} onChanged={reload} />
         )}

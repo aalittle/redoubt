@@ -24,6 +24,7 @@ from household_finance.generator.profiles import format_cents
 from household_finance.importer import ACCOUNT_KINDS, PROFILES, ImportFileError, import_data
 from household_finance.kinds import INCOME, SUGGESTED, MatchKind, category_ids, shop_names, shop_of
 from household_finance.new_categories import renamed, waiting
+from household_finance.record import FinanceRecord, stored_rules
 from redoubt.approvals import Outcome
 from redoubt.members import Member
 from redoubt.surface import (
@@ -216,6 +217,28 @@ class RuleForm:
         return Draft("add_rule", {name: values.get(name, "") for name in names}, 1)
 
 
+class RemoveRuleForm:
+    name = "remove_rule"
+    title = "Remove a rule"
+
+    def fields(self, conn: Connection) -> Sequence[FormField]:
+        rules = tuple(rule.label for rule in stored_rules(conn))
+        help_text = "What it filed keeps its category. It suggests nothing from then on."
+        return [FormField("rule", "Rule", help_text, options=rules)] if rules else []
+
+    def draft(self, conn: Connection, values: Mapping[str, str]) -> Draft:
+        chosen = next((r for r in stored_rules(conn) if r.label == values.get("rule")), None)
+        if chosen is None:
+            raise SurfaceError("that rule is not in use any more; look at the page again")
+        payload = {
+            "rule": chosen.id,
+            "pattern": chosen.pattern,
+            "match": chosen.match,
+            "category": chosen.category,
+        }
+        return Draft("remove_rule", payload, 1)
+
+
 class CsvImporter:
     title = "Import a bank CSV"
 
@@ -274,8 +297,9 @@ class CsvImporter:
 
 SURFACE = PackSurface(
     queue=CategoryQueue(),
-    forms=(SuggestedForm(), CategoryForm(), TotalsForm(), RuleForm()),
+    forms=(SuggestedForm(), CategoryForm(), TotalsForm(), RuleForm(), RemoveRuleForm()),
     importer=CsvImporter(),
+    record=FinanceRecord(),
     wording=Wording(
         example="How much did I spend on groceries last month?",
         item="transaction",

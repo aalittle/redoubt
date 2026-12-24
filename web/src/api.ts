@@ -51,6 +51,21 @@ export type ScreenRows = {
   table: { columns: string[]; rows: unknown[][] } | null;
   truncated: boolean;
 };
+type Decided = { kept: number; changed: number; dropped: number; decided: number };
+export type AgentShown = {
+  sources: ({ label: string; months: ({ month: string } & Decided)[] } & Decided)[];
+  taught: { label: string; detail: string; form: string; values: Record<string, string> }[];
+  limits: { what: string; allowed: string }[];
+  tests: {
+    latest: {
+      started: string;
+      machine: string;
+      model: string | null;
+      scores: { suite: string; measures: string; result: string; goal: string; passed: boolean | null }[];
+    } | null;
+    unread: number;
+  };
+};
 export type Proposal = {
   id: string;
   kind: string;

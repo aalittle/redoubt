@@ -108,6 +108,7 @@ nav .ask { --of: var(--red); }
 nav .import { --of: var(--amber); }
 nav .review { --of: var(--blue); }
 nav .memory { --of: var(--green); }
+nav .agent { --of: var(--quiet); }
 nav button + button::after { content: ""; order: -1; width: 28px; height: 6px; margin-right: 0; border-radius: 3px; background: var(--of); }
 .who { display: flex; align-items: center; gap: 8px; }
 .who label { display: flex; align-items: center; gap: 8px; }
@@ -276,7 +277,10 @@ td { font-weight: 600; }
 .decisions > * + * { margin-top: 10px; }
 .figures section > h3 { margin-bottom: 10px; font-size: 22px; }
 .figures section > .quiet { margin: 8px 0; }
-.figures section > ul:not(.bars, .groups) { padding-left: 20px; }
+.figures section > ul:not(.bars, .groups, .lines) { padding-left: 20px; }
+.lines { padding: 0; list-style: none; }
+.lines > li { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 10px 0; border-top: 2px solid var(--line); overflow-wrap: anywhere; }
+.lines button { flex-shrink: 0; }
 .bars { padding: 0; list-style: none; }
 .bars li { display: grid; grid-template-columns: minmax(110px, 180px) minmax(0, 1fr) minmax(96px, auto); align-items: center; gap: 12px; padding: 5px 0; }
 .bars .amount { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }

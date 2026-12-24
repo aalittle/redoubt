@@ -15,6 +15,7 @@ from redoubt.db.audit import AuditError
 from redoubt.db.command import command_connection, record_failure, require_sound_database
 from redoubt.db.packs import discover_packs
 from redoubt.db.settings import DbSettings, SettingsError, load_settings
+from redoubt.evals import RESULTS_DIR
 from redoubt.memory import MemorySetup, erase_expired, memory_setup
 from redoubt.reading import Reader
 from redoubt.signing import load_or_create_key
@@ -113,6 +114,7 @@ def run(args: argparse.Namespace) -> int:
             static=static,
             memory=memory,
             screens=screens,
+            tests=RESULTS_DIR,
         )
     )
     _erase_every_hour(settings)
