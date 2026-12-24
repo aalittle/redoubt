@@ -20,6 +20,7 @@ from psycopg.rows import TupleRow
 
 import redoubt
 from household_finance.kinds import (
+    FILE_WITH_RULE,
     KINDS,
     AddRule,
     MatchKind,
