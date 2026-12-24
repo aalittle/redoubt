@@ -64,7 +64,8 @@ def test_a_short_list_has_no_headings_until_someone_arranges_it() -> None:
 
 @pytest.fixture
 def world(old_world: World) -> World:  # noqa: F811
-    old_world.apply("add_category", {"names": LONG})
+    # One row for each: a proposal that changes more than it said is refused.
+    assert old_world.apply("add_category", {"names": LONG}, len(LONG)) == "applied"
     return old_world
 
 
