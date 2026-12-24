@@ -10,7 +10,7 @@ reading shows it, so the person can see what an answer does not count.
 
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 # What a bank or a card reader writes in front of the store's name, as a pattern that means the
@@ -90,19 +90,29 @@ class Stores:
     similar: dict[str, tuple[str, ...]]  # store -> names like it that are counted apart
 
 
-def group_stores(descriptions: Iterable[str]) -> Stores:
+@dataclass(frozen=True)
+class Same:
+    """Names that a person said are one store, and what to call it (ADR 0042)."""
+
+    store: str
+    names: Sequence[str]
+
+
+def group_stores(descriptions: Iterable[str], same: Sequence[Same] = ()) -> Stores:
+    """`same` is what a person approved, oldest first. It comes last, so it can join more and never
+    changes what the names show by themselves."""
     written: defaultdict[str, list[str]] = defaultdict(list)
     for description in sorted(set(descriptions)):
         written[store_name(description)].append(description)
 
     # Names with the same letters are one: `pebble,pine&co` and `pebble, pine & co`. The one with
     # the most words reads best.
-    same: defaultdict[str, list[str]] = defaultdict(list)
+    alike_letters: defaultdict[str, list[str]] = defaultdict(list)
     for name in written:
-        same[_letters(name) or name].append(name)
+        alike_letters[_letters(name) or name].append(name)
     means = {
         name: max(names, key=lambda n: (len(n.split()), -len(n), n))
-        for names in same.values()
+        for names in alike_letters.values()
         for name in names
     }
 
@@ -139,8 +149,36 @@ def group_stores(descriptions: Iterable[str]) -> Stores:
         store = means[name]
         store = town_of.get(store, store)
         groups[cut.get(store, store)] += spelled
+    if same:
+        groups = _joined(groups, same)
     spellings = {store: tuple(sorted(groups[store])) for store in sorted(groups)}
     return Stores(spellings, _look_alikes(spellings))
+
+
+def _joined(groups: dict[str, list[str]], same: Sequence[Same]) -> defaultdict[str, list[str]]:
+    """Put together the groups that share a match. Two matches with a name in common make one store,
+    called what the newest of them says."""
+    group_of = {store_name(d): store for store, spelled in groups.items() for d in spelled}
+    part_of: dict[str, str] = {}
+
+    def whole(name: str) -> str:
+        name = group_of.get(name, name)
+        while name in part_of:
+            name = part_of[name]
+        return name
+
+    called: dict[str, str] = {}
+    for one in same:
+        top = whole(one.store)
+        for name in one.names:
+            if (other := whole(name)) != top:
+                part_of[other] = top
+        called[top] = one.store
+    joined: defaultdict[str, list[str]] = defaultdict(list)
+    for store, spelled in groups.items():
+        top = whole(store)
+        joined[called.get(top, top)] += spelled
+    return joined
 
 
 def _look_alikes(spellings: dict[str, tuple[str, ...]]) -> dict[str, tuple[str, ...]]:

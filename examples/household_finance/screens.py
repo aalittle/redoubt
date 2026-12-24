@@ -40,6 +40,13 @@ from household_finance.new_categories import renamed, waiting
 from household_finance.news import FinanceNews
 from household_finance.record import HOW, FinanceRecord, stored_rules
 from household_finance.sections import known, sections
+from household_finance.store_matches import (
+    MATCH,
+    UNMATCH,
+    find_store,
+    stored_matches,
+    stores_now,
+)
 from redoubt.agents import PackSpec
 from redoubt.approvals import Outcome
 from redoubt.members import Member
@@ -346,6 +353,46 @@ class RemoveRuleForm:
         return Draft("remove_rule", payload, 1)
 
 
+class MatchForm:
+    name = "match_stores"
+    title = "Mark two names as one store"
+
+    def fields(self, conn: Connection) -> Sequence[FormField]:
+        help_text = "As Review shows it, or any way the bank writes it."
+        return [
+            FormField("name", "This name", help_text),
+            FormField("store", "Is this store", "What both are called from then on."),
+        ]
+
+    def draft(self, conn: Connection, values: Mapping[str, str]) -> Draft:
+        stores = stores_now(conn)
+        try:
+            name = find_store(stores, values.get("name", ""))
+            store = find_store(stores, values.get("store", ""))
+        except ValueError as error:
+            raise SurfaceError(str(error)) from None
+        if name == store:
+            raise SurfaceError(f"those are one store already: {store.upper()}")
+        return Draft(MATCH, {"name": name, "store": store}, 1)
+
+
+class UnmatchForm:
+    """Filled in by what the Agent screen lists, so there is nothing to type."""
+
+    name = "unmatch_stores"
+    title = "Take back a store match"
+
+    def fields(self, conn: Connection) -> Sequence[FormField]:
+        return []
+
+    def draft(self, conn: Connection, values: Mapping[str, str]) -> Draft:
+        chosen = next((m for m in stored_matches(conn) if str(m.id) == values.get("match")), None)
+        if chosen is None:
+            raise SurfaceError("that match is not in use any more; look at the page again")
+        payload = {"match": chosen.id, "name": chosen.name, "store": chosen.store}
+        return Draft(UNMATCH, payload, 1)
+
+
 class ExpectedForm:
     """Only ever filled in by a flag on Home, or by what the Agent screen lists: a person has
     nothing to type here."""
@@ -446,6 +493,8 @@ SURFACE = PackSurface(
         SectionForm(),
         RuleForm(),
         RemoveRuleForm(),
+        MatchForm(),
+        UnmatchForm(),
         ExpectedForm(),
         PurchaseTotalsForm(),
     ),

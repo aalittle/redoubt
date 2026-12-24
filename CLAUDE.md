@@ -62,6 +62,7 @@ uv run redoubt category suggest         # the local model proposes categories fr
 uv run redoubt category revise ID [--rename OLD=NEW] [--drop NAME]   # change that list before approving
 uv run redoubt category add NAME...     # these two propose; approve them to take effect
 uv run redoubt rule add PATTERN CATEGORY
+uv run redoubt store match NAME STORE   # proposes that two names are one store; also: list, unmatch ID
 uv run redoubt categorize [--model]     # suggestions from rules, then the local model; changes no transaction
 uv run redoubt suggestions [--approve-above 0.9]
 uv run redoubt correct TXN CATEGORY

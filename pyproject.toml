@@ -31,6 +31,7 @@ rule = "household_finance.categorize:configure_rule"
 categorize = "household_finance.categorize:configure_categorize"
 suggestions = "household_finance.categorize:configure_suggestions"
 correct = "household_finance.categorize:configure_correct"
+store = "household_finance.store_command:configure"
 
 # How the harness finds packs without importing them by name. See src/redoubt/db/packs.py.
 [project.entry-points."redoubt.packs"]

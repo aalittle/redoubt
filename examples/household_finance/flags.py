@@ -9,7 +9,7 @@ from datetime import date
 from decimal import Decimal
 
 from household_finance.left_out import LEAVE_OUT
-from household_finance.reading import FinanceReader, months_back
+from household_finance.reading import FinanceReader, months_back, with_stores
 from household_finance.stores import STORE_SQL
 from household_finance.unusual import (
     CLOSE,
@@ -72,7 +72,8 @@ class Flags:
         few = f"BETWEEN {SAME_BEFORE + 1} AND {2 * RISE_FROM}"
         monthly = (
             "WITH charges AS (SELECT posted_on, description, account, status, spend,"
-            f" id, {STORE_SQL} AS store FROM ask.transactions"
+            f" id, COALESCE(s.store, {STORE_SQL}) AS store"
+            f" FROM {with_stores(self.reader.vocab)}"
             f" WHERE spend > 0 AND month IN ({self._months(RISE_FROM)}))"
             " SELECT posted_on, description, account, status, id, spend AS amount FROM charges"
             f" WHERE store IN (SELECT store FROM charges GROUP BY store HAVING COUNT(*) {few})"
