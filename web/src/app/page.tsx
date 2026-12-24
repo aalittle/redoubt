@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { get, post, setToken, type Pack, type Session } from "../api";
+import { Figures } from "../Figures";
 import { Import } from "../Import";
 import { Memory } from "../Memory";
 import { Review } from "../Review";
@@ -10,12 +11,13 @@ import { Strip } from "../Strip";
 import { Talk, type Target, type Wanted } from "../Talk";
 
 const SCREENS = ["Ask", "Import", "Review", "Memory"] as const;
-type Screen = (typeof SCREENS)[number];
+/** One of ours, or one of the pack's, which has its name after a colon. */
+type Screen = (typeof SCREENS)[number] | `pack:${string}`;
 
 export default function Page() {
   const [session, setSession] = useState<Session | null>(null);
   const [pack, setPack] = useState<Pack | null>(null);
-  const [screen, setScreen] = useState<Screen>("Ask");
+  const [chosen, setScreen] = useState<Screen | null>(null); // null: nobody has chosen one yet
   const [switches, setSwitches] = useState(0);
   const [changes, setChanges] = useState(0); // times something here may have changed the data
   const [looks, setLooks] = useState(0); // times the person came back to this window
@@ -72,6 +74,10 @@ export default function Page() {
     setWanted({ ...target, at: Date.now(), member: member.id });
   };
   const first = session?.members.length === 0;
+  const own = pack?.screens ?? [];
+  // The pack's first screen opens the page. A person who has just arrived has no question yet.
+  const start: Screen = own[0] && !first ? `pack:${own[0].name}` : "Ask";
+  const screen = chosen ?? start;
   const owner = member?.role === "owner";
   return (
     <>
@@ -87,6 +93,17 @@ export default function Page() {
           Redoubt
         </h1>
         <nav aria-label="Screens">
+          {own.map(({ name, title }) => (
+            <button
+              key={name}
+              className="own"
+              aria-current={screen === `pack:${name}` ? "page" : undefined}
+              disabled={first}
+              onClick={() => setScreen(`pack:${name}`)}
+            >
+              {title}
+            </button>
+          ))}
           {SCREENS.map((name) => (
             <button
               key={name}
@@ -140,6 +157,20 @@ export default function Page() {
             <Talk example={pack.wording.example} shown={screen === "Ask"} looks={looks} changes={changes} wanted={wanted?.member === member.id ? wanted : null} />
           </div>
         )}
+        {pack &&
+          member &&
+          own
+            .filter(({ name }) => screen === `pack:${name}`)
+            .map(({ name }) => (
+              <Figures
+                key={name}
+                name={name}
+                looks={looks}
+                changes={changes}
+                onReview={() => setScreen("Review")}
+                onSteps={openSteps}
+              />
+            ))}
         {pack && member && screen === "Review" && <Review pack={pack} owner={owner} onChanged={reload} onSteps={openSteps} />}
         {pack && member && screen === "Memory" && <Memory onChanged={reload} />}
         {pack?.importer && screen === "Import" && (

@@ -10,7 +10,7 @@ from garden import ANSWERS, GardenScreen, question
 
 from redoubt.ask import Caller
 from redoubt.reading import Reading, ReadingUnavailable
-from redoubt.screens import open_screen
+from redoubt.screens import open_rows, open_screen
 from redoubt.surface import Answers, Figure, Question, ScreenView
 from redoubt.tools import Table, ToolResult
 from redoubt.trace import (
@@ -106,3 +106,14 @@ def test_a_screen_that_cannot_be_drawn_shows_no_figures(
     assert any(isinstance(e, ErrorEvent) for e in events)
     end = events[-1]
     assert isinstance(end, RunEnd) and (end.stop_reason, end.error) == ("error", error)
+
+
+def test_the_rows_behind_a_number_are_found_and_traced(tmp_path: Path) -> None:
+    screen = GardenScreen()
+    found = open_rows(screen, "garden_pack", "plants", tmp_path, caller=CALLER)
+    assert found is not None and found["table"]["rows"] == [["North", "bean"], ["South", "leek"]]
+    assert screen.ran == ["SELECT bed, plants FROM beds"]
+    (path,) = tmp_path.glob("*/*.jsonl")
+    end = read_trace(path)[-1]
+    assert isinstance(end, RunEnd) and (end.stop_reason, end.tool_calls) == ("answered", 1)
+    assert open_rows(screen, "garden_pack", "rain", tmp_path, caller=CALLER) is None

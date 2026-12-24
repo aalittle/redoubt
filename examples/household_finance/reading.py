@@ -269,6 +269,11 @@ def _back(today: date, months: int) -> tuple[int, int]:
     return index // 12, index % 12 + 1
 
 
+def months_back(today: date, count: int) -> list[str]:
+    """The last `count` months, oldest first. The last one is today's, and not over yet."""
+    return _months_between(_back(today, count - 1), (today.year, today.month))
+
+
 def _year_of(month: int, text: str, today: date) -> int:
     """A month named without a year is the most recent one, today's month included."""
     found = re.search(r"\b(20\d\d)\b", text)
@@ -1116,57 +1121,11 @@ def build_sql(reading: FinanceReading, vocab: Vocabulary) -> tuple[str | None, l
         )
     if missing:
         return None, missing
-
-    where: list[str] = []
-    if reading.categories:
-        where.append(_in("category", reading.categories))
-    if reading.merchants:
-        where.append(_at(reading.merchants, vocab))
-    if reading.accounts:
-        where.append(_in("account", reading.accounts))
-    if reading.months:
-        where.append(_in("month", reading.months))
-    if reading.status:
-        where.append(f"status = {_quote(reading.status)}")
-    if reading.excluded_categories:
-        where.append(f"(category IS NULL OR NOT {_in('category', reading.excluded_categories)})")
-    if reading.excluded_merchants:
-        where.append(f"NOT {_at(reading.excluded_merchants, vocab)}")
-
-    # `spend` is 0 for a category left out of totals. Asked for by name, it still has an answer.
-    # A total nets money in against money out. One item is counted by its size: a payment to a card
-    # comes in as money received, and "my biggest card payment" still means the largest one.
-    named = [name for name in reading.categories if name in (vocab.left_out or ())]
-    spend = size = "spend"
-    if named:
-        its_own = f"(CASE WHEN {_in('category', named)} AND NOT is_transfer THEN"
-        spend, size = f"{its_own} -amount ELSE spend END)", f"{its_own} abs(amount) ELSE spend END)"
-
-    # value: the money each row counts for. rows: which rows a total covers. items: which rows
-    # count as one purchase, refund or payment for counts, averages and largest/smallest.
-    if measure == "spend":
-        value = spend
-        rows = list(where)
-        items = [*where, f"{size} > 0"]
-        if kind in ("average_item", "largest_item", "smallest_item"):
-            value = size
-    elif measure == "refunds":
-        value = f"-{spend}"
-        rows = [*where, f"{spend} < 0"]
-        items = rows
-    else:
-        value = "amount"
-        rows = [*where, "category = 'Income'"]
-        items = rows
-    if reading.min_amount is not None:
-        over = f"{size if measure == 'spend' else value} > {reading.min_amount}"
-        rows, items = [*rows, over], [*items, over]
+    value, rows, items = _counted(reading, vocab)
 
     source = "ask.transactions"
     if kind in GROUPED and reading.group_by == "merchant":
         source = _with_stores(vocab)
-    if kind in RANKED and reading.group_by == "category":
-        rows = [*rows, "category IS NOT NULL"]
 
     def query(select: str, conditions: list[str], tail: str = "") -> str:
         clause = f" WHERE {' AND '.join(conditions)}" if conditions else ""
@@ -1205,6 +1164,74 @@ def build_sql(reading: FinanceReading, vocab: Vocabulary) -> tuple[str | None, l
     limit = 1 if kind == "largest_group" else reading.n
     tail = f" GROUP BY 1 HAVING SUM({value}) <> 0 ORDER BY total DESC LIMIT {limit}"
     return query(f"{column} AS {label}, SUM({value}) AS total", rows, tail), []
+
+
+def _counted(reading: FinanceReading, vocab: Vocabulary) -> tuple[str, list[str], list[str]]:
+    """Which rows a reading covers. (the money each row counts for, the conditions for a total, the
+    conditions for one purchase, refund or payment)"""
+    kind, measure = reading.kind, reading.measure
+    where: list[str] = []
+    if reading.categories:
+        where.append(_in("category", reading.categories))
+    if reading.merchants:
+        where.append(_at(reading.merchants, vocab))
+    if reading.accounts:
+        where.append(_in("account", reading.accounts))
+    if reading.months:
+        where.append(_in("month", reading.months))
+    if reading.status:
+        where.append(f"status = {_quote(reading.status)}")
+    if reading.excluded_categories:
+        where.append(f"(category IS NULL OR NOT {_in('category', reading.excluded_categories)})")
+    if reading.excluded_merchants:
+        where.append(f"NOT {_at(reading.excluded_merchants, vocab)}")
+
+    # `spend` is 0 for a category left out of totals. Asked for by name, it still has an answer.
+    # A total nets money in against money out. One item is counted by its size: a payment to a card
+    # comes in as money received, and "my biggest card payment" still means the largest one.
+    named = [name for name in reading.categories if name in (vocab.left_out or ())]
+    spend = size = "spend"
+    if named:
+        its_own = f"(CASE WHEN {_in('category', named)} AND NOT is_transfer THEN"
+        spend, size = f"{its_own} -amount ELSE spend END)", f"{its_own} abs(amount) ELSE spend END)"
+
+    # rows: which rows a total covers. items: which rows count as one purchase, refund or payment
+    # for counts, averages and largest/smallest.
+    if measure == "spend":
+        value = spend
+        rows = list(where)
+        items = [*where, f"{size} > 0"]
+        if kind in ("average_item", "largest_item", "smallest_item"):
+            value = size
+    elif measure == "refunds":
+        value = f"-{spend}"
+        rows = [*where, f"{spend} < 0"]
+        items = rows
+    else:
+        value = "amount"
+        rows = [*where, "category = 'Income'"]
+        items = rows
+    if reading.min_amount is not None:
+        over = f"{size if measure == 'spend' else value} > {reading.min_amount}"
+        rows, items = [*rows, over], [*items, over]
+    if kind in RANKED and reading.group_by == "category":
+        rows = [*rows, "category IS NOT NULL"]
+    return value, rows, items
+
+
+def build_rows_sql(reading: FinanceReading, vocab: Vocabulary) -> str | None:
+    """The rows behind the answer, newest first, each with the money it counts for. None if the
+    reading has no answer. The same conditions as the answer, so the two can't disagree."""
+    if build_sql(reading, vocab)[0] is None:
+        return None
+    value, rows, items = _counted(reading, vocab)
+    one_by_one = ("count", "average_item", "largest_item", "smallest_item")
+    conditions = items if reading.kind in one_by_one else [*rows, f"{value} <> 0"]
+    return (
+        f"SELECT posted_on, description, category, account, {value} AS amount"
+        f" FROM ask.transactions WHERE {' AND '.join(conditions)}"
+        " ORDER BY posted_on DESC, description, amount"
+    )
 
 
 # ---- what the person sees ----------------------------------------------------------------------
@@ -1317,6 +1344,9 @@ class FinanceReader:
         whole = replace(reading, sources={name: "fixed" for name in FIELD_HELP})
         sql, missing = build_sql(whole, self.vocab)
         return Reading(fields=show_fields(whole, self.vocab), sql=sql, missing=tuple(missing))
+
+    def rows_sql(self, reading: FinanceReading) -> str | None:
+        return None if self.unavailable is not None else build_rows_sql(reading, self.vocab)
 
     def read(self, question: str, corrections: Mapping[str, str]) -> Reading:
         # Without the names, "found no category, merchant or account" would blame the question.

@@ -361,6 +361,20 @@ def test_a_stated_reading_is_shown_and_answered_as_the_same_question_is(
         assert reader.run(fixed.sql).table == reader.run(asked.sql).table
 
 
+def test_the_rows_behind_an_answer_are_found_by_the_same_conditions() -> None:
+    for stated in (
+        FinanceReading("total", categories=["Groceries"], months=["2026-10"], status="posted"),
+        FinanceReading("top_n", n=3, group_by="category"),
+        FinanceReading("count", merchants=["sobeys"]),
+        FinanceReading("total", "refunds"),
+    ):
+        answer, behind = reader().stated(stated).sql, reader().rows_sql(stated)
+        assert answer is not None and behind is not None
+        where = answer.partition(" WHERE ")[2].partition(" GROUP BY ")[0]
+        assert where and where in behind
+    assert reader().rows_sql(FinanceReading("average_period")) is None  # there is no answer
+
+
 def test_a_stated_reading_with_something_missing_is_not_run() -> None:
     fixed = reader().stated(FinanceReading("average_period"))
     assert fixed.sql is None and "needs the months" in " ".join(fixed.missing)

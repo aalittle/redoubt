@@ -6,11 +6,13 @@ database rather than written in. Change them and the published accuracy no longe
 """
 
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from datetime import date
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from household_finance.home import HomeScreen
 from household_finance.kinds import KINDS, MEMORY_TYPES
 from household_finance.model_categories import categorizer
 from household_finance.reading import FinanceReader, Vocabulary
@@ -227,6 +229,7 @@ def build_pack(
 
     vocab = Vocabulary.from_names(descriptions, categories, accounts, left_out)
     reader = FinanceReader(vocab, today(), make_reading_runner(run_sql), unavailable)
+    home = HomeScreen(reader, today(), make_rows_runner(run_sql))
     return PackSpec(
         name="household_finance",
         supports_synthetic=True,
@@ -236,7 +239,7 @@ def build_pack(
             suggest_tool(MEMORY_TYPES, for_agent="spend_analyst"),
         ],
         proposal_kinds=tuple(KINDS.values()),
-        surface=SURFACE,
+        surface=replace(SURFACE, screens=(home,)),
         agents=[spend_analyst(today(), reader), note_taker(), categorizer()],
         memory_types=MEMORY_TYPES,
     )
@@ -251,5 +254,26 @@ def make_reading_runner(run_sql: Callable[[str], QueryResult]) -> Callable[[str]
             return to_tool_result(sql, run_sql(sql))
         except QueryError as error:
             raise _tool_error(error) from None
+
+    return run
+
+
+def make_rows_runner(run_sql: Callable[[str], QueryResult]) -> Callable[[str], ToolResult]:
+    """The rows behind a figure, for a person to look through: as many as query isolation returns,
+    not the few that a model gets. `truncated` says when there are more."""
+
+    def run(sql: str) -> ToolResult:
+        try:
+            result = run_sql(sql)
+        except QueryError as error:
+            raise _tool_error(error) from None
+        columns = tuple(column.name for column in result.columns)
+        return ToolResult(
+            data={},  # no model sees these
+            summary=sql,
+            row_count=len(result.rows),
+            truncated=result.truncated,
+            table=Table(columns, tuple(result.rows)),
+        )
 
     return run

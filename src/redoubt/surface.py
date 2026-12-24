@@ -147,6 +147,7 @@ class Question:
     id: str
     label: str
     reading: Reading
+    rows_sql: str | None = None  # finds the rows behind the answer, for the person to check
 
 
 @dataclass(frozen=True)
@@ -238,6 +239,10 @@ class Screen(Protocol):
     def run(self, sql: str) -> ToolResult:
         """Run one question's SQL, as `Reader.run` does: as the pack's read role, through query
         isolation. Raises redoubt.tools.ToolError when the query fails."""
+        ...
+
+    def rows(self, sql: str) -> ToolResult:
+        """The same for `rows_sql`, with more rows than an answer has."""
         ...
 
     def draw(self, answers: Answers) -> ScreenView: ...

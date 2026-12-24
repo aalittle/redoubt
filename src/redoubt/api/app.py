@@ -43,7 +43,7 @@ from redoubt.approvals import (
     reject,
     take_place_of,
 )
-from redoubt.ask import ReadingResult, identify, run_reading
+from redoubt.ask import Caller, ReadingResult, identify, run_reading
 from redoubt.db.bootstrap import APP_ROLE
 from redoubt.db.errors import (
     LOST,
@@ -57,7 +57,7 @@ from redoubt.injection import strip_controls, strip_controls_value
 from redoubt.members import Member, list_members
 from redoubt.memory import MAX_TEXT, Entry, MemberMemory, MemorySetup, MemoryUnavailable
 from redoubt.reading import Reader
-from redoubt.screens import open_screen
+from redoubt.screens import open_rows, open_screen
 from redoubt.sessions import SessionError
 from redoubt.signing import derive_key
 from redoubt.surface import PackSurface, QueueChoice, Screen, SurfaceError
@@ -363,8 +363,7 @@ def create_app(services: Services) -> Guard:
             }
         return strip_controls_value(result)
 
-    @app.get("/api/screens/{name}")
-    def screen(name: str, request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def screen_for(name: str, request: Request) -> tuple[Screen, str, Caller]:
         with database() as conn:
             member = member_of(conn, request)
             try:
@@ -375,7 +374,20 @@ def create_app(services: Services) -> Guard:
         found = next((s for s in screens if s.name == name), None)
         if found is None:
             raise HTTPException(404, "no such screen")
+        return found, pack, caller
+
+    @app.get("/api/screens/{name}")
+    def screen(name: str, request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        found, pack, caller = screen_for(name, request)
         return strip_controls_value(open_screen(found, pack, services.trace_root, caller=caller))
+
+    @app.get("/api/screens/{name}/{question}")
+    def screen_rows(name: str, question: str, request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        found, pack, caller = screen_for(name, request)
+        shown = open_rows(found, pack, question, services.trace_root, caller=caller)
+        if shown is None:
+            raise HTTPException(404, "no such question on this screen")
+        return strip_controls_value(shown)
 
     def queue_of() -> Any:
         if surface.queue is None:

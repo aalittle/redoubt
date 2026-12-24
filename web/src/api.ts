@@ -14,10 +14,43 @@ export type Pack = {
   queue: { title: string } | null;
   forms: { name: string; title: string; fields: Field[] }[];
   importer: { title: string; fields: Field[] } | null;
+  screens: { name: string; title: string }[];
   wording: Wording;
 };
 /** What the pack calls things. The page itself has no words for what the data is about. */
 export type Wording = { example: string; item: string; group: string; guarded: string };
+/** A pack's screen: what its fixed questions came to. `size` only sets how long a bar is. */
+export type Block =
+  | { type: "figure"; label: string; value: string; question: string; note: string }
+  | {
+      type: "series";
+      label: string;
+      points: { label: string; size: number; value: string; unfinished: boolean }[];
+      question: string;
+      note: string;
+    }
+  | { type: "listing"; label: string; rows: { label: string; size: number; value: string }[]; question: string; note: string }
+  | { type: "queue_link"; label: string; note: string };
+export type ScreenQuestion = {
+  id: string;
+  label: string;
+  fields: { name: string; value: string; source: string }[];
+  sql: string | null;
+  error: string | null;
+};
+export type ScreenShown = {
+  run_id: string;
+  title: string;
+  error: string | null;
+  view: { headline: string; summary: string; blocks: Block[]; limits: string[] } | null;
+  questions: ScreenQuestion[];
+};
+export type ScreenRows = {
+  run_id: string;
+  error: string | null;
+  table: { columns: string[]; rows: unknown[][] } | null;
+  truncated: boolean;
+};
 export type Proposal = {
   id: string;
   kind: string;
