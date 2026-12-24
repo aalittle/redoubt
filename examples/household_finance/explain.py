@@ -271,6 +271,7 @@ class ExplainScreen:
             sides.reverse()
         blocks: list[Block] = self._figures(without, spent, gap, full)
         shown = [(side, up) for side, up in sides if side]
+        top = max((abs(part.gap) for part in parts), default=zero)  # one scale for both blocks
         for at, (side, up) in enumerate(shown):
             note = f"{_way(sum((p.gap for p in side), zero))} in all."
             if at == len(shown) - 1 and at > 0:
@@ -280,7 +281,7 @@ class ExplainScreen:
                 for place, part in enumerate(side)
             ]
             label = "Higher than usual" if up else "Lower than usual"
-            blocks.append(Differences(label, items, BY_STORE, note))
+            blocks.append(Differences(label, items, top, BY_STORE, note))
         return ScreenView(
             f"{name} was {_over(gap)}",
             self._summary(every, full, gap, shown[0][0][0] if shown else None),
@@ -308,7 +309,9 @@ class ExplainScreen:
         alone = without.get(self.month, Decimal(0))
         if self.uneven and (alone, usual) != (spent, spent - gap):
             note = f"{money(alone)}, and usually {money(usual)}. Home and the bars count this way"
-            blocks.append(Figure(f"Without {UNEVEN}", _over(alone - usual), BY_MONTH, note))
+            blocks.append(
+                Figure(f"Without {UNEVEN}", _over(alone - usual, "usual"), BY_MONTH, note)
+            )
         return blocks
 
     def _summary(
@@ -374,10 +377,10 @@ def _way(gap: Decimal) -> str:
     return f"{money(abs(gap))} {'more' if gap > 0 else 'less'}"
 
 
-def _over(gap: Decimal) -> str:
+def _over(gap: Decimal, usual: str = "a usual month") -> str:
     if not gap:
-        return "the same as a usual month"
-    return f"{money(abs(gap))} {'over' if gap > 0 else 'under'} a usual month"
+        return f"the same as {usual}"
+    return f"{money(abs(gap))} {'over' if gap > 0 else 'under'} {usual}"
 
 
 def _sums(answer: ToolResult | None) -> dict[Category, tuple[Decimal, Decimal]] | None:

@@ -89,6 +89,8 @@ def test_the_lines_say_what_differed_the_largest_first() -> None:
     assert view.summary == (
         "Higher than 3 of the other 3 full months. The largest difference is Travel: $360.00 more."
     )
+    # Both blocks draw their bars on one scale, or the smaller side would look as large.
+    assert {b.top for b in view.blocks if isinstance(b, Differences)} == {Decimal(360)}
     assert sides(view) == {
         "Higher than usual": [
             ("Travel", "$360.00 more"),
@@ -116,7 +118,7 @@ def test_travel_counts_here_and_the_figure_the_other_screens_show_is_beside_it()
     assert figures["A usual month"][0] == "$525.00"
     value, note = figures["Without Travel"]
     # (420 + 3 * 400) / 4 is 405.
-    assert value == "$15.00 over a usual month" and "usually $405.00" in note
+    assert value == "$15.00 over usual" and "usually $405.00" in note
 
 
 def test_a_month_under_a_usual_one_starts_with_what_was_lower() -> None:
@@ -255,7 +257,7 @@ def test_a_usual_month_is_the_one_home_shows(
     if "Without Travel" in without:
         said = without["Without Travel"]
         assert f"usually {figures['A usual month']['value']}" in said["note"]
-        assert said["value"] in figures["November 2026"]["note"]
+        assert said["value"].removesuffix(" usual") in figures["November 2026"]["note"]
     else:
         assert without["A usual month"]["value"] == figures["A usual month"]["value"]
 
