@@ -35,15 +35,19 @@ from household_finance.kinds import (
     shop_of,
     why_not_left_out,
 )
+from household_finance.model_categories import ask_a_few
 from household_finance.new_categories import renamed, waiting
 from household_finance.news import FinanceNews
 from household_finance.record import HOW, FinanceRecord, stored_rules
 from household_finance.sections import known, sections
+from redoubt.agents import PackSpec
 from redoubt.approvals import Outcome
 from redoubt.members import Member
+from redoubt.providers.base import ModelProvider
 from redoubt.surface import (
     Draft,
     FormField,
+    Guesses,
     Leading,
     NextTime,
     PackSurface,
@@ -121,6 +125,23 @@ class CategoryQueue:
             raise SurfaceError(str(error)) from None
         left = result.unmatched + result.rejected
         return f"{result.summary}, {left} still need a choice"
+
+    def guess(
+        self,
+        conn: Connection,
+        member: Member,
+        trace_root: Path,
+        pack: PackSpec,
+        provider: ModelProvider,
+        master_key: bytes,
+        asked: Sequence[str],
+    ) -> Guesses:
+        if not category_ids(conn):
+            raise SurfaceError("there are no categories to choose from yet; add some first")
+        try:
+            return ask_a_few(conn, member, trace_root, pack, provider, master_key, asked)
+        except CategorizeError as error:
+            raise SurfaceError(str(error)) from None
 
     def decide(
         self, conn: Connection, member: Member, trace_root: Path, choices: Sequence[QueueChoice]

@@ -13,7 +13,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 from uuid import UUID
 
 import psycopg
@@ -21,8 +21,12 @@ from psycopg.rows import TupleRow
 
 from redoubt.approvals import Outcome
 from redoubt.members import Member
+from redoubt.providers.base import ModelProvider
 from redoubt.reading import Reading
 from redoubt.tools import ToolResult
+
+if TYPE_CHECKING:  # agents.py imports this module
+    from redoubt.agents import PackSpec
 
 Connection = psycopg.Connection[TupleRow]
 
@@ -86,6 +90,17 @@ class NextTime:
     values: Mapping[str, str]  # sent back with the decision, so that only what was shown is done
 
 
+@dataclass(frozen=True)
+class Guesses:
+    """What one short round of asking the local model came to. The page asks for the next one."""
+
+    suggested: int  # items that now have a suggestion
+    unsure: int  # groups the model had no usable answer for
+    asked: Sequence[str]  # the groups of this round; the page sends all of them back
+    left: int  # groups nobody has asked about yet
+    failed: str | None = None  # why there was no answer at all
+
+
 class ReviewQueue(Protocol):
     @property
     def title(self) -> str: ...
@@ -93,7 +108,22 @@ class ReviewQueue(Protocol):
     def view(self, conn: Connection) -> QueueView: ...
 
     def refresh(self, conn: Connection, member: Member, trace_root: Path) -> str:
-        """Look for new suggestions. Changes no household data. Returns what happened."""
+        """Look for new suggestions without a model. Changes no household data. Returns what
+        happened."""
+        ...
+
+    def guess(
+        self,
+        conn: Connection,
+        member: Member,
+        trace_root: Path,
+        pack: "PackSpec",
+        provider: ModelProvider,
+        master_key: bytes,
+        asked: Sequence[str],
+    ) -> Guesses:
+        """Ask the local model about a few groups that have no suggestion yet, and none of those
+        in `asked`. Each answer is only a suggestion, and is saved before this returns."""
         ...
 
     def decide(

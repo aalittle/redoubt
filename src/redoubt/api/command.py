@@ -9,7 +9,7 @@ from pathlib import Path
 
 import psycopg
 
-from redoubt.agents import AgentSpec, Registry, RegistryError
+from redoubt.agents import AgentSpec, PackSpec, Registry, RegistryError
 from redoubt.ask import choose_agent, trace_dir
 from redoubt.db.audit import AuditError
 from redoubt.db.command import command_connection, record_failure, require_sound_database
@@ -17,6 +17,8 @@ from redoubt.db.packs import discover_packs
 from redoubt.db.settings import DbSettings, SettingsError, load_settings
 from redoubt.evals import RESULTS_DIR
 from redoubt.memory import MemorySetup, erase_expired, memory_setup
+from redoubt.providers.mlx_local import MlxProvider
+from redoubt.providers.one_thread import OneThread
 from redoubt.reading import Reader
 from redoubt.signing import load_or_create_key
 from redoubt.surface import PackSurface, Screen
@@ -89,14 +91,26 @@ def run(args: argparse.Namespace) -> int:
             raise RegistryError(f"agent {agent.name} has no reader")
         return agent, agent.reader
 
-    def screens() -> tuple[str, Sequence[Screen]]:
-        """Asked for again each time: the pack reads the names in the data when it is built."""
+    def shown() -> PackSpec | None:
+        """Built again each time: the pack reads the names in the data when it is built."""
         for pack in packs:
             if pack.build is not None:
                 spec = pack.build()
                 if spec.surface is not None:
-                    return spec.name, spec.surface.screens
-        return "", ()
+                    return spec
+        return None
+
+    def screens() -> tuple[str, Sequence[Screen]]:
+        spec = shown()
+        if spec is None or spec.surface is None:
+            return "", ()
+        return spec.name, spec.surface.screens
+
+    def pack() -> PackSpec:
+        spec = shown()
+        if spec is None:
+            raise RegistryError("no pack offers screens")
+        return spec
 
     static = load_static(STATIC) if STATIC.is_dir() else {}
     if "/" not in static:
@@ -115,6 +129,8 @@ def run(args: argparse.Namespace) -> int:
             memory=memory,
             screens=screens,
             tests=RESULTS_DIR,
+            local=OneThread(MlxProvider()),
+            pack=pack,
         )
     )
     _erase_every_hour(settings)

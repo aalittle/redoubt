@@ -16,7 +16,7 @@ import psycopg
 
 import redoubt
 from household_finance.categorize import CategorizeError, Connection, refused
-from household_finance.kinds import OpenStore, open_stores, suggest_for
+from household_finance.kinds import OpenStore, open_shops, open_stores, suggest_for
 from redoubt.agents import AgentSpec, PackSpec
 from redoubt.approvals import ProposalError
 from redoubt.ask import Caller, identify, run_question
@@ -24,6 +24,8 @@ from redoubt.db.errors import database_errors_traced
 from redoubt.loop import RunResult
 from redoubt.members import Member
 from redoubt.providers.base import ModelProvider
+from redoubt.sessions import Surface
+from redoubt.surface import Guesses
 from redoubt.trace import Notice, RunEnd, RunStart, TraceWriter, trace_path
 
 type Note = Callable[[str], None]  # says in the job's trace what was done with a batch
@@ -62,6 +64,7 @@ class ModelResult:
     left: int = 0  # stores it was never asked about, or whose batch failed
     notices: list[str] = field(default_factory=lambda: [])
     stopped: str | None = None
+    error: str | None = None  # why the last batch without an answer had none
 
 
 def parse_answer(answer: str, count: int, categories: Sequence[str]) -> dict[int, str]:
@@ -120,6 +123,8 @@ def run_model_job(
     pack: PackSpec,
     provider: ModelProvider,
     master_key: bytes,
+    find: Callable[[Connection], Sequence[OpenStore]] = open_stores,
+    surface: Surface = "cli",
 ) -> ModelResult:
     """Ask the model about everything still open. Each batch is saved as it comes, so stopping
     partway keeps what was done."""
@@ -154,9 +159,40 @@ def run_model_job(
         provider,
         master_key,
         categories,
-        find=open_stores,
+        find=find,
         what=what,
         save=save,
+        surface=surface,
+    )
+
+
+def ask_a_few(
+    conn: Connection,
+    member: Member,
+    root: Path,
+    pack: PackSpec,
+    provider: ModelProvider,
+    master_key: bytes,
+    asked: Sequence[str],
+) -> Guesses:
+    """One batch, for the page: it asks for the next one until none is left, so that a person sees
+    each batch as it comes and can stop. By store, as Review groups them."""
+    before = set(asked)
+    stores = [store for store in open_shops(conn) if store.store not in before]
+    batch = stores[:BATCH]
+    if not batch:
+        return Guesses(0, 0, [], 0)
+
+    def find(_: Connection) -> Sequence[OpenStore]:
+        return batch
+
+    job = run_model_job(conn, member, root, pack, provider, master_key, find, "web")
+    return Guesses(
+        job.suggested,
+        job.unsure,
+        [store.store for store in batch],
+        len(stores) - len(batch),
+        " ".join([*job.notices, job.error]) if job.error is not None else None,
     )
 
 
@@ -171,6 +207,7 @@ def ask_in_batches(
     *,
     find: Callable[[Connection], Sequence[OpenStore]],
     what: str,
+    surface: Surface = "cli",
     save: Callable[[ModelResult, Sequence[OpenStore], dict[int, str], Note], None],
     finish: Callable[[ModelResult], None] = lambda _: None,
 ) -> ModelResult:
@@ -185,7 +222,7 @@ def ask_in_batches(
     job = ModelResult(uuid4())
     started = datetime.now(UTC)
     items = find(conn)
-    caller = identify(conn, member, "cli")
+    caller = identify(conn, member, surface)
     failures = 0
     with TraceWriter(trace_path(root, job.job_id, started.date()), job.job_id) as trace:
         trace.emit(
@@ -193,7 +230,7 @@ def ask_in_batches(
             session_id=caller.session_id,
             membership_id=member.id,
             role=member.role,
-            surface="cli",
+            surface=surface,
             agent=AGENT,
             pack=pack.name,
             user_input=what,
@@ -210,10 +247,11 @@ def ask_in_batches(
                     if result.stop_reason != "answered":
                         failures += 1
                         job.left += len(batch)
+                        job.error = result.error or result.stop_reason
                         trace.emit(Notice, text=f"batch {result.run_id}: no answer")
                         if result.rules_only or failures == MAX_FAILURES:
                             job.left += len(items) - start - len(batch)
-                            job.stopped = result.error or result.stop_reason
+                            job.stopped = job.error
                             break
                         continue
                     answers = parse_answer(result.answer or "", len(batch), categories)

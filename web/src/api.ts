@@ -148,6 +148,8 @@ export type Queue = {
 };
 /** A second change that would go with a choice. All of it is shown before anyone decides. */
 export type NextTime = { label: string; lines: [string, string][]; values: Record<string, string> };
+/** One short round of asking the local model. `asked` goes back in the next one. */
+export type Guesses = { suggested: number; unsure: number; asked: string[]; left: number; failed: string | null };
 export type Outcome = { status: string; message: string; changes: number; proposal?: string | null };
 export type Answer = {
   run_id: string;
