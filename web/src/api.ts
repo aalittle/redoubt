@@ -23,6 +23,8 @@ export type Pack = {
 /** What the pack calls things. The page itself has no words for what the data is about. */
 export type Wording = { example: string; item: string; group: string; guarded: string };
 export type Point = { label: string; size: number; value: string; unfinished: boolean };
+/** `question` is set when the row has rows of its own to open. */
+export type ListedRow = { label: string; size: number; value: string; high: number | null; question: string | null };
 /** A pack's screen: what its fixed questions came to. `size` only sets how long a bar is. */
 export type Block =
   | { type: "figure"; label: string; value: string; question: string; note: string }
@@ -33,7 +35,7 @@ export type Block =
       question: string;
       note: string;
     }
-  | { type: "listing"; label: string; rows: { label: string; size: number; value: string; high: number | null }[]; question: string; note: string }
+  | { type: "listing"; label: string; rows: ListedRow[]; question: string; note: string }
   | {
       type: "lines";
       label: string;
@@ -76,6 +78,22 @@ export type Block =
         form: string;
         values: Record<string, string>;
       }[];
+      note: string;
+    }
+  | {
+      type: "differences";
+      label: string;
+      items: { label: string; size: number; value: string; question: string; details: string[] }[];
+      top: number;
+      question: string;
+      note: string;
+    }
+  | {
+      type: "choice";
+      label: string;
+      prompt: string;
+      options: { pick: string; label: string }[];
+      action: string;
       note: string;
     }
   | { type: "queue_link"; label: string; note: string; show: number };

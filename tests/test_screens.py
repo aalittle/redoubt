@@ -2,17 +2,28 @@
 
 from collections.abc import Sequence
 from dataclasses import replace
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 import pytest
-from garden import ANSWERS, GardenScreen, question
+from garden import ANSWERS, BedScreen, GardenScreen, question
 
 from redoubt.ask import Caller
 from redoubt.reading import Reading, ReadingUnavailable
 from redoubt.screens import open_rows, open_screen
-from redoubt.surface import Answers, Figure, Question, RowAction, ScreenView
+from redoubt.surface import (
+    Answers,
+    Difference,
+    Differences,
+    Figure,
+    Listing,
+    Question,
+    Row,
+    RowAction,
+    ScreenView,
+)
 from redoubt.tools import Table, ToolResult
 from redoubt.trace import (
     ErrorEvent,
@@ -134,3 +145,49 @@ def test_a_row_can_offer_the_one_change_its_question_names(tmp_path: Path) -> No
         "column": "bed",
         "values": {"now": "yes"},
     }
+
+
+# --- a closer look ---
+
+
+def test_a_question_behind_the_view_is_listed_and_run_only_for_its_rows(tmp_path: Path) -> None:
+    screen = BedScreen("North", [])
+    shown, events = opened(screen, tmp_path)
+    assert shown["error"] is None and [q["id"] for q in shown["questions"]] == ["plants", "bean"]
+    assert screen.ran == ["SELECT plants FROM beds"]
+    assert [e.call_id for e in events if isinstance(e, ReadingEvent)] == ["plants"]
+    found = open_rows(screen, "garden_pack", "bean", tmp_path, caller=CALLER)
+    assert found is not None and found["error"] is None
+    assert screen.ran[1:] == ["SELECT bed, bean FROM beds"]
+    assert open_rows(screen, "garden_pack", "rain", tmp_path, caller=CALLER) is None
+
+
+ONE = Decimal(1)
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        Differences("More", [], ONE, "rain"),
+        Differences("More", [Difference("Beans", ONE, "1", "rain")], ONE, "water"),
+        Listing("Beds", [Row("North", ONE, "1", question="rain")], "water"),
+    ],
+)
+def test_a_part_whose_question_was_not_asked_stops_the_screen(
+    block: Differences | Listing, tmp_path: Path
+) -> None:
+    class Unasked(GardenScreen):
+        def draw(self, answers: Answers) -> ScreenView:
+            return ScreenView("h", "s", [block])
+
+    shown, _ = opened(Unasked(), tmp_path)
+    assert (shown["view"], shown["error"]) == (None, "internal error: SurfaceError")
+
+
+def test_a_question_behind_the_view_cannot_take_the_id_of_an_asked_one(tmp_path: Path) -> None:
+    class Same(GardenScreen):
+        def draw(self, answers: Answers) -> ScreenView:
+            return ScreenView("h", "s", [], behind=[question("water", "Other water")])
+
+    shown, _ = opened(Same(), tmp_path)
+    assert (shown["view"], shown["error"]) == (None, "internal error: ValueError")
