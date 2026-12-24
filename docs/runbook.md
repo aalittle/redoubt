@@ -78,6 +78,8 @@ A category shown as a range, such as "$720.00 to $800.00", has purchases that ma
 
 **Worth settling first** shows up to three stores with the most money waiting for a category. Choose one and **Save**, as in Review, and the numbers above change.
 
+**Where December is heading** draws this month's running total beside a usual month, with a band between the lowest and highest past months. The dashed lines show where it could finish: this month so far, plus the least and the most that a past month added after the same day. The sentence says how often a range worked out this way came true. Drag the slider to look back at an earlier day. The line stops at the last day with a purchase, so import your newest files first. It needs 3 full months, and the finish needs 6.
+
 ## Year
 
 **Year** shows the last 12 full months and this one: a bar for each month, and a small line for each category on its own scale. A sentence appears under a line only when the last six months differ from the six before by far more than the usual ups and downs. Most years it says that nothing did. **See the rows** works as on Home.

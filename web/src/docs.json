@@ -1,6 +1,7 @@
 {
   "profile": { "text": "Says who you are, so each member sees their own runs and only an owner can approve. It is a switch, not a login: anyone at this computer can pick any name.", "doc": "docs/adr/0004-household-auth-stand-in.md" },
   "figures": { "text": "The same questions each time, so none is read and no model runs. Press a number to see the rows behind it.", "doc": "docs/adr/0028-packs-describe-screens.md" },
+  "buildup": { "text": "The total so far, beside earlier ones at the same point. The dashed lines add the least and the most that an earlier one still added from there. Drag to look back.", "doc": "docs/adr/0032-where-a-month-could-finish.md" },
   "rows": { "text": "Every row that this number counts, with what it counts for. Found by the same conditions as the number.", "doc": "docs/adr/0028-packs-describe-screens.md" },
   "agent_record": { "text": "Counted from what was decided here, by month, and never from answers to questions. Each way of suggesting is counted apart, because a rule you approved and a model's guess are not the same skill.", "doc": "docs/adr/0030-an-agent-screen.md" },
   "taught": { "text": "Rules that were approved. Removing one is a change like any other: it waits for approval. What a rule already did stays.", "doc": "docs/adr/0030-an-agent-screen.md" },

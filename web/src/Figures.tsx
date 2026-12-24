@@ -96,6 +96,8 @@ export function Figures({
               <Parts key={index} block={block} onPress={press} />
             ) : block.type === "lines" ? (
               <Small key={index} block={block} onPress={press} />
+            ) : block.type === "buildup" ? (
+              <Growing key={index} block={block} onPress={press} />
             ) : block.type === "queue_link" && pack.queue && shown ? (
               <Decisions
                 key={index}
@@ -246,6 +248,98 @@ function Small({ block, onPress }: { block: Of<"lines">; onPress: (id: string) =
           );
         })}
       </ul>
+    </section>
+  );
+}
+
+const TALL = 1000; // of the drawing, which is then stretched to fit
+
+/** One total step by step, beside how earlier ones grew. The slider only looks back: it changes the
+ * sentence and the marker, and asks nothing. */
+function Growing({ block, onPress }: { block: Of<"buildup">; onPress: (id: string) => void }) {
+  const last = block.so_far.length - 1;
+  const [back, setBack] = useState(0); // steps before the last one, so new figures don't move it
+  const at = Math.max(0, last - back);
+  const steps = block.usual.length;
+  const top = block.marks[block.marks.length - 1]?.size ?? 1;
+  const all = [...block.so_far, ...block.usual, ...block.ends].map((point) => point.size);
+  const least = Math.min(0, ...all, ...block.spread.map((span) => span.low));
+  const x = (step: number) => (steps > 1 ? (step / (steps - 1)) * TALL : TALL);
+  const y = (size: number) => TALL - ((size - least) / (top - least)) * TALL;
+  const path = (sizes: number[]) => sizes.map((size, step) => `${x(step)},${y(size)}`).join(" ");
+  const percent = (of: number) => `${of / 10}%`;
+  const band = [
+    ...block.spread.map((span, step) => `${x(step)},${y(span.high)}`),
+    ...block.spread.map((span, step) => `${x(step)},${y(span.low)}`).reverse(),
+  ].join(" ");
+  const now = block.so_far[at];
+  const then = block.usual[at];
+  const newest = block.so_far[last];
+  if (!now || !then || !newest) return null;
+  const said = `${now.label}: ${now.value}. By then, ${block.names.usual} had ${then.value}.`;
+  return (
+    <section className="growing">
+      <Heading about="buildup">{block.label}</Heading>
+      <ul className="key">
+        <li className="so-far">{block.names.so_far}</li>
+        {block.ends.length > 0 && <li className="end">{block.names.ends}</li>}
+        <li className="usual">{block.names.usual}</li>
+        <li className="spread">{block.names.spread}</li>
+      </ul>
+      <div className="room">
+        <div
+          className="drawing"
+          role="img"
+          aria-label={[
+            `${newest.label}: ${newest.value}`,
+            ...block.ends.map((end) => `${block.names.ends}, ${end.label}: ${end.value}`),
+          ].join(". ")}
+        >
+          {block.marks.map((mark) => (
+            <span key={mark.label} className="mark" style={{ top: percent(y(mark.size)) }}>
+              {mark.value}
+            </span>
+          ))}
+          <svg viewBox={`0 0 ${TALL} ${TALL}`} preserveAspectRatio="none" aria-hidden="true">
+            <polygon points={band} />
+            <polyline className="usual" points={path(block.usual.map((point) => point.size))} />
+            {block.ends.map((end) => (
+              <polyline
+                key={end.label}
+                className="end"
+                points={`${x(last)},${y(newest.size)} ${TALL},${y(end.size)}`}
+              />
+            ))}
+            <polyline className="so-far" points={path(block.so_far.map((point) => point.size))} />
+          </svg>
+          <span className="at" style={{ left: percent(x(at)), top: percent(y(now.size)) }} />
+          {block.ends.map((end, index) => (
+            <span key={end.label} className={index === 0 ? "ending low" : "ending"} style={{ top: percent(y(end.size)) }}>
+              {end.value}
+            </span>
+          ))}
+        </div>
+        <div className="ends">
+          <span>{block.usual[0]?.label}</span>
+          <span>{block.usual[steps - 1]?.label}</span>
+        </div>
+        {last > 0 && (
+          <input
+            type="range"
+            aria-label="Look back"
+            aria-valuetext={said}
+            min={0}
+            max={last}
+            value={at}
+            onChange={(event) => setBack(last - Number(event.target.value))}
+          />
+        )}
+      </div>
+      <p>{said}</p>
+      {block.note && <p className="quiet">{block.note}</p>}
+      <button className="go" onClick={() => onPress(block.question)}>
+        See the rows
+      </button>
     </section>
   );
 }
