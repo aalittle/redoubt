@@ -78,6 +78,12 @@ A category shown as a range, such as "$720.00 to $800.00", has purchases that ma
 
 **Worth settling first** shows up to three stores with the most money waiting for a category. Choose one and **Save**, as in Review, and the numbers above change.
 
+## Agent
+
+**Agent** shows how its suggestions turned out, by month, with rules and guesses counted apart. A suggestion is right if you approved it and never changed it, so one approved without a close look counts as right too. Below that are the rules you approved, your notes, what the agent may do, and the last result of `redoubt evals` on this computer.
+
+**Remove** beside a rule proposes to take it back. Approve it in Review. It then suggests nothing, and what it filed keeps its category.
+
 ## Ask
 
 Type a question in plain words, such as "How much did I spend on groceries in October 2026?" **How it was read** shows each part of the question as it was understood, and whether that came from your words or was assumed. Check it before trusting the number. If a part is wrong, pick it under **Something wrong?**, choose **Change**, type the right value, and ask again.

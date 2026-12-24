@@ -282,6 +282,52 @@ def _numbers(fields: list[tuple[str, Any]]) -> dict[str, Any]:
     return {name: float(v) if isinstance(v, Decimal) else v for name, v in fields}
 
 
+# --- the agent's own record ---
+
+
+@dataclass(frozen=True)
+class Tally:
+    """What people decided about one month's suggestions from one source."""
+
+    month: str  # as the person reads it, with its year
+    kept: int
+    changed: int  # another choice was made instead, then or since
+    dropped: int  # rejected, with no choice made
+
+
+@dataclass(frozen=True)
+class Source:
+    """One way suggestions are made. Each is counted apart: a rule a person approved and a model's
+    guess are not the same skill."""
+
+    label: str
+    months: Sequence[Tally]  # oldest first
+
+
+@dataclass(frozen=True)
+class Taught:
+    """Something a person taught the agent. Taking it back is a change like any other, so it names
+    the pack's form that proposes it, and what to put in it."""
+
+    label: str
+    detail: str
+    form: str
+    values: Mapping[str, str]
+
+
+@dataclass(frozen=True)
+class Record:
+    sources: Sequence[Source] = ()
+    taught: Sequence[Taught] = ()
+    limits: Sequence[tuple[str, str]] = ()  # what the pack adds to the harness's own
+
+
+class TrackRecord(Protocol):
+    def read(self, conn: Connection) -> Record:
+        """Counted from what is stored now. Reads only."""
+        ...
+
+
 # --- all of it ---
 
 
@@ -301,4 +347,5 @@ class PackSurface:
     forms: Sequence[Form] = ()
     importer: FileImporter | None = None
     screens: Sequence[Screen] = ()
+    record: TrackRecord | None = None
     wording: Wording = Wording()

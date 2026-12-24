@@ -670,10 +670,30 @@ def test_a_decision_on_the_costliest_store_changes_home(world: World, owner: Bro
     assert rows()["Groceries"]["high"] is None
 
 
+def test_the_agent_screen_lists_a_rule_and_removing_it_waits_for_approval(
+    world: World, owner: Browser
+) -> None:
+    owner.post(f"/api/proposals/{add_category(world, owner)}/approve")
+    rule = {"pattern": "fresh", "match": "contains", "category": "Groceries", "priority": "100"}
+    made = owner.post("/api/forms/rule", {"values": rule}).json()["proposal"]
+    owner.post(f"/api/proposals/{made}/approve")
+    (taught,) = owner.http.get("/api/agent").json()["taught"]
+    asked = owner.post(f"/api/forms/{taught['form']}", {"values": taught["values"]}).json()
+    assert len(owner.http.get("/api/agent").json()["taught"]) == 1  # only proposed
+
+    viewer = world.add_viewer()
+    owner.become(viewer)
+    assert owner.http.get("/api/agent").status_code == 200
+    assert owner.post(f"/api/proposals/{asked['proposal']}/approve").json()["status"] != "done"
+    owner.become(str(world.owner()))
+    assert owner.post(f"/api/proposals/{asked['proposal']}/approve").json()["status"] == "done"
+    assert owner.http.get("/api/agent").json()["taught"] == []
+
+
 def test_a_screen_needs_a_profile(world: World, owner: Browser) -> None:
     world.add_viewer()  # so that there is someone to choose between
     nobody = Browser(world.app)
-    for path in ("/api/screens/home", "/api/screens/home/by_month"):
+    for path in ("/api/screens/home", "/api/screens/home/by_month", "/api/agent"):
         assert nobody.http.get(path).status_code == 401
 
 

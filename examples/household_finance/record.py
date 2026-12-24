@@ -1,0 +1,105 @@
+"""How this pack's suggestions turned out, and the rules a person gave it, for the Agent screen."""
+
+from collections import Counter
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime
+
+import psycopg
+from psycopg.rows import TupleRow
+
+from household_finance.kinds import MatchKind
+from redoubt.surface import Record, Source, Taught, Tally
+
+Connection = psycopg.Connection[TupleRow]
+
+# In the order they are tried. Each is counted apart.
+SOURCES = {
+    "rule": "Your rules",
+    "store": "A store's other purchases",
+    "classifier": "The classifier's guesses",
+    "model": "The local model's guesses",
+}
+HOW = {"exact": "is exactly", "prefix": "starts with", "contains": "contains"}
+
+
+@dataclass(frozen=True)
+class StoredRule:
+    id: int
+    pattern: str
+    match: MatchKind
+    category: str
+    created: datetime
+    kept: int  # suggestions of its own that were approved
+
+    @property
+    def label(self) -> str:
+        """Names one rule in a list. The number keeps two apart that read the same."""
+        return f"#{self.id}: {HOW[self.match]} {self.pattern}"
+
+
+def stored_rules(conn: Connection) -> list[StoredRule]:
+    """The rules in use, in the order they are tried."""
+    rows = conn.execute(
+        "select r.id, r.pattern, r.match_kind, c.name, r.created_at,"
+        " (select count(*) from category_suggestion s join txn t on t.id = s.txn_id"
+        " where s.rule_id = r.id and s.status = 'approved' and t.category_id = s.category_id)"
+        " from rule r join category c on c.id = r.category_id"
+        " where r.removed_at is null order by r.priority, r.id"
+    ).fetchall()
+    return [StoredRule(*row) for row in rows]
+
+
+def tallies(decided: Sequence[tuple[str, str, bool, datetime]]) -> list[Source]:
+    """(source, status, whether the category is still the one suggested, when) for each decision.
+
+    One that was approved and given another category later was wrong, whenever that was noticed. It
+    counts in the month it was approved, because that is when the suggestion was made and taken."""
+    counts: Counter[tuple[str, tuple[int, int], str]] = Counter()
+    for source, status, still, at in decided:
+        here = at.astimezone()
+        kept = "kept" if still else "changed"
+        how = {"approved": kept, "corrected": "changed", "rejected": "dropped"}[status]
+        counts[source, (here.year, here.month), how] += 1
+    found: list[Source] = []
+    for source, label in SOURCES.items():
+        months = sorted({month for name, month, _ in counts if name == source})
+        if months:
+            found.append(
+                Source(
+                    label,
+                    [
+                        Tally(
+                            f"{datetime(year, month, 1):%B %Y}",
+                            kept=counts[source, (year, month), "kept"],
+                            changed=counts[source, (year, month), "changed"],
+                            dropped=counts[source, (year, month), "dropped"],
+                        )
+                        for year, month in months
+                    ],
+                )
+            )
+    return found
+
+
+class FinanceRecord:
+    def read(self, conn: Connection) -> Record:
+        decided = conn.execute(
+            "select s.source, s.status, t.category_id is not distinct from s.category_id,"
+            " s.decided_at from category_suggestion s join txn t on t.id = s.txn_id"
+            " where s.status <> 'pending' and s.decided_at is not null"
+        ).fetchall()
+        return Record(
+            sources=tallies([(str(r[0]), str(r[1]), bool(r[2]), r[3]) for r in decided]),
+            taught=[
+                Taught(
+                    f"{HOW[rule.match].capitalize()} {rule.pattern}",
+                    f"Suggests {rule.category}. Since {rule.created.astimezone():%B %-d, %Y}, you"
+                    f" kept {rule.kept} of its suggestions.",
+                    form="remove_rule",
+                    values={"rule": rule.label},
+                )
+                for rule in stored_rules(conn)
+            ],
+            limits=[("Move money", "Never. It has no connection to a bank")],
+        )

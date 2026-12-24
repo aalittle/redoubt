@@ -60,7 +60,7 @@ from redoubt.reading import Reader
 from redoubt.screens import open_rows, open_screen
 from redoubt.sessions import SessionError
 from redoubt.signing import derive_key
-from redoubt.surface import PackSurface, QueueChoice, Screen, SurfaceError
+from redoubt.surface import PackSurface, QueueChoice, Record, Screen, SurfaceError
 from redoubt.trace import (
     Blocked,
     ErrorEvent,
@@ -91,6 +91,7 @@ class Services:
     memory: MemorySetup = field(default_factory=MemorySetup)
     # The pack's name and its screens. Built each time one is opened, for the same reason.
     screens: Callable[[], tuple[str, Sequence[Screen]]] = lambda: ("", ())
+    tests: Path | None = None  # where `redoubt evals` saves its results
 
 
 def _storable(text: str) -> str:
@@ -388,6 +389,13 @@ def create_app(services: Services) -> Guard:
         if shown is None:
             raise HTTPException(404, "no such question on this screen")
         return strip_controls_value(shown)
+
+    @app.get("/api/agent")
+    def agent(request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        with database() as conn:
+            member = member_of(conn, request)
+            record = Record() if surface.record is None else surface.record.read(conn)
+            return strip_controls_value(agent_json(conn, record, member.id, services.tests))
 
     def queue_of() -> Any:
         if surface.queue is None:

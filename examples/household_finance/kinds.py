@@ -121,6 +121,17 @@ class AddRule(BaseModel):
     priority: int = Field(ge=1, le=1000)
 
 
+class RemoveRule(BaseModel):
+    """Take back a rule. It holds the rule's own text, so that the person sees which one it is and
+    a rule that is not this one any more is never removed."""
+
+    model_config = ConfigDict(extra="forbid")
+    rule: int = Field(ge=1)
+    pattern: str
+    match: MatchKind
+    category: str
+
+
 class Assignment(BaseModel):
     """`was` is the category when this was proposed. If it has changed since, nothing is applied."""
 
@@ -354,7 +365,8 @@ def apply_set_category_totals(
 def apply_add_rule(conn: Connection, context: ApplyContext, payload: AddRule) -> Sequence[Change]:
     row = conn.execute(
         "insert into rule (pattern, match_kind, category_id, priority, proposal_id)"
-        " values (%s, %s, %s, %s, %s) on conflict (pattern, match_kind) do nothing returning id",
+        " values (%s, %s, %s, %s, %s) on conflict (pattern, match_kind)"
+        " where removed_at is null do nothing returning id",
         (
             payload.pattern,
             payload.match,
@@ -366,6 +378,28 @@ def apply_add_rule(conn: Connection, context: ApplyContext, payload: AddRule) ->
     if row is None:
         raise ApplyError(f"there is already a rule for {payload.match} {payload.pattern!r}")
     return [Change("rule", str(row[0]), None, payload.model_dump(mode="json"))]
+
+
+def apply_remove_rule(
+    conn: Connection, context: ApplyContext, payload: RemoveRule
+) -> Sequence[Change]:
+    """Stop using the rule, and drop what it suggests and nobody has decided. What it filed stays:
+    a person approved that."""
+    # As the jobs do, or one that is running could add a suggestion from this rule afterwards.
+    conn.execute("lock table category_suggestion in share row exclusive mode")
+    row = conn.execute(
+        "update rule r set removed_at = now() from category c where r.id = %s"
+        " and r.removed_at is null and c.id = r.category_id"
+        " and (r.pattern, r.match_kind, c.name) = (%s, %s, %s) returning r.id",
+        (payload.rule, payload.pattern, payload.match, payload.category),
+    ).fetchone()
+    if row is None:
+        raise ApplyError("that rule is not in use any more")
+    conn.execute(
+        "delete from category_suggestion where rule_id = %s and status = 'pending'", (payload.rule,)
+    )
+    before = {"pattern": payload.pattern, "match": payload.match, "category": payload.category}
+    return [Change("rule", str(payload.rule), before, {"removed": True})]
 
 
 def apply_set_category(
@@ -439,6 +473,23 @@ def describe_add_rule(conn: Connection, payload: AddRule) -> list[tuple[str, str
         ("Matches today", f"{len(hits)} transactions, {waiting} without a category"),
         *((f"{count} x", store) for store, count in stores.most_common(SHOWN_ON_CARD)),
         *([("And", f"{len(stores) - SHOWN_ON_CARD} more")] if len(stores) > SHOWN_ON_CARD else []),
+    ]
+
+
+def describe_remove_rule(conn: Connection, payload: RemoveRule) -> list[tuple[str, str]]:
+    row = conn.execute(
+        "select count(*) filter (where s.status = 'pending'),"
+        " count(*) filter (where s.status = 'approved')"
+        " from rule r left join category_suggestion s on s.rule_id = r.id"
+        " where r.id = %s and r.removed_at is null group by r.id",
+        (payload.rule,),
+    ).fetchone()
+    if row is None:
+        return [("Effect", "none: that rule is not in use any more")]
+    return [
+        ("Effect", "it suggests nothing from now on"),
+        ("Waiting suggestions dropped", str(row[0])),
+        ("Already filed by it", f"{_count(int(row[1]), 'transaction')}, which keep their category"),
     ]
 
 
@@ -570,6 +621,9 @@ KINDS: dict[str, ProposalKind[Any]] = {
             describe_set_category_totals,
         ),
         ProposalKind("add_rule", AddRule, "household", apply_add_rule, describe_add_rule),
+        ProposalKind(
+            "remove_rule", RemoveRule, "household", apply_remove_rule, describe_remove_rule
+        ),
         ProposalKind(
             "set_category", SetCategory, "household", apply_set_category, describe_set_category
         ),

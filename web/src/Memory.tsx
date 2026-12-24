@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { get, post, type Outcome } from "./api";
 import { Heading, Message, useAction, when } from "./shared";
 
-type Note = {
+export type Note = {
   id: string;
   type: string;
   text: string;
@@ -11,19 +11,19 @@ type Note = {
   created_at: string;
   expires_at: string | null;
 };
-type Type = { name: string; shareable: boolean; retention_days: number | null };
+export type NoteType = { name: string; shareable: boolean; retention_days: number | null };
 
 /** What this member's agents may remember. Only this member ever sees it. */
 export function Memory({ onChanged }: { onChanged: () => void }) {
   const [notes, setNotes] = useState<Note[] | null>(null);
-  const [types, setTypes] = useState<Type[]>([]);
+  const [types, setTypes] = useState<NoteType[]>([]);
   const [type, setType] = useState("");
   const [text, setText] = useState("");
   const [everyAgent, setEveryAgent] = useState(true);
   const { busy, note, act } = useAction();
 
   const load = useCallback(async () => {
-    const now = await get<{ entries: Note[]; types: Type[] }>("/api/memory");
+    const now = await get<{ entries: Note[]; types: NoteType[] }>("/api/memory");
     setNotes(now.entries);
     setTypes(now.types);
   }, []);
@@ -43,7 +43,6 @@ export function Memory({ onChanged }: { onChanged: () => void }) {
     });
 
   const chosen = types.find((t) => t.name === type) ?? types[0];
-  const canShare = (name: string) => types.some((t) => t.name === name && t.shareable);
   return (
     <section className="band">
       <Heading about="memory">What your agents remember ({notes?.length ?? "…"})</Heading>
@@ -93,45 +92,61 @@ export function Memory({ onChanged }: { onChanged: () => void }) {
           </button>
         </form>
         <div>
-          {notes?.length === 0 && <p>Nothing is remembered.</p>}
-          {notes?.map((n) => (
-            <article key={n.id} className="card">
-              <h3>{n.text}</h3>
-              <p>
-                {n.type} · {n.agent === null ? "all your agents" : `only ${n.agent}`} ·{" "}
-                {n.expires_at === null ? "kept until you delete it" : `kept until ${when(n.expires_at)}`}
-              </p>
-              {n.status === "pending" && <p>An agent suggested this. Approve or reject it in Review.</p>}
-              <div className="row">
-                <button
-                  disabled={busy}
-                  onClick={() =>
-                    void change(async () => {
-                      await post(`/api/memory/${n.id}/delete`);
-                      return "Erased.";
-                    })
-                  }
-                >
-                  Erase
-                </button>
-                {n.status === "live" && canShare(n.type) && (
-                  <button
-                    disabled={busy}
-                    onClick={() =>
-                      void change(async () => {
-                        await post(`/api/memory/${n.id}/${n.agent === null ? "unshare" : "share"}`);
-                        return n.agent === null ? "One agent may use it now." : "All your agents may use it now.";
-                      })
-                    }
-                  >
-                    {n.agent === null ? "Keep it for one agent" : "Let all my agents use it"}
-                  </button>
-                )}
-              </div>
-            </article>
-          ))}
+          {notes && <Notes notes={notes} types={types} busy={busy} change={change} />}
         </div>
       </div>
     </section>
   );
+}
+
+/** Each note, with a way to erase it. Used here and by the Agent screen. */
+export function Notes({
+  notes,
+  types,
+  busy,
+  change,
+}: {
+  notes: Note[];
+  types: NoteType[];
+  busy: boolean;
+  change: (work: () => Promise<string>) => void;
+}) {
+  const canShare = (name: string) => types.some((t) => t.name === name && t.shareable);
+  if (notes.length === 0) return <p>Nothing is remembered.</p>;
+  return notes.map((n) => (
+    <article key={n.id} className="card">
+      <h3>{n.text}</h3>
+      <p>
+        {n.type} · {n.agent === null ? "all your agents" : `only ${n.agent}`} ·{" "}
+        {n.expires_at === null ? "kept until you delete it" : `kept until ${when(n.expires_at)}`}
+      </p>
+      {n.status === "pending" && <p>An agent suggested this. Approve or reject it in Review.</p>}
+      <div className="row">
+        <button
+          disabled={busy}
+          onClick={() =>
+            change(async () => {
+              await post(`/api/memory/${n.id}/delete`);
+              return "Erased.";
+            })
+          }
+        >
+          Erase
+        </button>
+        {n.status === "live" && canShare(n.type) && (
+          <button
+            disabled={busy}
+            onClick={() =>
+              change(async () => {
+                await post(`/api/memory/${n.id}/${n.agent === null ? "unshare" : "share"}`);
+                return n.agent === null ? "One agent may use it now." : "All your agents may use it now.";
+              })
+            }
+          >
+            {n.agent === null ? "Keep it for one agent" : "Let all my agents use it"}
+          </button>
+        )}
+      </div>
+    </article>
+  ));
 }

@@ -343,7 +343,8 @@ def _letters(text: str) -> int:
 def _rules(conn: Connection) -> list[Rule]:
     """In the order they are tried."""
     rows = conn.execute(
-        "select id, pattern, match_kind, category_id from rule order by priority, id"
+        "select id, pattern, match_kind, category_id from rule where removed_at is null"
+        " order by priority, id"
     ).fetchall()
     return [Rule(*row) for row in rows]
 
