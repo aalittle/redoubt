@@ -11,6 +11,7 @@ from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 
 from household_finance.flags import Flags
 from household_finance.kinds import INCOME
+from household_finance.left_out import LEAVE_OUT, question, tile
 from household_finance.pace import FOR_FINISH, Pace, pace
 from household_finance.reading import FinanceReader, FinanceReading, months_back
 from redoubt.reading import Reading, ReadingField
@@ -107,12 +108,13 @@ class HomeScreen:
             self._by_day(by_month),
             self._question(THIS_MONTH, f"Spending in {self._now()}, by category", this_month),
             self._unfiled(),
+            question(),
             *self.flags.questions(),
         ]
 
     def _question(self, name: str, label: str, reading: FinanceReading) -> Question:
         stated = self.reader.stated(reading)
-        return Question(name, label, stated, self.reader.rows_sql(reading))
+        return Question(name, label, stated, self.reader.rows_sql(reading), LEAVE_OUT)
 
     def _by_day(self, by_month: FinanceReading) -> Question:
         """The same rows as the months are made of, added up by date. So a month's last day always
@@ -130,7 +132,7 @@ class HomeScreen:
             for field in stated.fields
         )
         reading = Reading(fields, sql, stated.missing)
-        return Question(BY_DAY, "Spending on each day", reading, rows)
+        return Question(BY_DAY, "Spending on each day", reading, rows, LEAVE_OUT)
 
     def _unfiled(self) -> Question:
         """This month's purchases with no category, by what is suggested for them. Its reading is
@@ -146,11 +148,12 @@ class HomeScreen:
         )
         total = f"SELECT suggested_category, SUM(spend) AS total {where} GROUP BY 1 ORDER BY 1"
         rows = (
-            f"SELECT posted_on, description, suggested_category, account, spend AS amount {where}"
+            "SELECT posted_on, description, suggested_category, account, id, spend AS amount"
+            f" {where}"
             " ORDER BY posted_on DESC, description, amount"
         )
         label = f"Purchases in {self._now()} with no category yet"
-        return Question(UNFILED, label, Reading(fields, total), rows)
+        return Question(UNFILED, label, Reading(fields, total), rows, LEAVE_OUT)
 
     def run(self, sql: str) -> ToolResult:
         # The runner for rows, because a year of days is more rows than the reader's gives. It is
@@ -176,7 +179,8 @@ class HomeScreen:
         else:
             headline, summary = self._months(by_month, blocks)
             flagged = self.flags.block(answers)
-            blocks += [] if flagged is None else [flagged]
+            aside = tile(answers)
+            blocks += [block for block in (aside, flagged) if block is not None]
             checked = [self.flags.limit(flagged)]
             summary = self._pace(by_month, totals(answers[BY_DAY]), blocks) or summary
         unfiled = totals(answers[UNFILED])
@@ -188,7 +192,7 @@ class HomeScreen:
         self, by_month: Mapping[str | None, Decimal], blocks: list[Block]
     ) -> tuple[str, str]:
         now, spent = f"{self.today:%B}", by_month.get(self.months[-1], Decimal(0))
-        as_of = f"As of {self.today:%B} {self.today.day}"
+        as_of = f"As of {self.today:%B} {self.today.day}{self._aside(self.months[-1:])}"
         blocks.append(Figure(f"{now} so far", money(spent), BY_MONTH, as_of))
         full = self._full(by_month)
         usual: Decimal | None = None
@@ -196,11 +200,13 @@ class HomeScreen:
             # A month with no rows between two others is a month with no spending.
             usual = sum((by_month.get(m, Decimal(0)) for m in full), Decimal(0)) / len(full)
             span = f"{month_name(full[0])} to {month_name(full[-1])}"
-            blocks.append(Figure("A usual month", money(usual), BY_MONTH, f"The average, {span}"))
+            average = f"The average, {span}{self._aside(full)}"
+            blocks.append(Figure("A usual month", money(usual), BY_MONTH, average))
             last = by_month.get(full[-1], Decimal(0))
             gap = last - usual
             side = "over" if gap > 0 else "under"
             note = "The same as usual" if gap == 0 else f"{money(abs(gap))} {side} a usual month"
+            note += self._aside(full[-1:])
             blocks.append(Figure(month_name(full[-1]), money(last), BY_MONTH, note))
         headline = f"You've spent {money(spent)} so far in {now}"
         if usual is None:
@@ -209,6 +215,12 @@ class HomeScreen:
             f"A usual month comes to {money(usual)}. {now} isn't over, so the two can't be"
             " compared yet."
         )
+
+    def _aside(self, months: list[str], excluded: list[str] | None = None) -> str:
+        """What a person left out of these months, to put after what a figure says."""
+        without = self.uneven if excluded is None else excluded
+        said = self.reader.left_out(FinanceReading(months=months, excluded_categories=without))
+        return f". Without {said}" if said else ""
 
     def _full(self, by_month: Mapping[str | None, Decimal]) -> list[str]:
         started = min(month for month in by_month if month is not None)
@@ -312,7 +324,8 @@ class HomeScreen:
         ordered = sorted(parts.items(), key=lambda item: (-item[1], item[0] or ""))
         rows = [self._row(name, amount, unfiled) for name, amount in ordered]
         total = sum(found.values(), Decimal(0))
-        blocks.append(Listing(label, rows, THIS_MONTH, f"{money(total)} in all"))
+        in_all = f"{money(total)} in all{self._aside(self.months[-1:], [])}"
+        blocks.append(Listing(label, rows, THIS_MONTH, in_all))
         note = "Some purchases from other months have no category yet."
         if None in found:
             still_open = money(found[None])

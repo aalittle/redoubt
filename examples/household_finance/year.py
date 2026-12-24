@@ -19,6 +19,7 @@ from household_finance.home import (
     totals,
 )
 from household_finance.kinds import INCOME
+from household_finance.left_out import LEAVE_OUT
 from household_finance.reading import FinanceReader, FinanceReading, months_back
 from household_finance.trend import LEAST, Change, change, compared
 from redoubt.reading import Reading, ReadingField
@@ -73,7 +74,8 @@ class YearScreen:
         return [*asked, self._unfiled()]
 
     def _question(self, name: str, label: str, reading: FinanceReading) -> Question:
-        return Question(name, label, self.reader.stated(reading), self.reader.rows_sql(reading))
+        rows = self.reader.rows_sql(reading)
+        return Question(name, label, self.reader.stated(reading), rows, LEAVE_OUT)
 
     def _unfiled(self) -> Question:
         """Purchases with no category, by month and by what is suggested for them. Written here, as
@@ -94,11 +96,12 @@ class YearScreen:
             " GROUP BY 1, 2 ORDER BY 1, 2"
         )
         rows = (
-            f"SELECT posted_on, description, suggested_category, account, spend AS amount {where}"
+            "SELECT posted_on, description, suggested_category, account, id, spend AS amount"
+            f" {where}"
             " ORDER BY posted_on DESC, description, amount"
         )
         label = "Purchases with no category yet"
-        return Question(UNFILED, label, Reading(fields, total), rows)
+        return Question(UNFILED, label, Reading(fields, total), rows, LEAVE_OUT)
 
     def run(self, sql: str) -> ToolResult:
         return self.reader.run(sql)
@@ -126,6 +129,9 @@ class YearScreen:
             span = f"{month_name(full[0])} to {month_name(full[-1])}"
             many = f"{len(full)} full month{'s' if len(full) > 1 else ''}"
             headline = f"You spent {money(spent)} in the last {many}"
+            counted = FinanceReading(months=full, excluded_categories=self.uneven)
+            if aside := self.reader.left_out(counted):
+                span = f"{span}. Without {aside}"
             blocks.append(Figure(f"The last {many}", money(spent), BY_MONTH, span))
         note = f"{month_name(shown[-1])} is not over yet"
         if halves and (said := _said(change(_values(by_month, halves)), halves)):
@@ -183,6 +189,8 @@ class YearScreen:
             )
         if out := self.reader.vocab.left_out:
             limits.append(f"Left out of everything, because you chose to: {', '.join(out)}.")
+        if aside := self.reader.left_out(FinanceReading(months=self.months[1:])):
+            limits.append(f"No month and no line counts {aside}. Home lists them.")
         limits.append(
             "A change is named only when it is far bigger than the usual ups and downs. Smaller"
             " real ones are missed, and it doesn't say why anything changed."

@@ -10,7 +10,8 @@ from household_finance.demo import load_demo
 from household_finance.flags import EXPECTED, MONTHLY, TWICE
 from household_finance.generator.household import DEFAULT_SEED, build_clean
 from household_finance.home import BY_DAY, BY_MONTH, THIS_MONTH, UNFILED, HomeScreen, marks
-from household_finance.reading import FinanceReader, Vocabulary
+from household_finance.left_out import LEFT_OUT
+from household_finance.reading import FinanceReader, SetAside, Vocabulary
 from household_finance.spend import build_pack
 
 from redoubt.ask import Caller
@@ -28,8 +29,12 @@ def unused(_: str) -> ToolResult:
     raise AssertionError("this test runs no SQL")
 
 
-def home(categories: tuple[str, ...] = ("Groceries", "Income", "Travel")) -> HomeScreen:
-    vocab = Vocabulary.from_names(["LOBLAWS"], list(categories), ["Visa"], ["Card payments"])
+def home(
+    categories: tuple[str, ...] = ("Groceries", "Income", "Travel"),
+    set_aside: tuple[SetAside, ...] = (),
+) -> HomeScreen:
+    names = (["LOBLAWS"], list(categories), ["Visa"], ["Card payments"])
+    vocab = Vocabulary.from_names(*names, set_aside)
     return HomeScreen(FinanceReader(vocab, TODAY, unused), TODAY, unused)
 
 
@@ -51,7 +56,7 @@ NONE_LEFT = rows()  # no purchase is without a category
 NO_DAYS = rows()  # the days are not what most of these are about
 
 
-NO_FLAGS = {TWICE: rows(), MONTHLY: rows(), EXPECTED: rows()}
+NO_FLAGS = {TWICE: rows(), MONTHLY: rows(), EXPECTED: rows(), LEFT_OUT: rows(("0", "0"))}
 
 
 def drawn(
@@ -173,6 +178,34 @@ def test_no_answer_is_never_shown_as_a_number() -> None:
     assert view.headline == "Can't tell how December is going"
     assert figures(view) == {"Where it went in December": ("Can't tell", "")}
     assert "$" not in view.headline + view.summary
+
+
+def test_each_total_says_what_was_left_out_of_it() -> None:
+    def gone(month: str, category: str | None, amount: str) -> SetAside:
+        return SetAside(month, "LOBLAWS", category, "Visa", "posted", Decimal(amount))
+
+    screen = home(
+        set_aside=(
+            gone("2026-12", "Groceries", "-500"),
+            gone("2026-12", "Travel", "-70"),
+            gone("2026-10", None, "-30"),
+        )
+    )
+    answers = {BY_MONTH: MONTHS, BY_DAY: NO_DAYS, THIS_MONTH: CATEGORIES, UNFILED: NONE_LEFT}
+    view = screen.draw({**answers, **NO_FLAGS, LEFT_OUT: rows(("3", "600.00"))})
+    said = {label: note.partition("Without ")[2] for label, (_, note) in figures(view).items()}
+    assert said == {
+        # Travel is in no monthly figure, so this one didn't lose it.
+        "December so far": "1 purchase you left out, $500.00 in all",
+        "A usual month": "1 purchase you left out, $30.00 in all",
+        "November 2026": "",
+        "Left out by you": "",
+    }
+    assert figures(view)["Left out by you"][0] == "$600.00"
+    (parts,) = [b for b in view.blocks if isinstance(b, Listing)]
+    assert parts.note.endswith("Without 2 purchases you left out, $570.00 in all")
+    unknown = screen.draw({**answers, **NO_FLAGS, LEFT_OUT: None})
+    assert figures(unknown)["Left out by you"][0] == "Can't tell"
 
 
 def test_an_empty_household_is_told_what_to_do() -> None:

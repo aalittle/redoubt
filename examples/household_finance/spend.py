@@ -5,9 +5,11 @@ docs/spikes/r7b.md), with today's date and the category and account names filled
 database rather than written in. Change them and the published accuracy no longer applies.
 """
 
+import json
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import date
+from decimal import Decimal
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -15,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from household_finance.home import HomeScreen
 from household_finance.kinds import KINDS, MEMORY_TYPES
 from household_finance.model_categories import categorizer
-from household_finance.reading import FinanceReader, Vocabulary
+from household_finance.reading import FinanceReader, SetAside, Vocabulary
 from household_finance.screens import SURFACE
 from household_finance.year import YearScreen
 from redoubt.agents import AgentSpec, PackSpec, RoutingPolicy
@@ -113,6 +115,18 @@ def _names(settings: DbSettings, sql: str) -> list[str]:
     raise QueryError(f"name list cut short: {sql}")
 
 
+# One column, because `_names` reads one. Few rows are ever left out.
+SET_ASIDE = (
+    "select json_build_array(month, description, category, account, status, amount::text)::text"
+    " from ask.transactions where left_out order by posted_on, id"
+)
+
+
+def _set_aside(text: str) -> SetAside:
+    month, description, category, account, status, amount = json.loads(text)
+    return SetAside(month, description, category, account, status, Decimal(amount))
+
+
 def describe_tool(categories: Sequence[str], accounts: Sequence[str]) -> str:
     """The tool description, with the names the model must spell exactly. Empty lists are left
     out rather than shown empty, which would tell the model no categories exist."""
@@ -206,6 +220,7 @@ def build_pack(
     accounts: list[str] = []
     descriptions: list[str] = []
     left_out: list[str] | None = None  # unknown until read: an answer must not hide it
+    set_aside: list[SetAside] | None = None  # the same
     unavailable: str | None = None
     try:  # one failure skips the rest: each lookup would wait for the database again
         categories = _names(settings, "select name from ask.categories order by name")
@@ -218,6 +233,7 @@ def build_pack(
         left_out = _names(
             settings, "select name from ask.categories where not in_totals order by 1"
         )
+        set_aside = [_set_aside(text) for text in _names(settings, SET_ASIDE)]
     except QueryUnavailable as error:  # its message is one of our own
         unavailable = f"{NO_NAMES}: {error}. {CHECK_IT}"
     except QueryTimedOut:
@@ -228,7 +244,7 @@ def build_pack(
     def run_sql(sql: str) -> QueryResult:
         return run_generated_sql(ReadLogin(settings, READ_ROLE), READ_ROLE, sql)
 
-    vocab = Vocabulary.from_names(descriptions, categories, accounts, left_out)
+    vocab = Vocabulary.from_names(descriptions, categories, accounts, left_out, set_aside)
     reader = FinanceReader(vocab, today(), make_reading_runner(run_sql), unavailable)
     rows = make_rows_runner(run_sql)
     screens = (HomeScreen(reader, today(), rows), YearScreen(reader, today(), rows))

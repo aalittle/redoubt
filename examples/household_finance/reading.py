@@ -161,6 +161,19 @@ COMMON_WORDS = frozenset(
 
 
 @dataclass(frozen=True)
+class SetAside:
+    """One row a person left out of every total. Read with the names, so that an answer can say
+    which of them it would have counted."""
+
+    month: str
+    description: str
+    category: str | None
+    account: str
+    status: str
+    amount: Decimal  # as the bank has it: money out is negative
+
+
+@dataclass(frozen=True)
 class Vocabulary:
     """Names from the database, and the pack's words for them."""
 
@@ -169,6 +182,7 @@ class Vocabulary:
     accounts: tuple[str, ...]
     left_out: tuple[str, ...] | None = ()  # categories left out of totals; None if unknown
     similar: Mapping[str, tuple[str, ...]] = field(default_factory=dict[str, tuple[str, ...]])
+    set_aside: tuple[SetAside, ...] | None = ()  # single rows left out of totals; None if unknown
 
     @classmethod
     def from_names(
@@ -177,6 +191,7 @@ class Vocabulary:
         categories: list[str],
         accounts: list[str],
         left_out: Sequence[str] | None = (),
+        set_aside: Sequence[SetAside] | None = (),
     ) -> "Vocabulary":
         stores = group_stores(descriptions)
         return cls(
@@ -185,6 +200,7 @@ class Vocabulary:
             categories=tuple(sorted(categories)),
             accounts=tuple(sorted(accounts)),
             left_out=None if left_out is None else tuple(sorted(left_out)),
+            set_aside=None if set_aside is None else tuple(set_aside),
         )
 
     def written(self, store: str) -> list[str]:
@@ -1114,9 +1130,9 @@ def build_sql(reading: FinanceReading, vocab: Vocabulary) -> tuple[str | None, l
         missing.append("income has no spending category; clear categories")
     if measure == "income" and "Income" in reading.excluded_categories:
         missing.append("income can't leave out the Income category")
-    if measure != "income" and vocab.left_out is None:
+    if measure != "income" and (vocab.left_out is None or vocab.set_aside is None):
         missing.append(
-            "could not read which categories are left out of totals; is the database up, and has"
+            "could not read what is left out of totals; is the database up, and has"
             " `redoubt db setup` been run since the last update?"
         )
     if missing:
@@ -1192,7 +1208,7 @@ def _counted(reading: FinanceReading, vocab: Vocabulary) -> tuple[str, list[str]
     named = [name for name in reading.categories if name in (vocab.left_out or ())]
     spend = size = "spend"
     if named:
-        its_own = f"(CASE WHEN {_in('category', named)} AND NOT is_transfer THEN"
+        its_own = f"(CASE WHEN {_in('category', named)} AND NOT is_transfer AND NOT left_out THEN"
         spend, size = f"{its_own} -amount ELSE spend END)", f"{its_own} abs(amount) ELSE spend END)"
 
     # rows: which rows a total covers. items: which rows count as one purchase, refund or payment
@@ -1228,7 +1244,7 @@ def build_rows_sql(reading: FinanceReading, vocab: Vocabulary) -> str | None:
     one_by_one = ("count", "average_item", "largest_item", "smallest_item")
     conditions = items if reading.kind in one_by_one else [*rows, f"{value} <> 0"]
     return (
-        f"SELECT posted_on, description, category, account, {value} AS amount"
+        f"SELECT posted_on, description, category, account, id, {value} AS amount"
         f" FROM ask.transactions WHERE {' AND '.join(conditions)}"
         " ORDER BY posted_on DESC, description, amount"
     )
@@ -1255,8 +1271,48 @@ def _store_names(stores: list[str], empty: str, vocab: Vocabulary) -> str:
     return ", ".join(parts) or empty
 
 
+def set_aside(reading: FinanceReading, vocab: Vocabulary) -> list[SetAside]:
+    """The rows a person left out that this reading would have counted: the conditions of
+    `_counted`, on the few rows there are."""
+    if reading.measure == "income":
+        return []
+    stores = {written: store for store, group in vocab.merchants.items() for written in group}
+    never = {"Income", *(vocab.left_out or ())} - set(reading.categories)
+
+    def counts(row: SetAside) -> bool:
+        store = stores.get(row.description, "")
+        return (
+            row.category not in never
+            and (not reading.categories or row.category in reading.categories)
+            and (not reading.merchants or store in reading.merchants)
+            and (not reading.accounts or row.account in reading.accounts)
+            and (not reading.months or row.month in reading.months)
+            and (not reading.status or row.status == reading.status)
+            and row.category not in reading.excluded_categories
+            and store not in reading.excluded_merchants
+            and (reading.measure == "spend" or row.amount > 0)
+            and (reading.min_amount is None or abs(row.amount) > reading.min_amount)
+        )
+
+    return [row for row in vocab.set_aside or () if counts(row)]
+
+
+def set_aside_text(rows: Sequence[SetAside]) -> str:
+    """Such as `2 purchases you left out, $1,200.00 in all`. Empty if there are none."""
+    if not rows:
+        return ""
+    many = f"{len(rows)} purchase{'' if len(rows) == 1 else 's'} you left out"
+    return f"{many}, ${abs(sum((row.amount for row in rows), Decimal(0))):,.2f} in all"
+
+
 def _measure_text(reading: FinanceReading, vocab: Vocabulary) -> str:
-    """The measure, and which categories left out of totals this answer leaves out or counts."""
+    """The measure, and what is left out of totals that this answer leaves out or counts."""
+    text = _with_categories(reading, vocab)
+    aside = set_aside_text(set_aside(reading, vocab))
+    return f"{text}; not counted: {aside}" if aside else text
+
+
+def _with_categories(reading: FinanceReading, vocab: Vocabulary) -> str:
     text = MEASURE_HELP.get(reading.measure, reading.measure)
     if reading.measure == "income" or not vocab.left_out:
         return text
@@ -1347,6 +1403,10 @@ class FinanceReader:
 
     def rows_sql(self, reading: FinanceReading) -> str | None:
         return None if self.unavailable is not None else build_rows_sql(reading, self.vocab)
+
+    def left_out(self, reading: FinanceReading) -> str:
+        """What a person left out of what this reading counts, in words, or nothing."""
+        return set_aside_text(set_aside(reading, self.vocab))
 
     def read(self, question: str, corrections: Mapping[str, str]) -> Reading:
         # Without the names, "found no category, merchant or account" would blame the question.
