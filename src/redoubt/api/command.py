@@ -106,7 +106,7 @@ def run(args: argparse.Namespace) -> int:
             return "", ()
         return spec.name, spec.surface.screens
 
-    def pack() -> PackSpec:
+    def asked_for() -> PackSpec:
         spec = shown()
         if spec is None:
             raise RegistryError("no pack offers screens")
@@ -130,7 +130,7 @@ def run(args: argparse.Namespace) -> int:
             screens=screens,
             tests=RESULTS_DIR,
             local=OneThread(MlxProvider()),
-            pack=pack,
+            pack=asked_for,
         )
     )
     _erase_every_hour(settings)

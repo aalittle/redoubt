@@ -6,15 +6,15 @@ that loaded it, so the local model is loaded and asked on this one, however many
 
 from concurrent.futures import ThreadPoolExecutor
 
-from redoubt.providers.base import ChatRequest, ChatResponse, ModelProvider
+from redoubt.providers.base import ChatRequest, ChatResponse, ModelProvider, Route
 
 
 class OneThread:
     """The same provider, one call at a time. What it raises, the caller gets."""
 
     def __init__(self, provider: ModelProvider) -> None:
-        self.name = provider.name
-        self.route = provider.route
+        self.name: str = provider.name
+        self.route: Route = provider.route
         self._provider = provider
         self._thread = ThreadPoolExecutor(max_workers=1, thread_name_prefix="model")
 
