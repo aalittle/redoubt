@@ -79,10 +79,7 @@ class YearScreen:
         """Purchases with no category, by month and by what is suggested for them. Written here, as
         on Home, because a typed question can't ask it."""
         months = ", ".join(f"'{month}'" for month in self.months)
-        where = (
-            "FROM ask.transactions WHERE category IS NULL AND spend > 0"
-            f" AND month IN ({months})"
-        )
+        where = f"FROM ask.transactions WHERE category IS NULL AND spend > 0 AND month IN ({months})"
         fields = (
             ReadingField("measure", "purchases with no category yet", "fixed"),
             ReadingField("group_by", "month, and the category suggested for them, if any", "fixed"),
