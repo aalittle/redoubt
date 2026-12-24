@@ -27,6 +27,7 @@ from redoubt.approvals import (
     ApplyContext,
     ApplyError,
     Change,
+    Kinds,
     Outcome,
     ProposalError,
     ProposalKind,
@@ -34,6 +35,7 @@ from redoubt.approvals import (
     create_proposal,
     list_pending,
     reject,
+    together,
 )
 from redoubt.ask import show_trace
 from redoubt.cli import main
@@ -338,6 +340,85 @@ def test_an_undeclared_kind_cannot_be_proposed(world: World) -> None:
         )
     assert world.value("select count(*) from proposal") == 0
     assert '"type":"blocked"' in (world.traces / "t.jsonl").read_text()
+
+
+def both(world: World, *names: str) -> tuple[dict[str, ProposalKind[Any]], dict[str, Any]]:
+    """A kind that renames the account twice, and a payload for it."""
+    second = replace(SET_NAME, name="set_name_again")
+    kinds = {"both": together("both", (SET_NAME, second))}
+    account = str(world.account)
+    parts = [
+        {"kind": kind, "payload": {"account_id": account, "name": name}}
+        for kind, name in zip(("set_name", "set_name_again"), names, strict=True)
+    ]
+    return kinds, {"parts": parts}
+
+
+def store(world: World, kinds: Kinds, payload: dict[str, Any], rows: int | None) -> UUID:
+    with TraceWriter(world.traces / f"{uuid4()}.jsonl", uuid4()) as trace:
+        return create_proposal(
+            world.conn,
+            kinds,
+            trace,
+            kind="both",
+            payload=payload,
+            reason="r",
+            proposed_by=world.owner,
+            source="test",
+            affected_rows=rows,
+        )
+
+
+def test_two_changes_in_one_proposal_are_applied_in_order_and_both_logged(world: World) -> None:
+    kinds, payload = both(world, "First", "Second")
+    proposal = store(world, kinds, payload, 2)
+    (card,) = list_pending(world.conn, kinds, world.owner)
+    assert card.summary[0] == ("Change 1 of 2", "set name")
+    assert [value for name, value in card.summary if name == "name"] == ["First", "Second"]
+    outcome = approve(world.conn, kinds, proposal, world.owner, world.traces)
+    assert (outcome.status, outcome.changes) == ("done", 2)
+    assert world.value("select name from account where id = %s", world.account) == "Second"
+    logged = world.conn.execute(
+        "select before ->> 'name', after ->> 'name' from write_log where proposal_id = %s"
+        " order by id",
+        (proposal,),
+    ).fetchall()
+    assert logged == [("Old", "First"), ("First", "Second")]
+
+
+def test_if_one_of_two_changes_fails_neither_is_made(world: World) -> None:
+    def refuses(conn: Conn, context: ApplyContext, payload: SetName) -> Sequence[Change]:
+        raise ApplyError("not this one")
+
+    _, payload = both(world, "First", "Second")
+    second = replace(SET_NAME, name="set_name_again", apply=refuses)
+    kinds = {"both": together("both", (SET_NAME, second))}
+    proposal = store(world, kinds, payload, 2)
+    outcome = approve(world.conn, kinds, proposal, world.owner, world.traces)
+    assert outcome.status == "failed" and "not this one" in outcome.message
+    assert world.value("select name from account where id = %s", world.account) == "Old"
+    assert world.value("select count(*) from write_log") == 0
+
+
+def test_each_part_is_held_to_its_own_kind(world: World) -> None:
+    kinds, payload = both(world, "First", "Second")
+    one, two = payload["parts"]
+    for wrong in (
+        [one],
+        [two, one],
+        [one, one],
+        [one, {**two, "kind": "own_note"}],
+        [one, {**two, "payload": {**two["payload"], "extra": 1}}],
+        [one, {**two, "payload": {}}],
+    ):
+        with pytest.raises(ProposalError, match="not a valid both"):
+            store(world, kinds, {"parts": wrong}, 2)
+
+
+def test_a_members_own_change_can_not_be_put_together_with_others() -> None:
+    for kinds in ((SET_NAME, OWN_NOTE), (SET_NAME,)):
+        with pytest.raises(ValueError, match="two or more kinds of household change"):
+            together("both", kinds)
 
 
 def test_a_kind_must_forbid_unknown_fields_and_name_a_real_scope() -> None:

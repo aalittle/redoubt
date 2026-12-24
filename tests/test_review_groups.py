@@ -86,6 +86,26 @@ def test_the_line_under_a_name_holds_for_every_row() -> None:
     assert "differ" in mixed["about"] and "1.00" not in mixed["about"]
 
 
+def test_what_was_shown_for_next_time_goes_with_the_choice() -> None:
+    script = (
+        "const page = await import(process.argv[1]);"
+        "const [items, choice, also] = JSON.parse(process.argv[2]);"
+        "console.log(JSON.stringify(page.toSend(items, choice, also)));"
+    )
+
+    def sent(choice: str, also: object) -> tuple[str, object]:
+        given = json.dumps([[item("1", **RULE)], choice, also])
+        command = [str(NODE), "--input-type=module", "-e", script, SOURCE.as_uri(), given]
+        done = subprocess.run(command, capture_output=True, text=True, check=True)
+        send = json.loads(done.stdout)
+        return send["path"], send.get("values")
+
+    assert sent("Pets", {"rule": "x"}) == ("/api/queue/decide-next", {"rule": "x"})
+    assert sent("Pets", "no") == ("/api/queue/decide", None)  # unticked: the rows and nothing else
+    assert sent("Pets", None) == ("/api/queue/correct", None)  # nothing could be shown
+    assert sent("Food", {"rule": "x"}) == ("/api/queue/decide", None)  # it was suggested already
+
+
 def test_only_ticked_rows_are_sent() -> None:
     items = [item("1", **RULE), item("2", **RULE), item("3"), item("4", "OTHER", **RULE)]
     shop = page(items, ["2"], "Pets")[0]
@@ -124,7 +144,7 @@ def test_the_page_uses_this_code_and_shows_every_rows_text() -> None:
     assert "const items = ticked(group, off);" in row
     assert 'useState(agreed(group.items) ?? "")' in row
     assert "checked={!off.has(item.id)}" in row and "tick(item.id, e.target.checked)" in row
-    assert "onSave(items, choice)" in row and "onReject(suggested)" in row
+    assert "onSave(items, choice, also)" in row and "onReject(suggested)" in row
     assert re.search(r"group\.items\.map\(\(item\) => \(.*\{item\.label\}", row, re.DOTALL)
 
 
@@ -147,5 +167,5 @@ def test_the_groups_to_settle_first_keep_the_packs_order() -> None:
 def test_a_decision_is_made_the_same_way_on_every_screen() -> None:
     for name in ("Review.tsx", "Figures.tsx"):
         source = (SOURCE.parent / name).read_text()
-        assert "<GroupRow" in source and "save(items, choice, pack.wording.item)" in source
+        assert "<GroupRow" in source and "save(items, choice, pack.wording.item, also)" in source
         assert "/api/queue/decide" not in source and "/api/queue/correct" not in source

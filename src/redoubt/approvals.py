@@ -13,14 +13,14 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal, get_args
+from typing import Any, Literal, Self, get_args
 from uuid import UUID, uuid4
 
 import psycopg
 from psycopg.pq import TransactionStatus
 from psycopg.rows import TupleRow
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
 from redoubt.capabilities import check
 from redoubt.injection import content_hash, strip_controls, strip_controls_value
@@ -146,6 +146,71 @@ class ProposalKind[PayloadT: BaseModel]:
 
 
 Kinds = Mapping[str, ProposalKind[Any]]
+
+
+class Part(BaseModel):
+    """One of the changes in a proposal that holds several."""
+
+    model_config = ConfigDict(extra="forbid")
+    kind: str
+    payload: dict[str, Any]
+
+
+def together(name: str, kinds: Sequence[ProposalKind[Any]]) -> ProposalKind[Any]:
+    """A kind whose proposal holds one change of each of these, in this order. One approval applies
+    them all, in one transaction, or none.
+
+    Each part is checked, applied and described by its own kind, so nothing can be done this way
+    that its own kind would refuse. Only for the household's data: a member's own is set aside by
+    `prepare`, for one proposal at a time.
+    """
+    if len(kinds) < 2 or any(kind.scope != "household" or kind.prepare for kind in kinds):
+        raise ValueError(f"proposal kind {name}: it needs two or more kinds of household change")
+    order = [kind.name for kind in kinds]
+
+    class Together(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        parts: list[Part]
+
+        @model_validator(mode="after")
+        def each_is_valid(self) -> Self:
+            if [part.kind for part in self.parts] != order:
+                raise ValueError(f"the changes must be {', '.join(order)}, in that order")
+            for kind, part in zip(kinds, self.parts, strict=True):
+                # As its own kind would store it. The card shows this, and it is what is applied.
+                part.payload = kind.payload_model.model_validate(part.payload).model_dump(
+                    mode="json"
+                )
+            return self
+
+    def valid(payload: Together) -> list[tuple[ProposalKind[Any], Any]]:
+        return [
+            (kind, kind.payload_model.model_validate(part.payload))
+            for kind, part in zip(kinds, payload.parts, strict=True)
+        ]
+
+    def apply(conn: Connection, context: ApplyContext, payload: Together) -> Sequence[Change]:
+        changes: list[Change] = []
+        for kind, part in valid(payload):
+            made = kind.apply(conn, context, part)
+            if not made:  # as for a proposal of its own: a write must not be left out of the log
+                raise ApplyError(f"the change {kind.name} would not alter anything")
+            changes += made
+        return changes
+
+    def describe(conn: Connection, payload: Together) -> list[tuple[str, str]]:
+        lines: list[tuple[str, str]] = []
+        for number, (kind, part) in enumerate(valid(payload), 1):
+            lines.append((f"Change {number} of {len(kinds)}", kind.name.replace("_", " ")))
+            # A payload with lists in it is for `describe` to put into words.
+            stored = part.model_dump(mode="json")
+            if not any(isinstance(value, list | dict) for value in stored.values()):
+                lines += [(field, str(value)) for field, value in stored.items()]
+            if kind.describe is not None:
+                lines += kind.describe(conn, part)
+        return lines
+
+    return ProposalKind(name, Together, "household", apply, describe)
 
 
 @dataclass(frozen=True)

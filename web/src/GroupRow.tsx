@@ -1,9 +1,9 @@
 // One group of the review queue, and what its buttons do. Used by Review and by a pack's screen, so
 // a decision means the same in both places.
 
-import { useState } from "react";
-import { post, type Outcome, type QueueItem } from "./api";
-import { about, agreed, suggestion, ticked, toReject, toSend, type Group } from "./groups";
+import { useEffect, useState } from "react";
+import { post, postQuietly, type NextTime, type Outcome, type QueueItem } from "./api";
+import { about, agreed, suggestion, ticked, toReject, toSend, type Also, type Group } from "./groups";
 import { plural } from "./shared";
 
 const choices = (items: QueueItem[], choice: (item: QueueItem) => string) =>
@@ -16,10 +16,14 @@ export const decide = (items: QueueItem[], choice: (item: QueueItem) => string) 
   post<Outcome>("/api/queue/decide", { items: choices(items, choice) });
 
 /** `item` is what the pack calls one of them. */
-export async function save(items: QueueItem[], choice: string, item: string) {
-  const send = toSend(items, choice);
-  const outcome = await post<Outcome>(send.path, { items: send.items });
-  if (send.path === "/api/queue/decide") return done(outcome);
+export async function save(items: QueueItem[], choice: string, item: string, also: Also) {
+  const { path, ...body } = toSend(items, choice, also);
+  const outcome = await post<Outcome>(path, body);
+  if (path === "/api/queue/decide") return done(outcome);
+  if (path === "/api/queue/decide-next") {
+    // One of the changes is the rule itself.
+    return `${plural(outcome.changes - 1, item)} set to ${choice}, and the rule was added.`;
+  }
   // Without a rule, the server's message says so if something went wrong.
   const rule = outcome.proposal
     ? "A rule for next time is waiting for approval."
@@ -52,11 +56,32 @@ export function GroupRow({
   setOff: (off: ReadonlySet<string>) => void;
   options: string[];
   disabled: boolean;
-  onSave: (items: QueueItem[], choice: string) => void;
+  onSave: (items: QueueItem[], choice: string, also: Also) => void;
   onReject: (ids: string[]) => void;
 }) {
   const [choice, setChoice] = useState(agreed(group.items) ?? "");
   const items = ticked(group, off);
+  // What could go with this choice, and which choice and rows it was asked for.
+  const [next, setNext] = useState<{ asked: string; found: NextTime | null } | null>(null);
+  const [add, setAdd] = useState(true);
+  const send = choice === "" || disabled || items.length === 0 ? null : toSend(items, choice);
+  const asked = send?.path === "/api/queue/correct" ? JSON.stringify({ items: send.items }) : null;
+  useEffect(() => {
+    if (asked === null) return;
+    let late = false;
+    postQuietly<{ next: NextTime | null }>("/api/queue/next", JSON.parse(asked))
+      // Without it the choice can still be saved. What it would have been then waits in Review.
+      .catch(() => ({ next: null }))
+      .then((reply) => {
+        if (!late) setNext({ asked, found: reply.next });
+      });
+    return () => {
+      late = true;
+    };
+  }, [asked]);
+  const looking = asked !== null && next?.asked !== asked;
+  const found = asked !== null && next?.asked === asked ? next.found : null;
+  const also: Also = found === null ? null : add ? found.values : "no";
   const suggested = toReject(items);
   const differ = agreed(group.items) === null && toReject(group.items).length > 0;
   function tick(id: string, on: boolean) {
@@ -110,8 +135,12 @@ export function GroupRow({
             <option key={option}>{option}</option>
           ))}
         </select>
-        <button disabled={disabled || choice === "" || items.length === 0} onClick={() => onSave(items, choice)}>
+        <button
+          disabled={disabled || choice === "" || items.length === 0 || looking}
+          onClick={() => onSave(items, choice, also)}
+        >
           {choice !== "" && choice === agreed(items) ? "Approve" : "Save"} {plural(items.length, "row")}
+          {found && add && " and the rule"}
         </button>
         {toReject(group.items).length > 0 && (
           <button disabled={disabled || suggested.length === 0} onClick={() => onReject(suggested)}>
@@ -119,6 +148,22 @@ export function GroupRow({
           </button>
         )}
       </div>
+      {found && (
+        <div className="next">
+          <label className="tick">
+            <input type="checkbox" checked={add} disabled={disabled} onChange={(e) => setAdd(e.target.checked)} />
+            <span className="label">{found.label}</span>
+          </label>
+          <dl>
+            {found.lines.map(([name, value], index) => (
+              <div key={index}>
+                <dt>{name}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      )}
     </li>
   );
 }

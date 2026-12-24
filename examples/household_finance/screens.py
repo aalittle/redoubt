@@ -16,9 +16,12 @@ from psycopg.rows import TupleRow
 from household_finance.categorize import (
     CategorizeError,
     correct,
+    file_with_rule,
     reject_suggestions,
+    rule_for,
     run_job,
     set_categories,
+    shown_rule,
 )
 from household_finance.generator.profiles import format_cents
 from household_finance.importer import ACCOUNT_KINDS, PROFILES, ImportFileError, import_data
@@ -27,19 +30,21 @@ from household_finance.kinds import (
     SUGGESTED,
     MatchKind,
     category_ids,
+    describe_add_rule,
     shop_names,
     shop_of,
     why_not_left_out,
 )
 from household_finance.new_categories import renamed, waiting
 from household_finance.news import FinanceNews
-from household_finance.record import FinanceRecord, stored_rules
+from household_finance.record import HOW, FinanceRecord, stored_rules
 from redoubt.approvals import Outcome
 from redoubt.members import Member
 from redoubt.surface import (
     Draft,
     FormField,
     Leading,
+    NextTime,
     PackSurface,
     QueueChoice,
     QueueItem,
@@ -59,6 +64,15 @@ def _txn_id(text: str) -> UUID:
         return UUID(text)
     except ValueError:
         raise SurfaceError("that is not a transaction id") from None
+
+
+def _one_choice(choices: Sequence[QueueChoice]) -> tuple[str, str | None]:
+    """(the category chosen, the one the person saw)"""
+    made = {(choice.choice, choice.current) for choice in choices}
+    if len(made) != 1:
+        raise SurfaceError("choose one category for rows that have the same one now")
+    ((category, seen),) = made
+    return category, seen
 
 
 class CategoryQueue:
@@ -118,13 +132,43 @@ class CategoryQueue:
     def correct(
         self, conn: Connection, member: Member, trace_root: Path, choices: Sequence[QueueChoice]
     ) -> tuple[Outcome, UUID | None]:
-        made = {(choice.choice, choice.current) for choice in choices}
-        if len(made) != 1:
-            raise SurfaceError("choose one category for rows that have the same one now")
-        ((category, seen),) = made
+        category, seen = _one_choice(choices)
         txns = [_txn_id(choice.id) for choice in choices]
         try:
             return correct(conn, member, trace_root, txns, category, seen, others_left_out=True)
+        except CategorizeError as error:
+            raise SurfaceError(str(error)) from None
+
+    def next_time(self, conn: Connection, choices: Sequence[QueueChoice]) -> NextTime | None:
+        category, _ = _one_choice(choices)
+        if category not in category_ids(conn):
+            return None  # saving it says so
+        found = rule_for(conn, [_txn_id(c.id) for c in choices], category, others_left_out=True)
+        if found is None:
+            return None
+        rule, count = found
+        return NextTime(
+            "Also add a rule, so that the next one is suggested",
+            [
+                ("Rule", f"A description that {HOW[rule.match]} {rule.pattern}: {category}"),
+                ("Of these rows", f"it matches {count} of {len(choices)}"),
+                *describe_add_rule(conn, rule),
+            ],
+            shown_rule(rule),
+        )
+
+    def decide_for_next_time(
+        self,
+        conn: Connection,
+        member: Member,
+        trace_root: Path,
+        choices: Sequence[QueueChoice],
+        values: Mapping[str, str],
+    ) -> Outcome:
+        category, seen = _one_choice(choices)
+        txns = [_txn_id(choice.id) for choice in choices]
+        try:
+            return file_with_rule(conn, member, trace_root, txns, category, seen, values)
         except CategorizeError as error:
             raise SurfaceError(str(error)) from None
 

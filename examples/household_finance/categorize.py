@@ -485,6 +485,42 @@ def correct(
     return outcome, proposal
 
 
+def file_with_rule(
+    conn: Connection,
+    member: Member,
+    trace_root: Path,
+    txns: Sequence[UUID],
+    category: str,
+    seen: str | None,
+    rule: Mapping[str, str],
+) -> Outcome:
+    """Give these transactions the category, and add the rule the person was shown with it. One
+    approval, so it is both or neither. `rule` is what they saw: if the rule for these rows is
+    another one by now, nothing is done."""
+    if member.role != "owner":
+        raise refused(member, trace_root, "only an owner may set categories and add rules")
+    if category not in category_ids(conn):
+        raise CategorizeError(f"there is no category named {category!r}")
+    found = rule_for(conn, txns, category, others_left_out=True)
+    if found is None or shown_rule(found[0]) != rule:
+        raise CategorizeError("the rule for these has changed since; look at it again")
+    items = [{"txn": str(txn), "was": seen, "category": category} for txn in txns]
+    parts = [
+        {"kind": "set_category", "payload": {"items": items}},
+        {"kind": "add_rule", "payload": found[0].model_dump(mode="json")},
+    ]
+    why = f"chosen by hand, with the rule beside it; it matches {found[1]} of the {len(txns)} rows"
+    proposal = propose(
+        conn, member, trace_root, FILE_WITH_RULE, {"parts": parts}, why, "correct", len(items) + 1
+    )
+    return approve(conn, KINDS, proposal, member.id, trace_root)
+
+
+def shown_rule(rule: AddRule) -> dict[str, str]:
+    """A rule as a page holds it and sends it back."""
+    return {name: str(value) for name, value in rule.model_dump(mode="json").items()}
+
+
 def reject_suggestions(
     conn: Connection, member: Member, trace_root: Path, txns: Sequence[UUID]
 ) -> int:

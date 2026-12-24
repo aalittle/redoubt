@@ -67,6 +67,16 @@ class QueueView:
     first: Sequence[Leading] = ()  # most worth settling first; the page keeps this order
 
 
+@dataclass(frozen=True)
+class NextTime:
+    """A second change that goes with a choice, so that the next one like it needs none, such as a
+    rule. The person sees all of it before deciding, and both are then one approval."""
+
+    label: str
+    lines: Sequence[tuple[str, str]]  # exactly what it is, and what it reaches today
+    values: Mapping[str, str]  # sent back with the decision, so that only what was shown is done
+
+
 class ReviewQueue(Protocol):
     @property
     def title(self) -> str: ...
@@ -87,7 +97,23 @@ class ReviewQueue(Protocol):
         self, conn: Connection, member: Member, trace_root: Path, choices: Sequence[QueueChoice]
     ) -> tuple[Outcome, UUID | None]:
         """Apply one choice made by hand to all of these, or to none. May also propose something for
-        next time: its id."""
+        next time, for whoever was not shown it: its id."""
+        ...
+
+    def next_time(self, conn: Connection, choices: Sequence[QueueChoice]) -> NextTime | None:
+        """What could go with this choice, or None. Reads only."""
+        ...
+
+    def decide_for_next_time(
+        self,
+        conn: Connection,
+        member: Member,
+        trace_root: Path,
+        choices: Sequence[QueueChoice],
+        values: Mapping[str, str],
+    ) -> Outcome:
+        """Apply the choice and what goes with it as one approved proposal, or neither. Raises
+        SurfaceError if what goes with it is not what `values` says any more."""
         ...
 
     def reject(self, conn: Connection, member: Member, trace_root: Path, ids: Sequence[str]) -> int:
