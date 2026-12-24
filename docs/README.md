@@ -47,3 +47,4 @@ Start with the PRD, then the architecture, then the technical design.
 | [0025](adr/0025-accept-the-memory-a-huge-error-takes.md) | Accept the memory a huge database error can take (proposed) |
 | [0026](adr/0026-suggested-categories-come-from-a-fixed-list.md) | Suggested categories come from a fixed list, as one proposal (proposed) |
 | [0027](adr/0027-review-by-store.md) | The review queue goes store by store, and a correction proposes one rule (proposed) |
+| [0028](adr/0028-packs-describe-screens.md) | A pack describes a screen, and owns the words for its data (proposed) |

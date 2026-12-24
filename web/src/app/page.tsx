@@ -121,6 +121,7 @@ export default function Page() {
         idle={
           member ? null : first ? "There is no data yet. Import a file first." : "Choose who you are, at the top right."
         }
+        guarded={pack?.wording.guarded ?? null}
         looks={looks}
         onReview={() => setScreen("Review")}
         onRun={openSteps}
@@ -136,7 +137,7 @@ export default function Page() {
             another screen. */}
         {pack && member && (
           <div className="screen" hidden={screen !== "Ask"}>
-            <Talk shown={screen === "Ask"} looks={looks} changes={changes} wanted={wanted?.member === member.id ? wanted : null} />
+            <Talk example={pack.wording.example} shown={screen === "Ask"} looks={looks} changes={changes} wanted={wanted?.member === member.id ? wanted : null} />
           </div>
         )}
         {pack && member && screen === "Review" && <Review pack={pack} owner={owner} onChanged={reload} onSteps={openSteps} />}

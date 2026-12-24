@@ -294,6 +294,12 @@ def test_a_form_post_and_a_huge_or_unsized_body_are_refused(world: World, owner:
     assert owner.http.post(url, headers=both, content=b"{}").status_code == 411
 
 
+def test_the_page_gets_the_packs_words_from_the_pack(owner: Browser) -> None:
+    wording = owner.http.get("/api/pack").json()["wording"]
+    assert (wording["item"], wording["group"]) == ("transaction", "store")
+    assert wording["guarded"] == "category or rule"
+
+
 def test_a_repeated_header_is_refused(owner: Browser) -> None:
     headers = [*owner.headers().items(), ("origin", "http://evil.example")]
     assert owner.http.post("/api/queue/refresh", json={}, headers=headers).status_code == 400

@@ -77,6 +77,26 @@ def test_no_effect_returns_a_value_by_accident() -> None:
             assert re.findall(r"\breturn (?!\(\) =>)", effect) == [], path
 
 
+# What the finance pack is about. The page must get such words from the pack (ADR 0028).
+DOMAIN = re.compile(
+    r"\b(?:spen[dt]|spending|categor(?:y|ies)|transactions?|merchants?|banks?|grocer(?:y|ies)"
+    r"|purchases?|financ(?:e|ial)|accounts?|refunds?|transfers?|income|stores?)\b",
+    re.IGNORECASE,
+)
+
+
+def test_the_page_has_no_words_for_what_the_data_is_about() -> None:
+    """The next pack would get them too. An import rule can't see this, so it reads the source."""
+    docs = json.loads((WEB / "src" / "docs.json").read_text())
+    texts = {f"docs.json {name}": entry["text"] for name, entry in docs.items()}
+    # How much of a model's budget is spent is the harness's own subject.
+    texts["docs.json budget"] = texts["docs.json budget"].replace("has been spent", "")
+    texts |= {path.name: path.read_text() for path in SOURCES}
+    for name, text in texts.items():
+        assert DOMAIN.findall(text) == [], name
+    assert DOMAIN.findall("Every transaction has a category") == ["transaction", "category"]
+
+
 def slug(heading: str) -> str:
     """The anchor GitHub gives a heading."""
     return re.sub(r"[^\w\- ]", "", heading.lower()).strip().replace(" ", "-")

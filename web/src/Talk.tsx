@@ -32,11 +32,13 @@ export type Wanted = Target & { at: number };
 
 /** The conversation on the left, and the trace of the open run on the right. */
 export function Talk({
+  example,
   shown,
   looks,
   changes,
   wanted,
 }: {
+  example: string;
   shown: boolean;
   looks: number;
   changes: number;
@@ -234,7 +236,7 @@ export function Talk({
               required
               maxLength={2000}
               autoComplete="off"
-              placeholder="How much did I spend on groceries last month?"
+              placeholder={example}
               onChange={(e) => setQuestion(e.target.value)}
             />
           </label>

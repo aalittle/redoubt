@@ -33,6 +33,7 @@ from redoubt.surface import (
     QueueItem,
     QueueView,
     SurfaceError,
+    Wording,
 )
 
 Connection = psycopg.Connection[TupleRow]
@@ -264,4 +265,10 @@ SURFACE = PackSurface(
     queue=CategoryQueue(),
     forms=(SuggestedForm(), CategoryForm(), TotalsForm(), RuleForm()),
     importer=CsvImporter(),
+    wording=Wording(
+        example="How much did I spend on groceries last month?",
+        item="transaction",
+        group="store",
+        guarded="category or rule",
+    ),
 )
