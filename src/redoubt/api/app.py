@@ -409,7 +409,11 @@ def create_app(services: Services) -> Guard:
             }
             for i in view.items
         ]
-        return {"items": items, "choices": list(view.choices)}
+        # The names as the items have them, so that the page can match the two.
+        first = [
+            {"group": strip_controls(g.group), "note": strip_controls(g.note)} for g in view.first
+        ]
+        return {"items": items, "choices": list(view.choices), "first": first}
 
     @app.post("/api/queue/refresh")
     def refresh_queue(body: _Body, request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]

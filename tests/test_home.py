@@ -92,9 +92,12 @@ def test_what_has_no_category_is_its_own_line_and_leads_to_review() -> None:
         ("No category yet", "$80.00"),
     ]
     assert parts.note == "$1,050.50 in all"
-    assert any(isinstance(b, QueueLink) and "$80.00" in b.note for b in view.blocks)
+    (link,) = [b for b in view.blocks if isinstance(b, QueueLink)]
+    assert "$80.00" in link.note and link.show == 3
+    # Other months may still have some. The page leaves the link out when the queue is empty.
     sorted_out = drawn(MONTHS, rows(("Groceries", "800.00")))
-    assert not any(isinstance(b, QueueLink) for b in sorted_out.blocks)
+    (link,) = [b for b in sorted_out.blocks if isinstance(b, QueueLink)]
+    assert "$" not in link.note
 
 
 def test_what_the_figures_leave_out_is_said() -> None:

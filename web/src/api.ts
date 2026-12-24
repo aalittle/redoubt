@@ -30,7 +30,7 @@ export type Block =
       note: string;
     }
   | { type: "listing"; label: string; rows: { label: string; size: number; value: string }[]; question: string; note: string }
-  | { type: "queue_link"; label: string; note: string };
+  | { type: "queue_link"; label: string; note: string; show: number };
 export type ScreenQuestion = {
   id: string;
   label: string;
@@ -74,7 +74,7 @@ export type QueueItem = {
   source: string;
   confidence: number | null;
 };
-export type Queue = { items: QueueItem[]; choices: string[] };
+export type Queue = { items: QueueItem[]; choices: string[]; first: { group: string; note: string }[] };
 export type Outcome = { status: string; message: string; changes: number; proposal?: string | null };
 export type Answer = {
   run_id: string;

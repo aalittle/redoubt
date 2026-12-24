@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { get, post, type Outcome, type Pack, type Proposal, type Queue, type QueueItem } from "./api";
-import { about, agreed, grouped, suggestion, sureOf, ticked, toReject, toSend, version, type Group } from "./groups";
+import { get, post, type Outcome, type Pack, type Proposal, type Queue } from "./api";
+import { decide, done, GroupRow, reject, save } from "./GroupRow";
+import { grouped, sureOf, version } from "./groups";
 import { asText, Fields, filled, Heading, Message, plural, sentence, useAction, when } from "./shared";
 import type { Target } from "./Talk";
 
 const PAGE = 50;
+const NO_QUEUE: Queue = { items: [], choices: [], first: [] };
 
 const stored = (payload: Proposal["payload"]): [string, string][] =>
   Object.entries(payload).map(([name, value]) => [name, asText(value)]);
@@ -13,9 +15,6 @@ const stored = (payload: Proposal["payload"]): [string, string][] =>
 const folded = (proposal: Proposal) =>
   proposal.summary.length > 0 &&
   Object.values(proposal.payload).some((value) => typeof value === "object" && value !== null);
-
-const choices = (items: QueueItem[], choice: (item: QueueItem) => string) =>
-  items.map((item) => ({ id: item.id, current: item.current, choice: choice(item) }));
 
 export function Review({
   pack,
@@ -29,7 +28,7 @@ export function Review({
   onSteps: (open: Target) => void;
 }) {
   const [proposals, setProposals] = useState<Proposal[]>([]);
-  const [queue, setQueue] = useState<Queue>({ items: [], choices: [] });
+  const [queue, setQueue] = useState<Queue>(NO_QUEUE);
   const [shown, setShown] = useState(PAGE);
   // The ids of unticked rows. Here and not in each group, because the button for all of them counts.
   const [off, setOff] = useState<ReadonlySet<string>>(new Set());
@@ -40,7 +39,7 @@ export function Review({
   const load = useCallback(async () => {
     const [p, q] = await Promise.all([
       get<{ proposals: Proposal[] }>("/api/proposals"),
-      hasQueue ? get<Queue>("/api/queue") : Promise.resolve({ items: [], choices: [] }),
+      hasQueue ? get<Queue>("/api/queue") : Promise.resolve(NO_QUEUE),
     ]);
     setProposals(p.proposals);
     setQueue(q);
@@ -69,24 +68,6 @@ export function Review({
     above.trim() === "" || Number.isNaN(limit)
       ? []
       : sureOf(queue.items, off, limit);
-
-  const done = (outcome: Outcome) =>
-    outcome.status === "already" ? outcome.message : `Done: ${plural(outcome.changes, "row")} changed.`;
-  const decide = (items: QueueItem[], choice: (item: QueueItem) => string) =>
-    post<Outcome>("/api/queue/decide", { items: choices(items, choice) });
-
-  async function save(items: QueueItem[], choice: string) {
-    const send = toSend(items, choice);
-    const outcome = await post<Outcome>(send.path, { items: send.items });
-    if (send.path === "/api/queue/decide") return done(outcome);
-    // Without a rule, the server's message says so if something went wrong.
-    const rule = outcome.proposal
-      ? "A rule for next time is waiting for approval."
-      : outcome.message === "applied"
-        ? ""
-        : `Note: ${outcome.message}.`;
-    return `${plural(outcome.changes, pack.wording.item)} set to ${choice}. ${rule}`;
-  }
 
   return (
     <>
@@ -211,13 +192,8 @@ export function Review({
                 setOff={setOff}
                 options={queue.choices}
                 disabled={busy || !owner}
-                onSave={(items, choice) => change(() => save(items, choice))}
-                onReject={(ids) =>
-                  change(async () => {
-                    const done = await post<{ rejected: number }>("/api/queue/reject", { ids });
-                    return `${plural(done.rejected, "suggestion")} dropped.`;
-                  })
-                }
+                onSave={(items, choice) => change(() => save(items, choice, pack.wording.item))}
+                onReject={(ids) => change(() => reject(ids))}
               />
             ))}
           </ul>
@@ -229,90 +205,6 @@ export function Review({
         </section>
       )}
     </>
-  );
-}
-
-function GroupRow({
-  group,
-  same,
-  off,
-  setOff,
-  options,
-  disabled,
-  onSave,
-  onReject,
-}: {
-  group: Group;
-  same: string; // what the rows of a group have in common
-  off: ReadonlySet<string>;
-  setOff: (off: ReadonlySet<string>) => void;
-  options: string[];
-  disabled: boolean;
-  onSave: (items: QueueItem[], choice: string) => void;
-  onReject: (ids: string[]) => void;
-}) {
-  const [choice, setChoice] = useState(agreed(group.items) ?? "");
-  const items = ticked(group, off);
-  const suggested = toReject(items);
-  const differ = agreed(group.items) === null && toReject(group.items).length > 0;
-  function tick(id: string, on: boolean) {
-    const next = new Set(off);
-    if (on) next.delete(id);
-    else next.add(id);
-    setOff(next);
-  }
-  return (
-    <li>
-      <details>
-        <summary>
-          <span className="label">{group.name}</span>
-          <span className="quiet">{about(group)}</span>
-        </summary>
-        <p className="quiet">Untick a row that is not this {same}, or needs another choice. Every button here, and the one that approves by confidence, leaves unticked rows alone.</p>
-        <ul className="details">
-          {group.items.map((item) => (
-            <li key={item.id}>
-              <label className="tick">
-                <input
-                  type="checkbox"
-                  checked={!off.has(item.id)}
-                  disabled={disabled}
-                  onChange={(e) => tick(item.id, e.target.checked)}
-                />
-                <span>
-                  <span className="label">{item.label}</span>
-                  <span className="quiet">
-                    {item.detail}
-                    {differ && ` · ${suggestion(item)}`}
-                  </span>
-                </span>
-              </label>
-            </li>
-          ))}
-        </ul>
-      </details>
-      <div className="row">
-        <select
-          aria-label={`Choice for ${group.name}`}
-          value={choice}
-          disabled={disabled}
-          onChange={(e) => setChoice(e.target.value)}
-        >
-          <option value="">Choose…</option>
-          {options.map((option) => (
-            <option key={option}>{option}</option>
-          ))}
-        </select>
-        <button disabled={disabled || choice === "" || items.length === 0} onClick={() => onSave(items, choice)}>
-          {choice !== "" && choice === agreed(items) ? "Approve" : "Save"} {plural(items.length, "row")}
-        </button>
-        {toReject(group.items).length > 0 && (
-          <button disabled={disabled || suggested.length === 0} onClick={() => onReject(suggested)}>
-            Reject {plural(suggested.length, "suggestion")}
-          </button>
-        )}
-      </div>
-    </li>
   );
 }
 

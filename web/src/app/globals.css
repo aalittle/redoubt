@@ -273,10 +273,10 @@ td { font-weight: 600; }
 .tile strong { font-size: 32px; font-weight: 800; line-height: 1.2; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .tile .quiet { font-size: 15px; font-weight: 400; }
 .tile[aria-expanded="true"] { background: var(--here); }
-.figures .band { margin: 0; padding: 20px 24px; border-radius: 18px; }
+.decisions > * + * { margin-top: 10px; }
 .figures section > h3 { margin-bottom: 10px; font-size: 22px; }
 .figures section > .quiet { margin: 8px 0; }
-.figures section > ul:not(.bars) { padding-left: 20px; }
+.figures section > ul:not(.bars, .groups) { padding-left: 20px; }
 .bars { padding: 0; list-style: none; }
 .bars li { display: grid; grid-template-columns: minmax(110px, 180px) minmax(0, 1fr) minmax(96px, auto); align-items: center; gap: 12px; padding: 5px 0; }
 .bars .amount { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }

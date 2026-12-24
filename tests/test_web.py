@@ -632,6 +632,35 @@ def test_home_shows_the_household_and_the_rows_behind_a_number(owner: Browser) -
     assert owner.http.get("/api/screens/home/nope").status_code == 404
 
 
+def test_a_decision_on_the_costliest_store_changes_home(world: World, owner: Browser) -> None:
+    owner.post("/api/import", {**IMPORT, "data": base64.b64encode(SPELLINGS).decode()})
+    owner.post(f"/api/proposals/{add_category(world, owner, 'Groceries')}/approve")
+    world.conn.execute("update txn set posted_on = %s", (date.today(),))
+    queue = owner.http.get("/api/queue").json()
+    stakes: dict[str, int] = {}
+    for name, cents in world.conn.execute("select id::text, abs(amount_cents) from txn").fetchall():
+        group = next(i["group"] for i in queue["items"] if i["id"] == name)
+        stakes[group] = stakes.get(group, 0) + cents
+    assert [g["group"] for g in queue["first"]] == sorted(stakes, key=lambda g: (-stakes[g], g))
+
+    def categories() -> dict[str, float]:
+        shown = owner.http.get("/api/screens/home").json()
+        (listing,) = [b for b in shown["view"]["blocks"] if b["type"] == "listing"]
+        return {row["label"]: row["size"] for row in listing["rows"]}
+
+    before = categories()
+    assert list(before) == ["No category yet"]
+    chosen = [i for i in queue["items"] if i["group"] == queue["first"][0]["group"]]
+    items = [{"id": i["id"], "current": None, "choice": "Groceries"} for i in chosen]
+    count = "select count(*) from write_log"
+    (writes,) = world.conn.execute(count).fetchone() or (0,)
+    assert owner.post("/api/queue/correct", {"items": items}).json()["changes"] == len(items)
+    after = categories()
+    assert set(after) == {"Groceries", "No category yet"}
+    assert round(sum(after.values()), 2) == round(sum(before.values()), 2)
+    assert (world.conn.execute(count).fetchone() or (0,))[0] > writes
+
+
 def test_a_screen_needs_a_profile(world: World, owner: Browser) -> None:
     world.add_viewer()  # so that there is someone to choose between
     nobody = Browser(world.app)
