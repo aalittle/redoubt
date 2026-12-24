@@ -1097,7 +1097,7 @@ def _at(stores: list[str], vocab: Vocabulary) -> str:
     return _in(STORE_SQL, [name for store in stores for name in vocab.written(store)])
 
 
-def _with_stores(vocab: Vocabulary) -> str:
+def with_stores(vocab: Vocabulary) -> str:
     """The view, with the store that each name means where they differ. A list of values, because
     which names belong together is worked out from all of them, not from each one."""
     pairs = [
@@ -1141,7 +1141,7 @@ def build_sql(reading: FinanceReading, vocab: Vocabulary) -> tuple[str | None, l
 
     source = "ask.transactions"
     if kind in GROUPED and reading.group_by == "merchant":
-        source = _with_stores(vocab)
+        source = with_stores(vocab)
 
     def query(select: str, conditions: list[str], tail: str = "") -> str:
         clause = f" WHERE {' AND '.join(conditions)}" if conditions else ""
