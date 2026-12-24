@@ -375,10 +375,15 @@ def compare(
     ]
     caller = identify(conn, member, "cli")
 
+    replies = 0
+
     def right(batch: Sequence[Filed], shown: Shown) -> tuple[int, int]:
+        nonlocal replies
         items = [OpenStore(one.store, one.ways, (), one.transactions, 0, 0) for one in batch]
         result = _ask(items, shown, categories, pack, provider, root, conn, caller, master_key)
-        if result.stop_reason != "answered":
+        if result.stop_reason == "answered":
+            replies += 1
+        elif not replies:  # it doesn't work at all, so more questions would only take time
             raise CategorizeError(f"the model gave no answer: {result.error or result.stop_reason}")
         answers = parse_answer(result.answer or "", len(batch), categories)
         good = sum(answers.get(n) == one.category for n, one in enumerate(batch, start=1))

@@ -33,6 +33,7 @@ from redoubt.db.packs import PackDb, discover_packs
 from redoubt.db.settings import SUPERUSER, DbSettings, SettingsError, load_settings
 from redoubt.injection import strip_controls
 from redoubt.providers.base import ModelProvider
+from redoubt.providers.local_server import add_server_options, chosen_model
 
 PREFIX = "redoubt_eval_"
 RESULTS_DIR = Path.home() / ".redoubt" / "evals"
@@ -199,6 +200,7 @@ def configure_evals(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument("--suite", action="append", help="only this one; repeat for more")
     parser.add_argument("--without-model", action="store_true", help="only what needs no model")
+    add_server_options(parser)
     parser.add_argument("--save", type=Path, help="where to save the results, as JSON")
     parser.set_defaults(handler=run_evals)
 
@@ -211,9 +213,7 @@ def run_evals(args: argparse.Namespace) -> int:
         return 1
     provider: ModelProvider | None = None
     if not args.without_model:
-        from redoubt.providers.mlx_local import MlxProvider
-
-        provider = MlxProvider()
+        provider = chosen_model(args)
     started = datetime.now(UTC)
     with tempfile.TemporaryDirectory(prefix="redoubt-evals-") as folder:
         run = EvalRun(load_settings(), packs, Path(folder), provider)

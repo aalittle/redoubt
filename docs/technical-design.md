@@ -709,6 +709,10 @@ Context: the model config says 8,192 positions with a 4,096-token sliding window
 
 `src/redoubt/providers/cohere_api.py` is the only code that sends data off the computer, and it decides nothing. One HTTPS request for each call, to one fixed address. It follows no redirect, ignores proxies named in the environment, reads at most 1 MB, keeps to the run's time (but a server that drips its headers can overrun it), and never retries. The key is `COHERE_API_KEY`, from `.env` or the environment. No error text, trace or message repeats the key or the reply. **It has only been tested against a fake server.**
 
+### Another local model, for measuring
+
+`src/redoubt/providers/local_server.py` asks a model that another program on this computer serves, such as LM Studio ([ADR 0041](adr/0041-measure-a-model-from-a-local-server.md)). `redoubt evals` and `redoubt categorize --compare` take `--server-model NAME` and `--server-port PORT`. The address is always 127.0.0.1, and there is no option for another. It follows no redirect, ignores proxies, reads at most 1 MB and never retries. What the model thought is dropped before the answer is read. Nothing else uses it: Ask, Review and suggestions stay on Command R7B. What the other program does with a request is out of Redoubt's hands.
+
 ### Routing policy table
 
 The router is `src/redoubt/routing.py` ([ADR 0022](adr/0022-the-router-only-steps-down.md)). It is asked before every model call, and a run only moves down: cloud, local, rules.
