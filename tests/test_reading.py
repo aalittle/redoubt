@@ -356,7 +356,8 @@ def test_a_stated_reading_is_shown_and_answered_as_the_same_question_is(
     ):
         asked = reader.read(question, {})
         fixed = reader.stated(replace(stated, months=october))
-        assert asked.sql is not None and asked.sql == fixed.sql, question
+        assert asked.sql is not None and fixed.sql is not None
+        assert asked.sql == fixed.sql, question
         assert {f.source for f in fixed.fields} == {"fixed"}
         assert reader.run(fixed.sql).table == reader.run(asked.sql).table
 
