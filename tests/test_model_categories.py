@@ -239,7 +239,7 @@ def test_the_comparison_saves_nothing_and_never_shows_a_store_its_own_answer(wor
     # A round that fails counts as no answer, unless nothing has worked yet.
     found = go(right, ProviderError("too slow"), right, right)
     assert found == Comparison(asked=20, alone=20, shown=10, alone_silent=0, shown_silent=10)
-    with pytest.raises(CategorizeError, match="gave no answer: .*too slow"):
+    with pytest.raises(CategorizeError, match=r"gave no answer: .*too slow"):
         go(ProviderError("too slow"))
     file_store(world, names[0], "Dining", source="model")
     with pytest.raises(CategorizeError, match="there are 19"):
