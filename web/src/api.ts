@@ -2,6 +2,8 @@
 
 export type Member = { id: string; name: string; role: string };
 export type Session = { members: Member[]; member: Member | null; csrf: string };
+/** A heading in a long list of options, and the options under it. */
+export type OptionSection = { label: string; options: string[] };
 export type Field = {
   name: string;
   label: string;
@@ -9,6 +11,7 @@ export type Field = {
   options: string[];
   default: string;
   required: boolean;
+  sections: OptionSection[];
 };
 export type Pack = {
   queue: { title: string } | null;
@@ -137,7 +140,12 @@ export type QueueItem = {
   source: string;
   confidence: number | null;
 };
-export type Queue = { items: QueueItem[]; choices: string[]; first: { group: string; note: string }[] };
+export type Queue = {
+  items: QueueItem[];
+  choices: string[];
+  sections: OptionSection[];
+  first: { group: string; note: string }[];
+};
 /** A second change that would go with a choice. All of it is shown before anyone decides. */
 export type NextTime = { label: string; lines: [string, string][]; values: Record<string, string> };
 export type Outcome = { status: string; message: string; changes: number; proposal?: string | null };

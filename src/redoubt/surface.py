@@ -61,10 +61,19 @@ class Leading:
 
 
 @dataclass(frozen=True)
+class Section:
+    """A heading in a long list of options, and the options under it."""
+
+    label: str
+    options: Sequence[str]
+
+
+@dataclass(frozen=True)
 class QueueView:
     items: Sequence[QueueItem]
     choices: Sequence[str]
     first: Sequence[Leading] = ()  # most worth settling first; the page keeps this order
+    sections: Sequence[Section] = ()  # `choices` again, each one once; empty for a plain list
 
 
 @dataclass(frozen=True)
@@ -129,6 +138,7 @@ class FormField:
     options: tuple[str, ...] = ()  # empty: free text
     default: str = ""
     required: bool = True
+    sections: Sequence[Section] = ()  # `options` again, each one once; empty for a plain list
 
 
 @dataclass(frozen=True)

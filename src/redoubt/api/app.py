@@ -440,7 +440,12 @@ def create_app(services: Services) -> Guard:
         first = [
             {"group": strip_controls(g.group), "note": strip_controls(g.note)} for g in view.first
         ]
-        return {"items": items, "choices": list(view.choices), "first": first}
+        return {
+            "items": items,
+            "choices": list(view.choices),
+            "first": first,
+            "sections": [asdict(section) for section in view.sections],
+        }
 
     @app.post("/api/queue/refresh")
     def refresh_queue(body: _Body, request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
