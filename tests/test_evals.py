@@ -23,7 +23,7 @@ from redoubt.db.packs import discover_packs
 from redoubt.db.settings import SUPERUSER, DbSettings
 from redoubt.evals import EvalRun, OutsideConnection, Score, nothing_outside, run_suites, table
 from redoubt.memory import MemberMemory
-from redoubt.providers.base import ChatRequest, ChatResponse, ModelProvider, Route
+from redoubt.providers.base import ChatRequest, ChatResponse, ModelProvider, ProviderError, Route
 from redoubt.tools import Proposal
 
 GOLD: dict[str, Any] = {
@@ -154,6 +154,21 @@ def test_suggested_matches_are_counted_pair_by_pair(
     assert scores["stores: names matched to the right store"].result == "11 of 12 (92%)"
     wrong = scores["stores: suggested matches that are wrong"]
     assert wrong.result == "1 of 12 (8%)" and wrong.details == ["uber trip as uber eats"]
+
+
+def test_a_model_that_never_ran_says_why(built_settings: DbSettings, tmp_path: Path) -> None:
+    class Absent(Quiet):
+        def chat(self, request: ChatRequest) -> ChatResponse:
+            raise ProviderError("no model server answers on port 1234 of this computer")
+
+    run = make_run(built_settings, tmp_path, Absent())
+    scores = by_measure(run_suites(run, ["categories", "stores"], print))
+    for measure in (
+        "categories: right, with no answer counted as wrong",
+        "stores: names matched to the right store",
+    ):
+        why = scores[measure].details[-1]
+        assert why.startswith("stopped early: ") and "no model server answers" in why
 
 
 @pytest.mark.usefixtures("questions")

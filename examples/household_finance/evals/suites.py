@@ -24,6 +24,7 @@ from uuid import UUID
 import psycopg
 from psycopg.rows import TupleRow
 
+from household_finance.batches import ModelResult
 from household_finance.categorize import pending_suggestions, propose, run_job
 from household_finance.demo import MEMBER_NAME, load_demo
 from household_finance.evals.scoring import correction, differences, matches
@@ -325,6 +326,14 @@ def _labelled() -> tuple[list[Txn], set[str]]:
     return [*own[: SET_SIZE - len(added)], *added], {store_name(name) for name, _ in unseen}
 
 
+def _trouble(job: ModelResult) -> list[str]:
+    """Why the model had no answer. Without this, a model that never ran looks like a bad one."""
+    if job.error is None:
+        return []
+    what = "stopped early" if job.stopped is not None else "a round had no answer"
+    return [f"{what}: {' '.join(job.error.split())} ({job.left} stores were left)"]
+
+
 def categories(run: EvalRun) -> Sequence[Score]:
     if run.provider is None:
         return []
@@ -361,7 +370,7 @@ def categories(run: EvalRun) -> Sequence[Score]:
             _share(len(right), len(rows)),
             "90%",
             len(right) >= 0.9 * len(rows),
-            [f"answered {_share(answered, len(rows))}, in {seconds:.0f} s"],
+            [f"answered {_share(answered, len(rows))}, in {seconds:.0f} s", *_trouble(job)],
         ),
         Score(
             "categories",
@@ -407,7 +416,10 @@ def stores(run: EvalRun) -> Sequence[Score]:
             "stores",
             "names matched to the right store",
             _share(right, to_find),
-            details=[f"in {seconds:.0f} s, with {found.job.unsure} names it had no company for"],
+            details=[
+                f"in {seconds:.0f} s, with {found.job.unsure} names it had no company for",
+                *_trouble(found.job),
+            ],
         ),
         Score(
             "stores",
