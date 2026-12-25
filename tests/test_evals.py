@@ -23,7 +23,7 @@ from redoubt.db.packs import discover_packs
 from redoubt.db.settings import SUPERUSER, DbSettings
 from redoubt.evals import EvalRun, OutsideConnection, Score, nothing_outside, run_suites, table
 from redoubt.memory import MemberMemory
-from redoubt.providers.base import ChatRequest, ChatResponse, ModelProvider, Route
+from redoubt.providers.base import ChatRequest, ChatResponse, ModelProvider, ProviderError, Route
 from redoubt.tools import Proposal
 
 GOLD: dict[str, Any] = {
@@ -163,6 +163,21 @@ def test_a_payment_with_no_kind_is_right_only_when_left_alone(
     scores = by_measure(run_suites(make_run(built_settings, tmp_path, said), ["payments"], print))
     assert scores["payments: regular payments sorted right"].result == "3 of 30 (10%)"
     assert scores["payments: suggested kinds that are wrong"].result == "27 of 30 (90%)"
+
+
+def test_a_model_that_never_ran_says_why(built_settings: DbSettings, tmp_path: Path) -> None:
+    class Absent(Quiet):
+        def chat(self, request: ChatRequest) -> ChatResponse:
+            raise ProviderError("no model server answers on port 1234 of this computer")
+
+    run = make_run(built_settings, tmp_path, Absent())
+    scores = by_measure(run_suites(run, ["categories", "stores"], print))
+    for measure in (
+        "categories: right, with no answer counted as wrong",
+        "stores: names matched to the right store",
+    ):
+        why = scores[measure].details[-1]
+        assert why.startswith("stopped early: ") and "no model server answers" in why
 
 
 @pytest.mark.usefixtures("questions")
