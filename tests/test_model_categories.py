@@ -245,6 +245,23 @@ def test_the_comparison_saves_nothing_and_never_shows_a_store_its_own_answer(wor
         go()
 
 
+def test_only_the_comparison_waits_longer_for_an_answer(world: World) -> None:
+    names = [f"SHOP {chr(65 + n)}{chr(65 + n)}" for n in range(21)]
+    world.buy(*names)
+    for name in names[:20]:
+        file_store(world, name, "Dining")
+
+    def waits() -> list[float]:
+        return [request.timeout_seconds or 0 for request in world.provider.requests]
+
+    world.provider = FakeProvider(*[answer("1: Dining")] * 4)
+    compare(world.conn, world.owner, world.root, world.pack, world.provider, b"m" * 32)
+    # What is left of each question's own time, so an earlier question takes none of it.
+    assert len(waits()) == 4 and all(120 < seconds <= 180 for seconds in waits())
+    world.job(answer("1: Dining"))  # suggestions, which a person may be watching
+    assert len(waits()) == 1 and all(0 < seconds <= 60 for seconds in waits())
+
+
 def test_another_model_can_be_compared_but_not_used(
     world: World, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

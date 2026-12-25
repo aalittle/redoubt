@@ -651,7 +651,7 @@ Rules the code enforces (`src/redoubt/tools.py`, `src/redoubt/loop.py`):
 | Max steps (model calls) per run | 8 | A spend question needs 2 to 3. Eight leaves room for one repair. |
 | Max tool calls per step | 4 | R7B can emit parallel calls; more than 4 is almost always a confused model. |
 | Max rows returned to model | 50 (shown to user: up to 500) | Rows cost prompt tokens and latency. The model sees the first 50 and the total row count. It must compute totals **in SQL**; the tool description says so. "The number" shown to the user comes from the SQL result, never from the model's prose. |
-| Run wall clock | 60 s | Checked before every model call and every tool call, with a trace entry. Sync code can't be interrupted, so a hung tool or model call blocks until it returns. Providers get `timeout_seconds` and tools get `ToolContext.seconds_left()`, and each must enforce its own timeout. A late text answer is still delivered; no tool runs after the deadline. |
+| Run wall clock | 60 s | Checked before every model call and every tool call, with a trace entry. Sync code can't be interrupted, so a hung tool or model call blocks until it returns. Providers get `timeout_seconds` and tools get `ToolContext.seconds_left()`, and each must enforce its own timeout. A late text answer is still delivered; no tool runs after the deadline. `redoubt categorize --compare` gets 180 s, because nobody waits on the page for it. |
 
 The run stops when, in this order of checking:
 
