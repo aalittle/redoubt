@@ -64,3 +64,4 @@ Start with the PRD, then the architecture, then the technical design.
 | [0042](adr/0042-a-person-says-two-names-are-one-store.md) | A person can say that two names are one store, and take it back (proposed) |
 | [0043](adr/0043-the-model-names-the-company-and-code-compares.md) | The model names the company behind a store name, and code finds the matches (proposed) |
 | [0044](adr/0044-explaining-a-month-is-subtraction.md) | Explaining a month is subtraction, and says what differed (proposed) |
+| [0045](adr/0045-regular-payments-by-rules.md) | Regular payments are found by rules on dates and amounts (proposed) |

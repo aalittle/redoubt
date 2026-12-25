@@ -18,6 +18,7 @@ from household_finance.home import HomeScreen
 from household_finance.kinds import KINDS, MEMORY_TYPES
 from household_finance.model_categories import categorizer
 from household_finance.reading import FinanceReader, SetAside, Vocabulary
+from household_finance.regular_screen import RegularScreen
 from household_finance.screens import SURFACE
 from household_finance.stores import Same
 from household_finance.suggest_matches import store_matcher
@@ -260,7 +261,11 @@ def build_pack(
     vocab = Vocabulary.from_names(descriptions, categories, accounts, left_out, set_aside, same)
     reader = FinanceReader(vocab, today(), make_reading_runner(run_sql), unavailable)
     rows = make_rows_runner(run_sql)
-    screens = (HomeScreen(reader, today(), rows), YearScreen(reader, today(), rows))
+    screens = (
+        HomeScreen(reader, today(), rows),
+        YearScreen(reader, today(), rows),
+        RegularScreen(reader, today(), rows),
+    )
     return PackSpec(
         name="household_finance",
         supports_synthetic=True,

@@ -24,7 +24,7 @@ export type Pack = {
 export type Wording = { example: string; item: string; group: string; guarded: string };
 export type Point = { label: string; size: number; value: string; unfinished: boolean };
 /** `question` is set when the row has rows of its own to open. */
-export type ListedRow = { label: string; size: number; value: string; high: number | null; question: string | null };
+export type ListedRow = { label: string; size: number; value: string; high: number | null; question: string | null; details: string[] };
 /** A pack's screen: what its fixed questions came to. `size` only sets how long a bar is. */
 export type Block =
   | { type: "figure"; label: string; value: string; question: string; note: string }

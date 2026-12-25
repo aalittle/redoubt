@@ -659,6 +659,7 @@ def test_home_shows_the_household_and_the_rows_behind_a_number(owner: Browser) -
     assert owner.http.get("/api/pack").json()["screens"] == [
         {"name": "home", "title": "Home"},
         {"name": "year", "title": "Year"},
+        {"name": "regular", "title": "Regular payments"},
     ]
     shown = owner.http.get("/api/screens/home").json()
     assert shown["error"] is None and shown["view"]["headline"]

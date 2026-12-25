@@ -359,6 +359,7 @@ h4, h5 { margin: 0; }
   .lines > li:has(.both) { flex-wrap: wrap; }
   .lines > li:has(.apart) { flex-wrap: wrap; }
   .lines .apart { flex-basis: 100%; }
+  .apart .line-head { flex-wrap: wrap; gap: 0 12px; }
   .look { padding: 16px; }
   .bars li { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; }
   .bars .bar { grid-column: 1 / -1; grid-row: 2; }
