@@ -62,6 +62,16 @@ uv run redoubt evals --suite stores
 
 It gives the model 42 names that a bank might write for well-known companies. They hold 12 matches that the code can't find by itself, and traps such as `UBER TRIP` and `UBER EATS`. It counts the matches found, and the suggestions that are wrong. The names were written for this before any model was asked.
 
+## What a regular payment is for
+
+**Not measured yet** (#181, [ADR 0046](adr/0046-the-model-says-what-a-payment-is-for.md)). It needs the local model, so a Mac:
+
+```bash
+uv run redoubt evals --suite payments
+```
+
+It gives the model 30 names of well-known companies as a bank might write them. For two of them no kind in the list fits, and the right answer is none. The names were written for this before any model was asked.
+
 ## A store's other purchases
 
 Measured on Dec 23, 2026, after the run above, and not part of it (#144, [ADR 0029](adr/0029-a-stores-other-purchases-suggest.md)). The 21 stores are the ones kept back for the categories eval. In 30 made-up households, 8 purchases at each store were filed and 3 more came in. Only new spellings count.

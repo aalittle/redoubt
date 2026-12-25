@@ -156,16 +156,26 @@ def test_suggested_matches_are_counted_pair_by_pair(
     assert wrong.result == "1 of 12 (8%)" and wrong.details == ["uber trip as uber eats"]
 
 
+def test_a_payment_with_no_kind_is_right_only_when_left_alone(
+    built_settings: DbSettings, tmp_path: Path
+) -> None:
+    said = Quiet("\n".join(f"{n}: Video" for n in range(1, 11)))
+    scores = by_measure(run_suites(make_run(built_settings, tmp_path, said), ["payments"], print))
+    assert scores["payments: regular payments sorted right"].result == "3 of 30 (10%)"
+    assert scores["payments: suggested kinds that are wrong"].result == "27 of 30 (90%)"
+
+
 def test_a_model_that_never_ran_says_why(built_settings: DbSettings, tmp_path: Path) -> None:
     class Absent(Quiet):
         def chat(self, request: ChatRequest) -> ChatResponse:
             raise ProviderError("no model server answers on port 1234 of this computer")
 
     run = make_run(built_settings, tmp_path, Absent())
-    scores = by_measure(run_suites(run, ["categories", "stores"], print))
+    scores = by_measure(run_suites(run, ["categories", "stores", "payments"], print))
     for measure in (
         "categories: right, with no answer counted as wrong",
         "stores: names matched to the right store",
+        "payments: regular payments sorted right",
     ):
         why = scores[measure].details[-1]
         assert why.startswith("stopped early: ") and "no model server answers" in why

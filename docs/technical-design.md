@@ -369,6 +369,15 @@ create table store_match (                     -- two names a person said are on
   removed_at   timestamptz                     -- taken back
 );
 
+create table payment_kind (                    -- what a regular payment is for (ADR 0046)
+  id           serial primary key,
+  store        text not null,
+  kind         text not null,                  -- from the list in payment_kinds.py
+  proposal_id  uuid,
+  created_at   timestamptz not null default now(),
+  removed_at   timestamptz                     -- taken back, or another took its place
+);
+
 -- Read-only surface for generated SQL. Only these are visible to redoubt_ask.
 create schema ask;
 create view ask.transactions as
@@ -401,6 +410,8 @@ create view ask.expected_charges as           -- what Home must not flag (ADR 00
          (lower(amount_band_cents) / 100.0)::numeric(12,2) as low,
          ((upper(amount_band_cents) - 1) / 100.0)::numeric(12,2) as high
   from flag_dismissal;
+create view ask.payment_kinds as              -- what a person approved that a payment is for
+  select id, store, kind from payment_kind where removed_at is null;
 create view ask.store_matches as              -- the matches in use, so that answers count them
   select id, store, names from store_match where removed_at is null;
 ```
@@ -962,6 +973,8 @@ A screen can offer a **closer look** at one thing from a list. It draws a `Choic
 **Explain a month** (`examples/household_finance/explain.py`, [ADR 0044](adr/0044-explaining-a-month-is-subtraction.md)) is a closer look on the Year screen. It sets one full month against a usual one and lists each category's difference, the largest first. One query gives both sums for each category. A second finds the three stores in each category that differ the most, and a third the largest purchase. The queries work out the full months themselves, as the screen does, and the lines must add up to the monthly totals or nothing is shown. The purchases of a line are only asked for when it is opened.
 
 **Regular payments** (`examples/household_finance/regular_screen.py`, [ADR 0045](adr/0045-regular-payments-by-rules.md)) is another screen of the pack. It lists what comes back every month or year, what it costs in a year, what is new, and what stopped. The rules are in `regular.py`, and no model runs. Its SQL packs each store's payments of the last 37 months into one row, so that they fit in one answer. A store with more than 80 of them gives only the prices paid at least three times. Each line opens the payments it was made from: the question's id holds a hash of the store and the prices, and `find` makes the question again from it. A row of a `Listing` can carry `details`, and the page then draws the list as it draws `Differences`.
+
+What each one is for comes from `redoubt payments suggest` ([ADR 0046](adr/0046-the-model-says-what-a-payment-is-for.md)). An agent with no tools, `payment_sorter`, picks from a fixed list (`payment_kinds.py`) for each payment that the screen finds, and each pick is a `set_payment_kind` proposal. The screen names the kinds that two stores or more are paid for now. It changes no category and no total.
 
 **Agent** (`src/redoubt/api/agent.py`, `web/src/Agent.tsx`, [ADR 0030](adr/0030-an-agent-screen.md)) is the harness's own screen, the same for any pack. `GET /api/agent` returns four things. The pack's `TrackRecord` counts decided suggestions by month and by who made them, and lists the rules in use (`examples/household_finance/record.py`). The harness adds what every agent may do, with the cloud line read from the member's setting and the data's origin, and the newest file in `~/.redoubt/evals/`. Notes come from `/api/memory`, as on the Memory screen. A rule is removed through the pack's `remove_rule` form and a `remove_rule` proposal. It is marked with `removed_at` and not deleted.
 

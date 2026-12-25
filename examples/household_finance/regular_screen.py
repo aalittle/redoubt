@@ -7,7 +7,7 @@ years of them stay under the limit on rows. It decides nothing. See ADR 0045.
 import re
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal
 from hashlib import sha256
@@ -17,6 +17,7 @@ from household_finance.left_out import LEAVE_OUT
 from household_finance.reading import FinanceReader, FinanceReading, months_back, with_stores
 from household_finance.regular import Paid, Regular, find_at_busy_store, find_regular
 from household_finance.stores import STORE_SQL
+from household_finance.unusual import store_of
 from redoubt.reading import Reading, ReadingField, ReadingUnavailable
 from redoubt.surface import (
     Answers,
@@ -29,7 +30,7 @@ from redoubt.surface import (
 )
 from redoubt.tools import ToolResult
 
-QUIET, BUSY, ACCOUNTS = "stores", "busy_stores", "accounts"
+QUIET, BUSY, ACCOUNTS, KINDS = "stores", "busy_stores", "accounts", "kinds"
 MONTHS = 37  # so that three payments a year apart fit, or two and what came before them
 # Payments at one store, above which only a price that comes back is looked at. Also what fits in
 # one value of an answer (`MAX_VALUE_CHARS`).
@@ -52,6 +53,16 @@ class _Found:
     regular: Regular
     account: str
     busy: bool
+
+
+@dataclass
+class _All:
+    spans: Mapping[str, _Span]
+    last: date  # of anything there is
+    no_busy: bool  # the busy stores could not be read
+    going: list[_Found] = field(default_factory=list[_Found])
+    stopped: list[_Found] = field(default_factory=list[_Found])
+    unknown: list[_Found] = field(default_factory=list[_Found])
 
 
 class RegularScreen:
@@ -114,6 +125,15 @@ class RegularScreen:
                     " FROM ask.transactions GROUP BY account ORDER BY account",
                 ),
             ),
+            Question(
+                KINDS,
+                "What you approved that each payment is for",
+                Reading(
+                    (ReadingField("measure", "what each payment is for", "fixed"),),
+                    of_kind := "SELECT store, kind FROM ask.payment_kinds ORDER BY id",
+                ),
+                of_kind,
+            ),
         ]
 
     def _packed(self, name: str, label: str, sql: str, what: str, since: str) -> Question:
@@ -156,11 +176,11 @@ class RegularScreen:
 
     # --- the drawing ---
 
-    def draw(self, answers: Answers) -> ScreenView:
+    def _find(self, answers: Answers) -> _All | None:
+        """Every regular payment there is, or None if the payments could not be read."""
         spans, quiet = _spans(answers[ACCOUNTS]), _payments(answers[QUIET], self.start)
         if spans is None or quiet is None:
-            why = "The payments could not be read."
-            return ScreenView(f"{CANT_TELL} what is regular", why, (), self._limits(True))
+            return None
         busy = _payments(answers[BUSY], self.start)
         found = [
             _Found(one, account, False)
@@ -171,23 +191,38 @@ class RegularScreen:
             for store, (paid, account) in (busy or {}).items()
             for one in find_at_busy_store(store, paid)
         ]
-        if not found:
-            nothing = "It takes 3 payments a month apart, or 2 a year apart, to find one."
-            return ScreenView("No regular payment found", nothing, (), self._limits(busy is None))
-
-        last = max(span.last for span in spans.values())
-        going: list[_Found] = []
-        stopped: list[_Found] = []
-        unknown: list[_Found] = []
+        last = max((span.last for span in spans.values()), default=self.start)
+        every = _All(spans, last, no_busy=busy is None)
         for one in found:
             until = spans[one.account].last
             if one.regular.stopped(until):
                 if last - one.regular.last.on <= YEAR:
-                    stopped.append(one)
+                    every.stopped.append(one)
             elif last - until > SILENT and one.regular.stopped(last):
-                unknown.append(one)
+                every.unknown.append(one)
             else:
-                going.append(one)
+                every.going.append(one)
+        return every
+
+    def paying(self) -> list[Regular]:
+        """What is regular now, for a job. Raises ReadingUnavailable or ToolError."""
+        answers = {q.id: self.run(q.reading.sql or "") for q in self.questions() if q.id != KINDS}
+        found = None if any(a.truncated for a in answers.values()) else self._find(answers)
+        if found is None:
+            raise ReadingUnavailable("there are too many payments to read")
+        return [one.regular for one in found.going]
+
+    def draw(self, answers: Answers) -> ScreenView:
+        every = self._find(answers)
+        if every is None:
+            why = "The payments could not be read."
+            return ScreenView(f"{CANT_TELL} what is regular", why, (), self._limits(True))
+        spans, last = every.spans, every.last
+        going, stopped, unknown = every.going, every.stopped, every.unknown
+        if not (going or stopped or unknown):
+            nothing = "It takes 3 payments a month apart, or 2 a year apart, to find one."
+            return ScreenView("No regular payment found", nothing, (), self._limits(every.no_busy))
+        kinds = self._kinds(answers[KINDS])
 
         behind: dict[str, Question] = {}
         named = Counter(one.regular.store for one in [*going, *stopped, *unknown])
@@ -195,7 +230,14 @@ class RegularScreen:
         def rows(which: Sequence[_Found]) -> list[Row]:
             ordered = sorted(which, key=lambda f: (-f.regular.yearly, f.regular.store))
             return [
-                self._row(one, spans[one.account], last, named[one.regular.store] > 1, behind)
+                self._row(
+                    one,
+                    spans[one.account],
+                    last,
+                    named[one.regular.store] > 1,
+                    behind,
+                    (kinds or {}).get(one.regular.store),
+                )
                 for one in ordered
             ]
 
@@ -209,6 +251,8 @@ class RegularScreen:
             blocks.append(Figure("Every month", money(a_month), QUIET, note))
         if yearly:
             blocks.append(Figure("Once a year", money(once), QUIET, _many(len(yearly))))
+        if (shared := _shared(going, kinds or {})) is not None:
+            blocks.append(shared)
         for label, which, note in (
             ("Every month", monthly, ""),
             ("Once a year", yearly, ""),
@@ -235,12 +279,26 @@ class RegularScreen:
             headline,
             _summary(new, stopped),
             blocks,
-            self._limits(busy is None),
+            self._limits(every.no_busy, kinds, going),
             behind=list(behind.values()),
         )
 
+    def _kinds(self, answer: ToolResult | None) -> dict[str, str] | None:
+        """Store, as it is called now -> what a person approved that it is for."""
+        if answer is None or answer.table is None:
+            return None
+        name = store_of(self.reader.vocab.merchants)
+        # Oldest first, so that the newest counts where two names have become one store.
+        return {name(store or ""): kind or "" for store, kind in answer.table.rows}
+
     def _row(
-        self, found: _Found, span: _Span, last: date, twice: bool, behind: dict[str, Question]
+        self,
+        found: _Found,
+        span: _Span,
+        last: date,
+        twice: bool,
+        behind: dict[str, Question],
+        kind: str | None,
     ) -> Row:
         one = found.regular
         prices = sorted({paid.amount for paid in one.payments})
@@ -257,10 +315,15 @@ class RegularScreen:
             about = "" if one.one_price else "about "
             value = f"{about}{money(one.cost)} a month"
         return Row(
-            label, one.yearly, value, question=question.id, details=_details(one, span, last)
+            label, one.yearly, value, question=question.id, details=_details(one, span, last, kind)
         )
 
-    def _limits(self, no_busy: bool) -> list[str]:
+    def _limits(
+        self,
+        no_busy: bool,
+        kinds: Mapping[str, str] | None = None,
+        going: Sequence[_Found] = (),
+    ) -> list[str]:
         limits = [
             "A payment is found by its dates and amounts: 3 or more a month apart at one price, 4"
             " or more a month apart at a store with nothing else, or a year apart at a store with"
@@ -270,8 +333,19 @@ class RegularScreen:
             " average of the last 12. It is arithmetic and not a forecast.",
             f"It looks back to {_day(self.start)}. Transfers between your accounts and what you"
             " left out of totals are not in it.",
-            "It doesn't know what a payment is for, and says nothing about what to keep.",
+            "It says nothing about what to keep.",
         ]
+        without = {one.regular.store for one in going} - set(kinds or {})
+        if going and kinds is None:
+            limits.insert(0, "What the payments are for could not be read just now.")
+        elif without:
+            limits.append(
+                f"{len(without)} of these payments have no kind yet, so one that is for the same"
+                " thing as another isn't named. Set them on Review, or have the local model suggest"
+                " them: redoubt payments suggest."
+                if len(without) > 1
+                else "1 of these payments has no kind yet. Set it on Review."
+            )
         if no_busy:
             limits.insert(
                 0, f"Stores with more than {MANY} payments could not be looked at just now."
@@ -285,10 +359,12 @@ class RegularScreen:
         return limits
 
 
-def _details(one: Regular, span: _Span, last: date) -> list[str]:
+def _details(one: Regular, span: _Span, last: date, kind: str | None) -> list[str]:
     said = [f"Last paid {_day(one.last.on)}."]
     if one.every == "month":
         said[0] = f"{money(one.yearly)} over a year. {said[0]}"
+    if kind is not None:
+        said.insert(0, f"{kind}.")
     if one.new(span.first, last):
         said.insert(0, f"New: first paid {_day(one.payments[0].on)}.")
     if (change := one.changed) is not None and last - change[1].on <= YEAR:
@@ -306,6 +382,40 @@ def _details(one: Regular, span: _Span, last: date) -> list[str]:
     if one.every == "year" and len(one.payments) == 2:
         said.append("Seen only twice, a year apart, so it may be chance.")
     return said
+
+
+def _shared(going: Sequence[_Found], kinds: Mapping[str, str]) -> Listing | None:
+    """The kinds that more than one store is paid for now. A fact to look at, and not advice."""
+    by_kind: defaultdict[str, dict[str, Decimal]] = defaultdict(dict)
+    for one in going:
+        if (kind := kinds.get(one.regular.store)) is not None:
+            costs = by_kind[kind]
+            costs[one.regular.store] = costs.get(one.regular.store, Decimal(0)) + one.regular.yearly
+    rows = [
+        Row(
+            f"{kind}: {len(costs)} payments",
+            total := sum(costs.values(), Decimal(0)),
+            f"{money(total)} a year",
+            details=[
+                "; ".join(
+                    f"{store.upper()}, {money(cost)}"
+                    for store, cost in sorted(costs.items(), key=lambda c: (-c[1], c[0]))
+                )
+                + "."
+            ],
+        )
+        for kind, costs in by_kind.items()
+        if len(costs) > 1
+    ]
+    if not rows:
+        return None
+    rows.sort(key=lambda row: (-row.size, row.label))
+    return Listing(
+        "More than one for the same thing",
+        rows,
+        KINDS,
+        "By what you approved that each one is for. Over a year, at today's prices.",
+    )
 
 
 def _summary(new: Sequence[_Found], stopped: Sequence[_Found]) -> str:
