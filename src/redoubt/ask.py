@@ -23,7 +23,7 @@ from redoubt.access import RunAccess
 from redoubt.agents import AgentSpec, PackSpec, Registry, RegistryError
 from redoubt.db.packs import PackDb
 from redoubt.injection import strip_controls
-from redoubt.loop import RunResult, run_agent
+from redoubt.loop import Limits, RunResult, run_agent
 from redoubt.members import Member
 from redoubt.memory import notes_for
 from redoubt.providers.base import ModelProvider
@@ -114,11 +114,13 @@ def run_question(
     use_api: bool = False,
     data: dict[str, Any] | None = None,
     eval_mode: bool = False,
+    limits: Limits | None = None,
 ) -> tuple[RunResult, Path]:
     """Let the agent's model answer, as this member. `conn` is for tokens and proposals. The
     model's SQL never runs on it. `provider` is the local model. `api` is the cloud one, and
     is used only if `use_api` says the person asked and the router finds that it may be.
-    `data` makes it a job: see run_agent."""
+    `data` makes it a job: see run_agent. `limits` is for a job that nobody waits on: without it,
+    the run gets the usual ones."""
     run_id = uuid4()
     path = trace_path(root, run_id, now().date())
     tools = {tool.name: tool for tool in pack.tools if tool.name in agent.tools}
@@ -149,6 +151,7 @@ def run_question(
             memory=memory,
             data=data,
             eval_mode=eval_mode,
+            limits=limits,
             begin=lambda: access.begin(path),
             store=access.store,
             end=access.end,

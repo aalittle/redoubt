@@ -18,7 +18,7 @@ from household_finance.examples import Filed, choose, filed_stores, refused_for,
 from household_finance.kinds import OpenStore, open_shops, open_stores, suggest_for
 from redoubt.agents import AgentSpec, PackSpec
 from redoubt.ask import Caller, identify, run_question
-from redoubt.loop import RunResult
+from redoubt.loop import Limits, RunResult
 from redoubt.members import Member
 from redoubt.providers.base import ModelProvider
 from redoubt.sessions import Surface
@@ -100,6 +100,7 @@ def _ask(
     conn: Connection,
     caller: Caller,
     master_key: bytes,
+    limits: Limits | None = None,
 ) -> RunResult:
     question = f"Give a category for each of these {len(items)} transactions."
     listed: list[dict[str, Any]] = [
@@ -130,6 +131,7 @@ def _ask(
         caller=caller,
         master_key=master_key,
         data=data,
+        limits=limits,
     )
     return result
 
@@ -268,6 +270,9 @@ def ask_in_batches(
 
 SAMPLE = 60  # stores to ask about, twice each
 ENOUGH = 20  # with fewer, the difference would mostly be chance
+# Three times the usual. A model that thinks first can need it for ten stores, and one that is cut
+# off scores as if it knew nothing.
+PATIENT = Limits(wall_clock_seconds=180.0)
 
 
 @dataclass(frozen=True)
@@ -313,7 +318,9 @@ def compare(
     def right(batch: Sequence[Filed], shown: Shown) -> tuple[int, int]:
         nonlocal replies
         items = [OpenStore(one.store, one.ways, (), one.transactions, 0, 0) for one in batch]
-        result = _ask(items, shown, categories, pack, provider, root, conn, caller, master_key)
+        result = _ask(
+            items, shown, categories, pack, provider, root, conn, caller, master_key, PATIENT
+        )
         if result.stop_reason == "answered":
             replies += 1
         elif not replies:  # it doesn't work at all, so more questions would only take time
