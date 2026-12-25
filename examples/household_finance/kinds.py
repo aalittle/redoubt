@@ -17,6 +17,12 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validat
 
 from household_finance.generator.profiles import format_cents
 from household_finance.importer import normalize
+from household_finance.payment_kinds import (
+    SET_KIND,
+    SetPaymentKind,
+    apply_set_payment_kind,
+    describe_set_payment_kind,
+)
 from household_finance.sections import guessed, placed
 from household_finance.store_matches import (
     MATCH,
@@ -838,6 +844,13 @@ KINDS: dict[str, ProposalKind[Any]] = {
         ProposalKind(MATCH, MatchStores, "household", apply_match_stores, describe_match_stores),
         ProposalKind(
             UNMATCH, UnmatchStores, "household", apply_unmatch_stores, describe_unmatch_stores
+        ),
+        ProposalKind(
+            SET_KIND,
+            SetPaymentKind,
+            "household",
+            apply_set_payment_kind,
+            describe_set_payment_kind,
         ),
         _SET_CATEGORY,
         together(FILE_WITH_RULE, (_SET_CATEGORY, _ADD_RULE)),

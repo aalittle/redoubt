@@ -10,6 +10,7 @@ from psycopg.rows import TupleRow
 
 from household_finance.generator.profiles import format_cents
 from household_finance.kinds import MatchKind
+from household_finance.payment_kinds import NO_KIND, stored_kinds
 from household_finance.store_matches import stored_matches
 from household_finance.unusual import DOUBLE
 from redoubt.surface import Record, Source, Tally, Taught
@@ -117,6 +118,19 @@ def _matched(conn: Connection) -> list[Taught]:
     ]
 
 
+def _payments(conn: Connection) -> list[Taught]:
+    """What a person approved that a regular payment is for."""
+    return [
+        Taught(
+            f"{one.store.upper()} is {one.kind}",
+            f"What this regular payment is for, since {one.created.astimezone():%B %-d, %Y}.",
+            form="payment_kind",
+            values={"store": one.store, "kind": NO_KIND},
+        )
+        for one in stored_kinds(conn)
+    ]
+
+
 class FinanceRecord:
     def read(self, conn: Connection) -> Record:
         decided = conn.execute(
@@ -137,6 +151,7 @@ class FinanceRecord:
                 for rule in stored_rules(conn)
             ]
             + _matched(conn)
+            + _payments(conn)
             + _expected(conn),
             limits=[("Move money", "Never. It has no connection to a bank")],
         )

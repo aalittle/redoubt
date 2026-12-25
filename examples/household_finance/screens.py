@@ -38,6 +38,7 @@ from household_finance.kinds import (
 from household_finance.model_categories import ask_a_few
 from household_finance.new_categories import renamed, waiting
 from household_finance.news import FinanceNews
+from household_finance.payment_kinds import NO_KIND, PAYMENT_KINDS, SET_KIND, draft_kind
 from household_finance.record import HOW, FinanceRecord, stored_rules
 from household_finance.sections import known, sections
 from household_finance.store_matches import (
@@ -393,6 +394,29 @@ class UnmatchForm:
         return Draft(UNMATCH, payload, 1)
 
 
+class PaymentKindForm:
+    name = "payment_kind"
+    title = "Say what a regular payment is for"
+
+    def fields(self, conn: Connection) -> Sequence[FormField]:
+        help_text = "As Regular payments shows it, or any way the bank writes it."
+        kinds = (*PAYMENT_KINDS, NO_KIND)
+        return [
+            FormField("store", "Payment to", help_text),
+            FormField("kind", "What it is for", options=kinds, default=PAYMENT_KINDS[0]),
+        ]
+
+    def draft(self, conn: Connection, values: Mapping[str, str]) -> Draft:
+        kind = values.get("kind", "")
+        try:
+            payload, rows = draft_kind(
+                conn, values.get("store", ""), None if kind == NO_KIND else kind
+            )
+        except ValueError as error:
+            raise SurfaceError(str(error)) from None
+        return Draft(SET_KIND, payload, rows)
+
+
 class ExpectedForm:
     """Only ever filled in by a flag on Home, or by what the Agent screen lists: a person has
     nothing to type here."""
@@ -495,6 +519,7 @@ SURFACE = PackSurface(
         RemoveRuleForm(),
         MatchForm(),
         UnmatchForm(),
+        PaymentKindForm(),
         ExpectedForm(),
         PurchaseTotalsForm(),
     ),

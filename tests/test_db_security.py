@@ -247,12 +247,14 @@ def test_ask_has_select_on_ask_views_and_no_other_privilege(as_role: Login, seed
         ("ask", "categories", "SELECT"),
         ("ask", "expected_charges", "SELECT"),
         ("ask", "store_matches", "SELECT"),
+        ("ask", "payment_kinds", "SELECT"),
     }
     assert {table for table, _, _ in column_privileges(as_role, ASK_ROLE)} == {
         "transactions",
         "categories",
         "expected_charges",
         "store_matches",
+        "payment_kinds",
     }
 
 
