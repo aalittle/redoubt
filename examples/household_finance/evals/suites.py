@@ -466,7 +466,12 @@ def payments(run: EvalRun) -> Sequence[Score]:
     run.data["payments"] = {"stopped": found.job.stopped, "given": given}
     right = sum(given.get(store) == kind for store, kind in truth.items())
     return [
-        Score("payments", "regular payments sorted right", _share(right, len(truth))),
+        Score(
+            "payments",
+            "regular payments sorted right",
+            _share(right, len(truth)),
+            details=_trouble(found.job),
+        ),
         Score(
             "payments",
             "suggested kinds that are wrong",

@@ -171,10 +171,11 @@ def test_a_model_that_never_ran_says_why(built_settings: DbSettings, tmp_path: P
             raise ProviderError("no model server answers on port 1234 of this computer")
 
     run = make_run(built_settings, tmp_path, Absent())
-    scores = by_measure(run_suites(run, ["categories", "stores"], print))
+    scores = by_measure(run_suites(run, ["categories", "stores", "payments"], print))
     for measure in (
         "categories: right, with no answer counted as wrong",
         "stores: names matched to the right store",
+        "payments: regular payments sorted right",
     ):
         why = scores[measure].details[-1]
         assert why.startswith("stopped early: ") and "no model server answers" in why
