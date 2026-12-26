@@ -50,7 +50,9 @@ The first file decides whether the household is real or fictional. The two can't
 
 ## Categorize
 
-A new household has no categories. The local model can suggest some from what you imported. In a terminal:
+A new household has no categories. After your first import, the page asks the local model for a list and shows how far it is. Rename, join or drop what you like, then choose **Save**. Saving adds the names only. With no model, it offers a plain list to start from.
+
+You can also do this in a terminal:
 
 ```bash
 uv run redoubt category suggest
@@ -107,9 +109,9 @@ A category shown as a range, such as "$720.00 to $800.00", has purchases that ma
 
 **Where December is heading** draws this month's running total beside a usual month, with a band between the lowest and highest past months. The dashed lines show where it could finish: this month so far, plus the least and the most that a past month added after the same day. The sentence says how often a range worked out this way came true. Drag the slider to look back at an earlier day. The line stops at the last day with a purchase, so import your newest files first. It needs 3 full months, and the finish needs 6.
 
-## Year
+## Trends
 
-**Year** shows the last 12 full months and this one: a bar for each month, and a small line for each category on its own scale. A sentence appears under a line only when the last six months differ from the six before by far more than the usual ups and downs. Most years it says that nothing did. **See the rows** works as on Home.
+**Trends** shows the last 12 full months and this one: a bar for each month, and a small line for each category on its own scale. A sentence appears under a line only when the last six months differ from the six before by far more than the usual ups and downs. Most years it says that nothing did. **See the rows** works as on Home.
 
 **Explain a month** answers why a month was higher or lower. Pick one and press **Explain it**. It lists the categories that made the difference from a usual month, the largest first, with the stores and the largest purchase in each. The lines add up to the whole difference. **See the rows** opens the purchases of one line. It says what differed and not why, and it needs 3 full months. Travel counts here, unlike in the bars above it, and the figure without it is shown too.
 

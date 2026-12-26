@@ -8,7 +8,7 @@ what the data is about come from the pack too (`Wording`). See ADR 0028.
 Everything here is text, numbers and choices. Nothing a pack returns is treated as HTML.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -192,6 +192,54 @@ class Form(Protocol):
         ...
 
     def draft(self, conn: Connection, values: Mapping[str, str]) -> Draft: ...
+
+
+@dataclass(frozen=True)
+class StartingGroup:
+    name: str
+    holds: str = ""  # what would be in it, in the pack's words
+
+
+@dataclass(frozen=True)
+class StartingGroups:
+    """A first list to change and save. `list` says which one it is, and comes back with it."""
+
+    list: str
+    intro: str
+    groups: Sequence[StartingGroup]
+    notes: Sequence[str] = ()
+    suggested: bool = False  # made from this person's own data by the local model
+
+
+class Starting(Protocol):
+    """The first list of groups that a new person sorts their data into."""
+
+    @property
+    def title(self) -> str: ...
+    @property
+    def form(self) -> str:
+        """The form that takes what the person made of the list. The page approves its proposal at
+        once, because pressing Save on a list they can see is the approval."""
+        ...
+
+    def view(self, conn: Connection) -> StartingGroups | None:
+        """The list to show now. None when they have groups already, or nothing to put in one."""
+        ...
+
+    def suggest(
+        self,
+        conn: Connection,
+        member: Member,
+        trace_root: Path,
+        pack: "PackSpec",
+        provider: ModelProvider,
+        master_key: bytes,
+        watch: Callable[[int, int], bool],
+    ) -> str:
+        """Ask the local model for a list, which `view` then gives. `watch` is told how many were
+        asked about, of how many, and answers False to stop. Returns what the person should know,
+        or nothing. Raises SurfaceError if it can't."""
+        ...
 
 
 @dataclass(frozen=True)
@@ -721,6 +769,7 @@ class PackSurface:
     queue: ReviewQueue | None = None
     forms: Sequence[Form] = ()
     importer: FileImporter | None = None
+    starting: Starting | None = None
     screens: Sequence[Screen] = ()
     record: TrackRecord | None = None
     news: News | None = None
