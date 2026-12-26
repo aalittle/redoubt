@@ -1,6 +1,6 @@
 # ADR 0056: A guess is in pencil until a person confirms it
 
-Status: proposed (#198)
+Status: proposed (#198). [ADR 0057](0057-one-signature.md) replaces its save button for each store.
 
 ## Context
 

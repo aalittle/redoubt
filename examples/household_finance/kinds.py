@@ -46,6 +46,8 @@ from redoubt.approvals import (
     Change,
     NotNow,
     ProposalKind,
+    Signable,
+    signature,
     together,
 )
 from redoubt.memory import memory_kind
@@ -598,6 +600,54 @@ def apply_set_category(
     return changes
 
 
+def hold_rows(conn: Connection, txns: Iterable[UUID]) -> None:
+    """Lock these transactions, and then every suggestion, before several of them change.
+
+    In this order, because `apply_set_category` takes a transaction and then its suggestion. The
+    jobs lock the suggestions the same way, so none is replaced while this one goes on.
+    """
+    conn.execute(
+        "select 1 from txn where id = any(%s) order by id for no key update", (list(txns),)
+    )
+    conn.execute("lock table category_suggestion in share row exclusive mode")
+
+
+def hold_signed(conn: Connection, parts: Sequence[SetCategory | AddRule]) -> None:
+    txns = [item.txn for part in parts if isinstance(part, SetCategory) for item in part.items]
+    if len(set(txns)) != len(txns):
+        raise ApplyError("a transaction is in it twice")
+    hold_rows(conn, txns)
+
+
+def filed_before(conn: Connection, payload: SetCategory) -> None:
+    """Refuse unless each suggestion here comes from what a person decided: a rule they approved, or
+    this store's own purchases. The model's guess is refused, and so is a row with no suggestion."""
+    chosen = {item.txn: item.category for item in payload.items}
+    rows = conn.execute(
+        "select s.txn_id, s.source, c.name from category_suggestion s"
+        " join category c on c.id = s.category_id"
+        " where s.txn_id = any(%s) and s.status = 'pending'",
+        (list(chosen),),
+    ).fetchall()
+    known = {row[0] for row in rows if row[1] in ("rule", "store") and row[2] == chosen[row[0]]}
+    guessed = {row[0] for row in rows if row[1] not in ("rule", "store")}
+    if guessed & set(chosen):
+        raise ApplyError("that is a guess nobody has checked, so it can't be signed")
+    if known != set(chosen):
+        raise ApplyError("that is not what it was filed as before; look at it again")
+
+
+def store_called(conn: Connection, payload: SetCategory) -> str:
+    row = conn.execute(
+        "select norm_description from txn where id = %s", (payload.items[0].txn,)
+    ).fetchone()
+    return "A transaction that is gone" if row is None else shop_of(shop_names(conn), row[0])
+
+
+def rule_called(conn: Connection, payload: AddRule) -> str:
+    return f"The rule for {payload.pattern}"
+
+
 def filed_under(kind: str) -> str:
     """The category for a yes. Both are in no spending total."""
     return CARD_PAYMENTS if kind == CARD_PAYMENT else INCOME
@@ -886,6 +936,7 @@ _SET_CATEGORY = ProposalKind(
     "set_category", SetCategory, "household", apply_set_category, describe_set_category
 )
 FILE_WITH_RULE = "set_category_and_add_rule"
+SIGN = "sign_letter"
 
 KINDS: dict[str, ProposalKind[Any]] = {
     kind.name: kind
@@ -942,6 +993,14 @@ KINDS: dict[str, ProposalKind[Any]] = {
         ),
         _SET_CATEGORY,
         together(FILE_WITH_RULE, (_SET_CATEGORY, _ADD_RULE)),
+        signature(
+            SIGN,
+            (
+                Signable(_SET_CATEGORY, store_called, decided_before=filed_before),
+                Signable(_ADD_RULE, rule_called),  # shown beside a choice, so never without one
+            ),
+            first=hold_signed,
+        ),
         memory_kind(MEMORY_TYPES),
     )
 }

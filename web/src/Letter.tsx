@@ -17,6 +17,7 @@ type Around = {
   pack: Pack;
   name: string; // the letter's own screen
   owner: boolean;
+  mended: number;
   onChanged: () => void;
   onAnswered: () => void; // something the letter asked, so its words are now different
   onReview: () => void;
@@ -117,7 +118,7 @@ export function Letter({
                   key={block.type === "queue_link" ? block.type : `${shown.run_id} ${index}`}
                   block={block}
                   shown={shown}
-                  around={{ pack, name, owner, onChanged, onAnswered, onReview, onSteps }}
+                  around={{ pack, name, owner, mended, onChanged, onAnswered, onReview, onSteps }}
                 />
               ))}
               <details>
@@ -216,8 +217,9 @@ function Part({ block, shown, around }: { block: Block; shown: ScreenShown; arou
   const pressed = useRef<HTMLElement | null>(null); // where the keyboard goes when it closes
   if (block.type === "queue_link") {
     if (around.pack.queue) {
-      const { pack, owner, onChanged, onReview } = around;
-      return <Pencil pack={pack} owner={owner} asOf={shown.run_id} onChanged={onChanged} onReview={onReview} />;
+      const { pack, owner, mended, onChanged, onReview } = around;
+      const to = { pack, owner, mended, onChanged, onReview };
+      return <Pencil asOf={shown.run_id} {...to} />;
     }
     if (!around.owner) return null; // only an owner can decide there
     return (
