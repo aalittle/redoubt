@@ -101,10 +101,10 @@ export function Agent({
                   <button className="small" onClick={onReview}>
                     Waiting in Review
                   </button>
-                ) : (
+                ) : owner && (
                   <button
                     className="small"
-                    disabled={busy || !owner}
+                    disabled={busy}
                     onClick={() =>
                       void change(async () => {
                         await post(`/api/forms/${rule.form}`, { values: rule.values });

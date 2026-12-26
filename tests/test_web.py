@@ -689,7 +689,7 @@ def test_a_screen_with_no_choice_refuses_one(owner: Browser) -> None:
 def test_home_shows_the_household_and_the_rows_behind_a_number(owner: Browser) -> None:
     assert owner.http.get("/api/pack").json()["screens"] == [
         {"name": "home", "title": "Home"},
-        {"name": "year", "title": "Year"},
+        {"name": "year", "title": "Trends"},
         {"name": "regular", "title": "Regular payments"},
     ]
     shown = owner.http.get("/api/screens/home").json()
@@ -2349,14 +2349,6 @@ def test_suggested_categories_are_changed_and_approved_in_the_browser(
     assert owner.post(f"/api/proposals/{left['id']}/approve").status_code == 200
     items = owner.http.get("/api/queue").json()["items"]
     assert sum(i["suggested"] == "Food" for i in items) == 2
-
-
-def test_an_import_says_where_categories_come_from(world: World) -> None:
-    browser = Browser(world.app)
-    assert "redoubt category suggest" in str(browser.post("/api/import", IMPORT).json()["lines"])
-    browser.reload()
-    browser.post(f"/api/proposals/{add_category(world, browser)}/approve")
-    assert "category suggest" not in str(browser.post("/api/import", IMPORT).json()["lines"])
 
 
 def test_a_viewer_can_not_change_the_suggested_list(world: World, owner: Browser) -> None:

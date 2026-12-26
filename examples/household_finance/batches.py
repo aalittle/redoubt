@@ -26,7 +26,12 @@ from redoubt.trace import Notice, RunEnd, RunStart, TraceWriter, trace_path
 # Says in the job's trace how many of a batch had a usable answer, and what was done with them.
 type Note = Callable[[int, str], None]
 
+# Called before each batch with how many were asked about, and how many there are. False stops the
+# job, which keeps what it has.
+type Watch = Callable[[int, int], bool]
+
 BATCH = 10
+STOPPED = "you stopped it"
 MAX_FAILURES = 2  # batches; then the model is not doing the job, and more tries won't help
 
 
@@ -55,6 +60,7 @@ def run_batches[T](
     take: Callable[[ModelResult, Sequence[T], str, Note], None],
     finish: Callable[[ModelResult], None] = lambda _: None,
     surface: Surface = "cli",
+    watch: Watch = lambda _asked, _all: True,
 ) -> ModelResult:
     """`ask` puts one batch to the model, and `take` gets the words it answered with. `take` must
     call its `Note` once, before it commits: what can't be traced must not be kept. `finish` runs
@@ -84,6 +90,11 @@ def run_batches[T](
         try:
             with database_errors_traced(trace, what):
                 for start in range(0, len(items), BATCH):
+                    if not watch(start, len(items)):
+                        job.left += len(items) - start
+                        job.stopped = STOPPED
+                        trace.emit(Notice, text=f"{member.id} stopped it")
+                        break
                     batch = items[start : start + BATCH]
                     result = ask(caller, batch)
                     job.notices += [n for n in result.notices if n not in job.notices]

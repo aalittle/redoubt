@@ -505,11 +505,43 @@ function Closer({ block, asOf, around }: { block: Of<"choice">; asOf: string; ar
   );
 }
 
+/** A chart's own numbers, for a person who can't see it or wants them exactly. */
+function Numbers({ of, heads, rows }: { of: string; heads?: string[]; rows: string[][] }) {
+  return (
+    <details className="numbers">
+      <summary aria-label={`The numbers: ${of}`}>The numbers</summary>
+      <table>
+        {heads && (
+          <thead>
+            <tr>
+              {heads.map((head) => (
+                <th key={head} scope="col">
+                  {head}
+                </th>
+              ))}
+            </tr>
+          </thead>
+        )}
+        <tbody>
+          {rows.map(([first, ...others]) => (
+            <tr key={first}>
+              <th scope="row">{first}</th>
+              {others.map((value, at) => (
+                <td key={at}>{value}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </details>
+  );
+}
+
 const WIDE = 300; // of a line's own drawing, which is then stretched to fit
 const HIGH = 56;
 
 /** A small line for each thing. Each has its own scale, from zero, so only its shape is compared. */
-function Small({ block, onPress }: { block: Of<"lines">; onPress: (id: string) => void }) {
+export function Small({ block, onPress }: { block: Of<"lines">; onPress: (id: string) => void }) {
   return (
     <section>
       <h3>{block.label}</h3>
@@ -556,6 +588,10 @@ function Small({ block, onPress }: { block: Of<"lines">; onPress: (id: string) =
                 </span>
               </div>
               {line.note && <p className="note">{line.note}</p>}
+              <Numbers
+                of={line.label}
+                rows={line.points.map((point) => [point.label, point.value + (point.unfinished ? " so far" : "")])}
+              />
             </li>
           );
         })}
@@ -568,7 +604,7 @@ const TALL = 1000; // of the drawing, which is then stretched to fit
 
 /** One total step by step, beside how earlier ones grew. The slider only looks back: it changes the
  * sentence and the marker, and asks nothing. */
-function Growing({ block, onPress }: { block: Of<"buildup">; onPress: (id: string) => void }) {
+export function Growing({ block, onPress }: { block: Of<"buildup">; onPress: (id: string) => void }) {
   const last = block.so_far.length - 1;
   const [back, setBack] = useState(0); // steps before the last one, so new figures don't move it
   const at = Math.max(0, last - back);
@@ -649,6 +685,14 @@ function Growing({ block, onPress }: { block: Of<"buildup">; onPress: (id: strin
       </div>
       <p>{said}</p>
       {block.note && <p className="quiet">{block.note}</p>}
+      <Numbers
+        of={block.label}
+        heads={["Day", block.names.so_far, block.names.usual]}
+        rows={[
+          ...block.usual.map((usual, step) => [usual.label, block.so_far[step]?.value ?? "none yet", usual.value]),
+          ...block.ends.map((end) => [`${block.names.ends}, ${end.label}`, end.value, ""]),
+        ]}
+      />
       <button className="go" onClick={() => onPress(block.question)}>
         See the rows
       </button>
@@ -749,10 +793,10 @@ function Looks({
                   <button className="small" onClick={onReview}>
                     Waiting in Review
                   </button>
-                ) : (
+                ) : owner && (
                   <button
                     className="small"
-                    disabled={busy || !owner}
+                    disabled={busy}
                     onClick={() =>
                       void act(async () => {
                         await post(`/api/forms/${item.form}`, { values: item.values });
@@ -802,8 +846,8 @@ export function OneQuestion({
         <p key={line}>{line}</p>
       ))}
       <div className="row">
-        {block.answers.map((one) => (
-          <button key={one.label} disabled={busy || !owner} onClick={() => answer(one.values)}>
+        {owner && block.answers.map((one) => (
+          <button key={one.label} disabled={busy} onClick={() => answer(one.values)}>
             {one.label}
           </button>
         ))}
@@ -883,7 +927,8 @@ function Decisions({
             setOff={setOff}
             options={queue.choices}
             sections={queue.sections}
-            disabled={busy || !owner}
+            owner={owner}
+            disabled={busy}
             onSave={(items, choice, also) => change(() => save(items, choice, pack.wording.item, also))}
             onReject={(ids) => change(() => reject(ids))}
           />
@@ -931,6 +976,7 @@ export function Rows({
   }, []);
   // What a row's button sends is not for reading, so its column is not shown.
   const action = found?.action ?? null;
+  const offered = action !== null && owner;
   const sent = action && found?.table ? found.table.columns.indexOf(action.column) : -1;
   const read = (cells: unknown[]) => cells.filter((_, at) => at !== sent);
   const wanted = (row: unknown[]) => ({ ...action?.values, [action?.column ?? ""]: asText(row[sent]) });
@@ -962,7 +1008,7 @@ export function Rows({
                 {read(found.table.columns).map((column) => (
                   <th key={asText(column)}>{asText(column)}</th>
                 ))}
-                {sent >= 0 && <th>change</th>}
+                {offered && sent >= 0 && <th>change</th>}
               </tr>
             </thead>
             <tbody>
@@ -973,14 +1019,14 @@ export function Rows({
                       {asText(cell)}
                     </td>
                   ))}
-                  {action && sent >= 0 && (
+                  {offered && sent >= 0 && (
                     <td>
                       {asked.has(keyOf(row)) ? (
                         <button className="small" onClick={onReview}>
                           Waiting in Review
                         </button>
                       ) : (
-                        <button className="small" disabled={busy || !owner} onClick={() => ask(row)}>
+                        <button className="small" disabled={busy} onClick={() => ask(row)}>
                           {action.label}
                         </button>
                       )}

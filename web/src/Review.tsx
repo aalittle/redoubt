@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { get, post, type Guesses, type Outcome, type Pack, type Proposal, type Queue } from "./api";
 import { decide, done, GroupRow, reject, save } from "./GroupRow";
 import { grouped, sureOf, version } from "./groups";
-import { asText, Fields, filled, Heading, Message, plural, sentence, useAction, when } from "./shared";
+import { asText, Fields, filled, Heading, Message, NoModel, plural, sentence, useAction, when } from "./shared";
 import type { Target } from "./Talk";
 
 const PAGE = 50;
@@ -37,6 +37,7 @@ export function Review({
 }) {
   const [proposals, setProposals] = useState<Proposal[]>([]);
   const [queue, setQueue] = useState<Queue>(NO_QUEUE);
+  const [read, setRead] = useState(false); // the last look worked, so an empty list is really empty
   const [shown, setShown] = useState(PAGE);
   // The ids of unticked rows. Here and not in each group, because the button for all of them counts.
   const [off, setOff] = useState<ReadonlySet<string>>(new Set());
@@ -45,12 +46,14 @@ export function Review({
 
   const hasQueue = pack.queue !== null; // not the object: that is new after every reload
   const load = useCallback(async () => {
+    setRead(false);
     const [p, q] = await Promise.all([
       get<{ proposals: Proposal[] }>("/api/proposals"),
       hasQueue ? get<Queue>("/api/queue") : Promise.resolve(NO_QUEUE),
     ]);
     setProposals(p.proposals);
     setQueue(q);
+    setRead(true);
   }, [hasQueue]);
 
   useEffect(() => {
@@ -120,9 +123,10 @@ export function Review({
     <>
       <Message note={note} />
       <section className="band blue">
-        <Heading about="proposal">Waiting for approval ({proposals.length})</Heading>
+        <Heading about="proposal">Waiting for approval ({read ? proposals.length : "…"})</Heading>
         {!owner && <p>You are a viewer. Only an owner can approve or change household data. Your own notes are yours to decide.</p>}
-        {proposals.length === 0 && <p>Nothing is waiting.</p>}
+        {proposals.length === 0 && read && <p>Nothing is waiting.</p>}
+        {!read && !busy && <p>I can’t tell if anything is waiting. It could not be read.</p>}
         {proposals.map((proposal, at) => (
           <article key={proposal.id} className="card">
             <h3>{proposal.kind.replaceAll("_", " ")}</h3>
@@ -166,12 +170,12 @@ export function Review({
               </details>
             )}
             <div className="row">
-              {(["approve", "reject"] as const).map((action) => (
+              {(owner || proposal.personal) && (["approve", "reject"] as const).map((action) => (
                 <button
                   key={action}
                   className={action === "approve" ? "main" : ""}
                   aria-label={`${action === "approve" ? "Approve" : "Reject"}: ${named(proposal, at, proposals.length)}`}
-                  disabled={busy || !(owner || proposal.personal)}
+                  disabled={busy}
                   onClick={() =>
                     change(async () => {
                       const outcome = await post<Outcome>(`/api/proposals/${proposal.id}/${action}`);
@@ -191,21 +195,22 @@ export function Review({
             </div>
           </article>
         ))}
-        <div className="forms">
+        {owner && <div className="forms">
           {pack.forms.filter((form) => form.fields.length > 0).map((form) => (
-            <AddForm key={form.name} form={form} disabled={busy || !owner} change={change} />
+            <AddForm key={form.name} form={form} disabled={busy} change={change} />
           ))}
-        </div>
+        </div>}
       </section>
 
       {pack.queue && (
         <section className="band">
           <Heading about="queue">
-            {pack.queue.title} to set ({queue.items.length})
+            {pack.queue.title} to set ({read ? queue.items.length : "…"})
           </Heading>
-          <div className="row">
+          {owner && pack.no_model !== null && <NoModel why={pack.no_model} />}
+          {owner && <div className="row">
             <button
-              disabled={busy || !owner}
+              disabled={busy}
               onClick={() => change(suggest)}
             >
               Look for suggestions
@@ -221,14 +226,14 @@ export function Review({
             </label>
             <button
               className="main"
-              disabled={busy || !owner || sure.length === 0}
+              disabled={busy || sure.length === 0}
               onClick={() =>
                 change(async () => done(await decide(sure, (item) => item.suggested ?? "")))
               }
             >
               Approve {plural(sure.length, "suggestion")}
             </button>
-          </div>
+          </div>}
           {progress !== null && (
             <div className="row" role="status">
               <span>{progress}</span>
@@ -242,7 +247,7 @@ export function Review({
               </button>
             </div>
           )}
-          {groups.length === 0 && <p className="quiet">Every {pack.wording.item} has one.</p>}
+          {groups.length === 0 && read && <p className="quiet">Every {pack.wording.item} has one.</p>}
           {groups.length > 0 && queue.choices.length === 0 && (
             <p className="quiet">There is nothing to choose from yet. Add some above and approve them.</p>
           )}
@@ -256,7 +261,8 @@ export function Review({
                 setOff={setOff}
                 options={queue.choices}
                 sections={queue.sections}
-                disabled={busy || !owner}
+                owner={owner}
+                disabled={busy}
                 onSave={(items, choice, also) => change(() => save(items, choice, pack.wording.item, also))}
                 onReject={(ids) => change(() => reject(ids))}
               />

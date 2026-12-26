@@ -2,9 +2,9 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { Agent } from "./Agent";
 import { Sentence } from "./Sentence";
 import { get, type Block, type Fact, type ListedRow, type Pack, type ScreenShown } from "./api";
-import { address, Figures, NoFigures, OLD, OneQuestion, Rows, share } from "./Figures";
+import { address, Figures, Growing, NoFigures, OLD, OneQuestion, Rows, share, Small } from "./Figures";
 import { Memory } from "./Memory";
-import { Info, Message, useAction } from "./shared";
+import { Info, Message, NoModel, useAction } from "./shared";
 import type { Target } from "./Talk";
 
 const NOTES = "notes";
@@ -35,6 +35,7 @@ export function Letter({
   onChanged,
   onReview,
   onSteps,
+  mended,
 }: {
   pack: Pack;
   reader: string;
@@ -48,6 +49,7 @@ export function Letter({
   onChanged: () => void;
   onReview: () => void;
   onSteps: (open: Target) => void;
+  mended: number; // times everything was read again after trouble
 }) {
   const name = pack.letter?.name ?? "";
   const [shown, setShown] = useState<ScreenShown | null>(null);
@@ -105,6 +107,7 @@ export function Letter({
             <>
               <p className="quiet dated">{view.headline}</p>
               <p>{reader},</p>
+              {owner && pack.no_model !== null && <NoModel why={pack.no_model} />}
               {view.blocks.map((block, index) => (
                 <Part
                   key={`${shown.run_id} ${index}`}
@@ -154,9 +157,9 @@ export function Letter({
         {paper && (
           <Paper key={paper.name} title={paper.title}>
             {paper.name === NOTES ? (
-              <Memory onChanged={onChanged} />
+              <Memory key={mended} onChanged={onChanged} />
             ) : paper.name === LIMITS ? (
-              <Agent owner={owner} onChanged={onChanged} onReview={onReview} />
+              <Agent key={mended} owner={owner} onChanged={onChanged} onReview={onReview} />
             ) : (
               <Figures
                 name={paper.name}
@@ -208,6 +211,7 @@ function Part({ block, shown, around }: { block: Block; shown: ScreenShown; arou
   const [open, setOpen] = useState<number | null>(null); // which of its facts is pressed
   const pressed = useRef<HTMLElement | null>(null); // where the keyboard goes when it closes
   if (block.type === "queue_link") {
+    if (!around.owner) return null; // only an owner can decide there
     return (
       <p>
         <button className="link" onClick={around.onReview}>
@@ -241,6 +245,9 @@ function Part({ block, shown, around }: { block: Block; shown: ScreenShown; arou
         )}
       </div>
     );
+  }
+  if (block.type === "buildup" || block.type === "lines") {
+    return <Drawn block={block} shown={shown} around={around} />;
   }
   if (block.type !== "paragraph") return null;
   const said = (
@@ -282,6 +289,41 @@ function Part({ block, shown, around }: { block: Block; shown: ScreenShown; arou
         <Behind key={open} fact={fact} shown={shown} around={around} onClose={close} />
       )}
     </>
+  );
+}
+
+/** A chart in the letter. What is behind it opens under it, as under a sentence. */
+function Drawn({
+  block,
+  shown,
+  around,
+}: {
+  block: Extract<Block, { type: "buildup" | "lines" }>;
+  shown: ScreenShown;
+  around: Around;
+}) {
+  const [question, setQuestion] = useState<string | null>(null);
+  const pressed = useRef<HTMLElement | null>(null);
+  const press = (id: string) => {
+    pressed.current = document.activeElement as HTMLElement | null;
+    setQuestion(id);
+  };
+  return (
+    <div className="chart">
+      {block.type === "buildup" ? <Growing block={block} onPress={press} /> : <Small block={block} onPress={press} />}
+      {question !== null && (
+        <Behind
+          key={question}
+          fact={{ text: block.label, question, pick: null, rows: true }}
+          shown={shown}
+          around={around}
+          onClose={() => {
+            setQuestion(null);
+            pressed.current?.focus();
+          }}
+        />
+      )}
+    </div>
   );
 }
 
@@ -393,6 +435,8 @@ function Behind({
                   onPick={(pick) => void look(pick)}
                   onRows={setRows}
                 />
+              ) : block.type === "lines" ? (
+                <Small key={index} block={block} onPress={setRows} />
               ) : null,
             )}
           </>

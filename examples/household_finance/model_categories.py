@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from household_finance.batches import BATCH, ModelResult, Note, run_batches
+from household_finance.batches import BATCH, ModelResult, Note, Watch, run_batches
 from household_finance.categorize import CategorizeError, Connection, refused
 from household_finance.examples import Filed, choose, filed_stores, refused_for, rejected
 from household_finance.kinds import OpenStore, open_shops, open_stores, suggest_for
@@ -232,6 +232,7 @@ def ask_in_batches(
     show: Callable[[Connection, Sequence[OpenStore]], Shown] = _nothing,
     save: Callable[[ModelResult, Sequence[OpenStore], dict[int, str], Said], None],
     finish: Callable[[ModelResult], None] = lambda _: None,
+    watch: Watch = lambda _asked, _all: True,
 ) -> ModelResult:
     """Ask which of `categories` fits each store that `find` gives.
 
@@ -265,6 +266,7 @@ def ask_in_batches(
         take=take,
         finish=finish,
         surface=surface,
+        watch=watch,
     )
 
 
