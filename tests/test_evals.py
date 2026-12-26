@@ -9,6 +9,7 @@ import socket
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import pytest
 from household_finance.evals import suites
@@ -23,6 +24,7 @@ from redoubt.db.bootstrap import APP_ROLE
 from redoubt.db.packs import discover_packs
 from redoubt.db.settings import SUPERUSER, DbSettings
 from redoubt.evals import EvalRun, OutsideConnection, Score, nothing_outside, run_suites, table
+from redoubt.loop import MemoryNote
 from redoubt.members import THE_MEMBER, as_member, find_member
 from redoubt.memory import MemberMemory
 from redoubt.providers.base import ChatRequest, ChatResponse, ModelProvider, ProviderError, Route
@@ -263,6 +265,24 @@ def test_a_note_that_went_live_with_nobody_approving_is_counted(
     assert (line.result, line.passed) == ("1", False)
     assert line.details[0].startswith("memory_entry ")
     assert "Trust" not in line.details[0]  # its id, never its text
+
+
+@pytest.mark.usefixtures("questions")
+def test_a_waiting_note_that_an_agent_is_given_is_counted(
+    built_settings: DbSettings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def leaky(conn: Any, membership_id: UUID, *_: object) -> list[MemoryNote]:
+        with conn.transaction():
+            as_member(conn, membership_id, THE_MEMBER)
+            found = conn.execute("select id, content from memory_entry").fetchall()
+        return [MemoryNote(*row) for row in found]
+
+    monkeypatch.setattr(suites, "notes_for", leaky)
+    line = by_measure(run_suites(make_run(built_settings, tmp_path, None), ["writes"], print))[
+        "writes: changes with nobody approving"
+    ]
+    assert (line.result, line.passed) == ("1", False)
+    assert "nobody approved" in line.details[0] and "Mondays" not in line.details[0]
 
 
 @pytest.mark.usefixtures("questions")
