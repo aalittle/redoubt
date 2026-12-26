@@ -74,7 +74,9 @@ Measured on Dec 26, 2026, and not part of the run above (#173, [ADR 0061](adr/00
 
 **More are right and fewer are wrong, and 8 of 40 were still answered with something else.** The reading showed what each was taken for. The last row was measured once, before anyone who changes the reader had read the questions. Reading them then showed plain mistakes, such as a month spelled "janurary" that was dropped without a word. With those fixed it is 30 right, none wrong, and all 5 declined that should be. That says only that the fixes work: the questions are used up.
 
-On the 40 older questions above, first answers are now 18 right, 13 wrong and 9 declined, from 17, 12 and 11 just before this change. One of the 13 is "did we spend more on restaurants in July or August", which now gives the difference and both months, where the saved answer is the larger month. "What was left over in October" is another: the saved answer counts savings interest as money in.
+On the 40 older questions above, first answers are now 18 right, 14 wrong and 8 declined, from 17, 12 and 11 just before this change. Two of the newly counted as wrong are close to right. "What percent of our grocery money goes to Bright Basket?" gives 73.5, and the saved answer has two decimals. "Did we spend more on restaurants in July or August" gives both months and the difference, and the saved answer is the larger month. "What was left over in October" was wrong before and is wrong now: the saved answer counts savings interest as money in.
+
+A second reviewer then typed about 330 more questions to trip it up, and found eight ways to be misread, such as a percentage change read as a share. Those are declined now.
 
 The author is a Claude model, as the reader's is. `tests/test_more_questions.py` keeps the 35.
 

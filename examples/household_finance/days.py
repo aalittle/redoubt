@@ -80,6 +80,12 @@ WEEK_OF = re.compile(
 )
 SINCE = re.compile(r"\bsince\s+(?:the\s+(?:start|beginning)\s+of\s+)?")
 OPEN = re.compile(r"\b(?:before|after|until|till|up to|by|as of|starting)\s+(?:the\s+)?$")
+# A second period, or more about the first: only one is read, so the question is declined.
+ANOTHER = re.compile(
+    rf"\b(?:{MONTH_WORD.replace('|may|', '|')}|in may|yesterday|today|tonight|weeks?|weekends?"
+    rf"|days?|months?|quarters?|years?|20\d\d|until|till|{'|'.join(WEEKDAYS)})\b"
+    r"|(?:,|\band|\bor)\s+(?:the\s+)?\d{1,2}(?:st|nd|rd|th)?\b(?!\s*\w)"
+)
 FROM = re.compile(r"\bfrom\s+(?:the\s+)?$")
 HALF_OF = re.compile(rf"\b(first|second) half of ({MONTH_WORD}){_YEAR}\b")
 NO_MONTH = re.compile(  # "the 5th", "the first of the weeks", "on Fridays", "at Easter"
@@ -119,6 +125,13 @@ def read_days(q: str, today: date) -> tuple[Days, str] | None:
             raise NoSuchDay(m.group(0))
         return None
     days, words = found
+    # "October 3 and October 17" is two days. "Between" them is all of them.
+    if re.search(r"\d.*\band\b", words) and not re.search(
+        r"\bbetween\s+(?:the\s+)?$", q[: q.index(words)]
+    ):
+        raise NoSuchDay(words)
+    if m := ANOTHER.search(q.replace(words, " ", 1)):
+        raise NoSuchDay(f"{words} ... {m.group(0).strip(' ,')}")
     # "After October 5" is not October 5, and nothing here knows where it ends.
     before = q[: q.index(words)]
     open_ended = FROM.search(before) and days.first == days.last and re.search(r"\d", words)
@@ -128,12 +141,20 @@ def read_days(q: str, today: date) -> tuple[Days, str] | None:
 
 
 def _since(q: str, start: re.Match[str], today: date) -> tuple[Days, str]:
+    days, words = _start(q, start, today)
+    if m := ANOTHER.search(q.replace(words, " ", 1)):
+        raise NoSuchDay(f"{words} ... {m.group(0).strip(' ,')}")
+    return days, words
+
+
+def _start(q: str, start: re.Match[str], today: date) -> tuple[Days, str]:
     after = q[start.end() :]
     if m := re.match(rf"(?:last\s+)?({'|'.join(WEEKDAYS)})\b", after):
         back = (today.weekday() - WEEKDAYS.index(m.group(1))) % 7 or 7
         return Days(today - timedelta(days=back), today), start.group(0) + m.group(0)
     if (named := _named(after, today)) and after.startswith(named[1]):
-        return _span(named[0].first, today), start.group(0) + named[1]
+        last = today if named[0].first == named[0].last else named[0].last  # "until" is in it
+        return _span(named[0].first, last), start.group(0) + named[1]
     if m := re.match(rf"({MONTH_WORD}){_YEAR}\b", after):
         month = MONTHS[m.group(1)]
         return _span(_day(m.group(2), month, "1", today), today), start.group(0) + m.group(0)

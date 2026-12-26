@@ -35,7 +35,6 @@ from household_finance.days import (
 from household_finance.shapes import (
     CANT,
     HIDDEN,
-    OTHERWISE,
     SHARE,
     SPENT,
     NotRead,
@@ -44,6 +43,7 @@ from household_finance.shapes import (
     is_difference,
     is_left_over,
     read_difference,
+    read_left_over,
     read_share,
 )
 from household_finance.splits import SHOWN_NAME
@@ -444,7 +444,8 @@ def _has(phrase: str, text: str) -> bool:
 
 
 EXCLUDE = re.compile(
-    r"(?:not counting|leaving out|leave out|leaving aside|excluding|except(?: for)?|"
+    r"(?:not counting|not including|besides|leaving out|leave out|leaving aside|excluding|"
+    r"except(?: for)?|"
     r"but not(?: at)?|not at|"
     r"other than|apart from|aside from|outside of|without|ignoring|minus)\s+([a-z' ]+?)"
     r"(?=[,.?;]|$| and | or | in | for | this| last| during)"
@@ -846,6 +847,10 @@ def _read_amounts(q: str, reading: FinanceReading, sources: dict[str, Source]) -
     def money(text: str) -> Decimal:
         return Decimal(text.replace(",", ""))
 
+    if re.search(r"\$\s*[\d,.]+ or (?:over|under|above|below|more than|less than)\s*\$", q):
+        reading.problems.append(("", "could not read one amount or another"))
+    if re.match(r"(?:so )?(?:did|do|does|have|has|had|is|are|was|were)\b", q) and "$" in q:
+        reading.problems.append(("", "a yes or no about an amount can't be read yet"))
     if m := BETWEEN_AMOUNTS.search(q):
         low, high = (money(text) for text in m.groups() if text)
         reading.min_amount, reading.max_amount = low - CENT, high + CENT
@@ -995,10 +1000,13 @@ def _read_shape(
     """A difference, a share, or what was left over: the questions that need two totals. None if
     the question is none of these. One that can't be read is a problem, and never one total."""
     try:
+        if re.search(r"\b(?:not|never|no)\b|n't\b", EXCLUDE.sub(" ", named.text)):
+            if is_left_over(rest) or SHARE.search(rest) or is_difference(named.text):
+                raise NotRead("could not tell what 'not' leaves out")
+            return None
         if is_left_over(rest):
-            if OTHERWISE.search(rest):
-                raise NotRead("what was left over can be read for one period, and not for each")
             _only_a_period(reading)
+            read_left_over(named, today, read_period, NOT_A_NAME)
             reading.measure, reading.categories = "spend", []
             kind = "left_over"
         elif SHARE.search(rest):
@@ -1012,6 +1020,8 @@ def _read_shape(
             kind = "share"
             sources["share_of"] = "question"
         elif kind_from_words(rest) == "compare" or is_difference(named.text):
+            if reading.min_amount is not None or reading.max_amount is not None:
+                raise NotRead("a comparison can't have an amount in it yet")
             one, two = read_difference(named, today, read_period, NOT_A_NAME)
             _take(reading, one)
             reading.against = _against(one, two)
@@ -1164,6 +1174,8 @@ def read_question(question: str, vocab: Vocabulary, today: date) -> FinanceReadi
     if reading.excluded_merchants:
         sources["excluded_merchants"] = "question"
 
+    if reading.measure == "income" and kind not in SHAPES and SPENT.search(rest):
+        reading.problems.append(("measure", "could not tell if you mean income or spending"))
     # Words inside "not counting transfers" leave something out; they don't block the reading.
     other_words = EXCLUDE.sub(" ", rest)
     if reading.days is not None:
@@ -1354,6 +1366,8 @@ def _parse_against(value: str, reading: FinanceReading, vocab: Vocabulary) -> Ag
         months = parse_months(value)
         return Against(months=tuple(months or ()))
     names = _list(value, "none")
+    if not names:
+        raise CorrectionError(f"'{value}' names nothing to compare with")
     for name, choices in (
         ("categories", vocab.categories),
         ("merchants", tuple(vocab.merchants)),
@@ -1445,6 +1459,11 @@ def build_sql(reading: FinanceReading, vocab: Vocabulary) -> tuple[str | None, l
         missing.append("could not tell what to compare with (against)")
     if kind == "left_over" and (named_parts := _parts_of_all(reading)):
         missing.append(f"what was left over is of everything; clear {', '.join(named_parts)}")
+    if kind in ("share", "left_over") and measure != "spend":
+        missing.append(f"{kind} is worked out from spending; set measure to spend")
+    whole = reading.share_of if kind == "share" else None
+    if whole not in (None, "spending", "income") and not getattr(reading, whole):
+        missing.append(f"a share of {whole} needs their names")
     if kind == "share" and reading.share_of != "categories":
         out = [name for name in reading.categories if name in (vocab.left_out or ())]
         if out:

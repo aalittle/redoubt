@@ -29,6 +29,6 @@ A better local model could fill in a reading one day. Until then code reads the 
 ## Consequences
 
 - The reading shows four more lines, for every question.
-- A difference or share of counts and averages is still declined. So is "than usual".
+- A difference or share of counts and averages is still declined. So are "than usual", a change as a percentage, three things at once, and a second period in one question.
 - A category left out of totals can't be a share of spending. It is declined and says why.
 - The letter's sentence (ADR 0055) has no lists for these, and says so.

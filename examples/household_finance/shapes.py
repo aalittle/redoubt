@@ -7,7 +7,6 @@ a question about Costco. See ADR 0061.
 """
 
 import re
-from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Protocol
@@ -28,7 +27,7 @@ FEWER = re.compile(r"\b(?:less|lower|smaller|cheaper|down|decreased?|drop|droppe
 OTHERWISE = re.compile(  # words that make it another question than one sum minus another
     r"\b(?:average|usual|usually|typical|normal|budget|how many|how often|times|purchases|visits?"
     r"|transactions|charges|each|every|per|biggest|largest|smallest|highest|lowest|which months?"
-    r"|what months?|months did|a (?:month|week|day|year))\b"
+    r"|what months?|months did|most|least|a (?:month|week|day|year))\b"
 )
 SHARE = re.compile(
     r"\b(?:percent|percentage|proportion|portion|fraction)\b|\b(?:share|slice) of\b|%"
@@ -51,12 +50,15 @@ INCOME = re.compile(r"\b(?:income|earnings|paycheques?|paychecks?|salary|pay|tak
 SPENT = re.compile(r"\b(?:spen[dt]|spending|expenses|costs?)\b")
 LEFT_OVER = re.compile(
     r"\b(?:left ?over|left of (?:my|our|the) (?:pay|income|salary|paycheques?|paychecks?|earnings)"
-    r"|net (?:income|savings)|(?:did|have|do) (?:i|we) (?:save|saved|keep|kept)"
+    r"|net (?:income|savings)|(?:did|have|do) (?:i|we) (?:save|saved|(?:keep|kept)(?! \w+ing\b))"
     r"|(?:was|were|is|have|had|did i have|did we have) (?:there )?(?:\w+ )?left"
     r"(?= (?:over|after|at the end|in|from|last|this|for)\b|\s*[?.]|\s*$)"
     r"|come out ahead|break even)\b"
 )
-JOINS_INCOME = re.compile(r"\b(?:than|minus|less|versus|vs|compared?|after|difference|exceed)\b")
+JOINS_INCOME = re.compile(
+    r"\b(?:than|minus|versus|vs|compared?|difference|exceed|once"
+    r"|less (?:my |our |all )?(?:spending|expenses|what))\b"
+)
 AHEAD = re.compile(r"\bleft to spend\b|\bbudget\b|\bwill\b|\bgoing to\b")
 BEFORE = re.compile(
     r"\b(?:the )?(?:month|year) before(?: (?:that|it))?\b|\b(?:previous|prior) (?:month|year)\b"
@@ -77,6 +79,9 @@ KNOWN = frozenset(
     """.split()  # noqa: SIM905
 )
 HIDDEN = r"qxz[a-z]+qxz"
+LEFT_WORDS = frozenset(
+    "left minus end ended bills once off take taken taking u work remaining over".split()  # noqa: SIM905
+)
 CANT = "comparisons between two things can't be read yet"
 
 
@@ -202,6 +207,30 @@ def _unknown(text: str, known: frozenset[str], periods: tuple[Period, ...]) -> s
     return None
 
 
+def read_left_over(
+    hidden: Hidden, today: date, read_period: PeriodReader, known: frozenset[str]
+) -> Period:
+    """The one period that it is asked for. Income and spending have to be of the same one."""
+    text = hidden.text
+    if SHARE.search(text):
+        raise NotRead("a percentage of what was left over can't be read yet")
+    if OTHERWISE.search(text):
+        raise NotRead("what was left over can be read for one period, and not for each")
+    cut = _cut(text)
+    if LEFT_OVER.search(text) and (cut or EITHER.search(text) or MOVED.search(text)):
+        raise NotRead("what was left over can't be compared yet")
+    if cut:
+        here, there = _periods(*cut, today, read_period)
+        if here and there and not here.same(there):
+            raise NotRead("the two sides are of two periods")
+    period = read_side_period(text, today, read_period)
+    if not period:
+        raise NotRead("what was left over needs a period, such as a month")
+    if (word := _unknown(text, known | LEFT_WORDS, (period,))) is not None:
+        raise NotRead(f"could not read '{word}' in a question about what was left over")
+    return period
+
+
 def read_difference(
     hidden: Hidden, today: date, read_period: PeriodReader, known: frozenset[str]
 ) -> tuple[Side, Side]:
@@ -209,12 +238,20 @@ def read_difference(
     cut = _cut(hidden.text)
     if cut is None or OTHERWISE.search(hidden.text):
         raise NotRead(CANT)
+    if COMPARED.search(hidden.text) and MOVED.search(hidden.text):
+        raise NotRead("one change can't be compared with another yet")
     left, right = cut
     here, there = _periods(left, right, today, read_period)
     if (word := _unknown(hidden.text, known, (here, there))) is not None:
         raise NotRead(f"{CANT}, and '{word}' is not a known name")
     mine, other = _names(hidden, left), _names(hidden, right)
     both = [name for name in mine if name in other and mine[name] != other[name]]
+    # "Dining, groceries or gas" has three sides.
+    if COMPARED.search(hidden.text) is None and (
+        any(len(names[name]) > 1 for names in (mine, other) for name in both)
+        or any(p.months and (not p.words or "," in p.words) for p in (here, there))
+    ):
+        raise NotRead("only two things can be compared")
     if here and there and not here.same(there):
         if both or (mine and other and mine != other):
             raise NotRead("the two sides differ in more than one way")
@@ -243,6 +280,8 @@ def read_share(hidden: Hidden, period: Period, known: frozenset[str], narrowed: 
     """What the larger total keeps: "spending", "income", or the one field whose names it has.
     `narrowed` is whether an amount narrows the part."""
     text = hidden.text
+    if any(p.search(text) for p in (COMPARED, MOVED, BETWEEN, EITHER)):
+        raise NotRead("a change as a percentage can't be read yet")
     if OTHERWISE.search(text.replace("purchases", " ") if narrowed else text):
         raise NotRead("this kind of percentage can't be read yet")
     if (word := _unknown(text, known, (period,))) is not None:
@@ -267,7 +306,3 @@ def read_share(hidden: Hidden, period: Period, known: frozenset[str], narrowed: 
     if len(every) == len(kept) and not narrowed:
         raise NotRead("could not tell what part is meant")
     return next(iter(kept), "spending")
-
-
-def names_text(names: Mapping[str, tuple[str, ...]]) -> str:
-    return "; ".join(", ".join(values) for values in names.values() if values)

@@ -144,6 +144,7 @@ def test_what_was_left_over_is_income_minus_spending(question: str) -> None:
         ("over the last two weeks", "2026-10-22 to 2026-11-04"),
         ("since October 15", "2026-10-15 to 2026-11-04"),
         ("since September", "2026-09-01 to 2026-11-04"),
+        ("since October 5 until October 12", "2026-10-05 to 2026-10-12"),
         ("since the start of 2026", "2026-01-01 to 2026-11-04"),
         ("since Monday", "2026-11-02 to 2026-11-04"),
         ("since November 10", "2025-11-10 to 2026-11-04"),  # the most recent one
@@ -207,6 +208,28 @@ def test_amounts(words: str, least: str, most: str) -> None:
         ("What percent of my spending went to savings?", "left out of totals"),
         ("How much did I save on groceries?", "all income and spending"),
         ("What was left over each month this year?", "not for each"),
+        ("What percent less did I spend on gas in October than September?", "change as a perc"),
+        ("By what percent did groceries go up from September to October?", "change as a perc"),
+        ("How much more did we save in October than September?", "can't be compared"),
+        ("Did we spend more in October than we made in September?", "two periods"),
+        ("What percent of my income did I save last month?", "percentage of what was left"),
+        ("How much money do I have left?", "needs a period"),
+        ("Leftover food spending in October", "'food'"),
+        ("How much did I spend after my paycheque in October?", "income or spending"),
+        ("Did we spend more on dining, groceries or gas in October?", "only two"),
+        ("Compare groceries in July, August and September", "only two"),
+        ("Did groceries go up more than dining from September to October?", "one change"),
+        ("Which category went up the most from September to October?", "comparisons"),
+        # One of two amounts, or a yes or no about a total.
+        ("How many purchases under $20 or over $100 in October?", "one amount or another"),
+        ("Have we spent less than $300 on groceries this month?", "yes or no"),
+        # A second period.
+        ("Groceries from September to October 15", "september"),
+        ("Groceries between September 10 and yesterday", "yesterday"),
+        ("Gas on October 3, 10 and 17", "and 17"),
+        ("Gas on October 3 and October 10", "october 10"),
+        ("Gas on October 5 last year", "year"),
+        ("Gas last week and the week before", "week"),
         # Days that can't be, or that nothing says where they end.
         ("Groceries on February 30", "february 30"),
         ("Groceries after October 5", "october 5"),
@@ -225,6 +248,13 @@ def test_amounts(words: str, least: str, most: str) -> None:
 def test_what_could_be_misread_is_declined(question: str, why: str) -> None:
     reading = read(question)
     assert reading.sql is None and why in "; ".join(reading.missing)
+
+
+def test_what_a_two_sided_question_leaves_out_is_left_out_of_both() -> None:
+    more = shown("How much more did we spend in October than September not including rent?")
+    assert more["excluded_categories"] == "Rent" and more["categories"] == "any"
+    share = shown("What percent of my spending was groceries not including Costco in October?")
+    assert share["excluded_merchants"] == "costco whse" and share["merchants"] == "any"
 
 
 def test_all_spending_in_a_period_needs_no_other_word() -> None:
@@ -253,9 +283,15 @@ def test_the_new_fields_can_be_corrected() -> None:
         ("days", "2026-02-30"),
         ("days", "2026-10-05..2026-10-01"),
         ("share_of", "groceries"),
+        ("against", ","),
     ]:
         with pytest.raises(CorrectionError):
             read(question, {field: value})
+    share = {"kind": "share", "share_of": "merchants"}
+    assert "needs their names" in read("Groceries", share).missing[0]
+    for kind in ("share", "left_over"):
+        fixed = {"kind": kind, "measure": "refunds"}
+        assert "set measure to spend" in read("October", fixed).missing[0]
     with pytest.raises(CorrectionError, match="not used"):
         read("Groceries", {"against": "Dining"})
 
