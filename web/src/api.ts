@@ -17,6 +17,8 @@ export type Pack = {
   queue: { title: string } | null;
   forms: { name: string; title: string; fields: Field[] }[];
   importer: { title: string; fields: Field[] } | null;
+  /** Whether the pack offers a first list of groups. */
+  starting: boolean;
   screens: { name: string; title: string }[];
   /** The page of sentences, and which of the screens come with it. */
   letter: { name: string; enclosed: string[] } | null;
@@ -190,6 +192,20 @@ export type Queue = {
 export type NextTime = { label: string; lines: [string, string][]; values: Record<string, string> };
 /** One short round of asking the local model. `asked` goes back in the next one. */
 export type Guesses = { suggested: number; unsure: number; asked: string[]; left: number; failed: string | null };
+/** The first list of groups, and how the model is getting on with it. */
+export type StartingShown = {
+  title: string;
+  form: string;
+  model: boolean;
+  work: { state: "idle" | "working" | "done"; asked: number; of: number; message: string };
+  view: {
+    list: string;
+    intro: string;
+    groups: { name: string; holds: string }[];
+    notes: string[];
+    suggested: boolean;
+  } | null;
+};
 export type Outcome = { status: string; message: string; changes: number; proposal?: string | null };
 export type Answer = {
   run_id: string;

@@ -169,6 +169,57 @@ class NoteBody(_Body):
     private: bool = False  # for one agent only
 
 
+@dataclass(frozen=True)
+class Work:
+    """How a piece of work in the background is going."""
+
+    state: Literal["idle", "working", "done"] = "idle"
+    asked: int = 0
+    of: int = 0
+    message: str = ""  # once done: what the person should know
+
+
+class Background:
+    """One piece of work at a time, in a thread of its own, which the page asks after."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._work = Work()
+        self._stop = False
+
+    def now(self) -> Work:
+        with self._lock:
+            return self._work
+
+    def stop(self) -> None:
+        with self._lock:
+            self._stop = True
+
+    def start(self, work: Callable[[Callable[[int, int], bool]], str]) -> bool:
+        """False if something is being done already."""
+        with self._lock:
+            if self._work.state == "working":
+                return False
+            self._work, self._stop = Work("working"), False
+
+        def watch(asked: int, of: int) -> bool:
+            with self._lock:
+                self._work = Work("working", asked, of)
+                return not self._stop
+
+        def run() -> None:
+            message = "It could not finish."
+            try:
+                message = work(watch)
+            finally:
+                with self._lock:
+                    self._work = Work("done", message=message)
+
+        # A daemon, so that Ctrl-C ends the server without waiting for the model.
+        threading.Thread(target=run, daemon=True, name="starting list").start()
+        return True
+
+
 class _NoDatabase(Exception):
     """Internal: a request could not connect to the database, so it did nothing."""
 
@@ -374,6 +425,7 @@ def create_app(services: Services) -> Guard:
                     "title": importer.title,
                     "fields": [asdict(f) for f in importer.fields(conn)],
                 },
+                "starting": surface.starting is not None,
                 "screens": [{"name": s.name, "title": s.title} for s in surface.screens],
                 "letter": None
                 if surface.letter is None
@@ -435,6 +487,63 @@ def create_app(services: Services) -> Guard:
             member = member_of(conn, request)
             record = Record() if surface.record is None else surface.record.read(conn)
             return strip_controls_value(agent_json(conn, record, member.id, services.tests))
+
+    # --- the first list of groups ---
+
+    first_list = Background()
+
+    @app.get("/api/starting")
+    def starting(request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        if surface.starting is None:
+            raise HTTPException(404, "the installed packs have no starting list")
+        now = first_list.now()  # first, so that a list made in between is not called missing
+        with database() as conn:
+            member_of(conn, request)
+            view = surface.starting.view(conn)
+        # A group's name comes back when it is saved, so it is sent as stored.
+        shown = None
+        if view is not None:
+            groups = [{"name": g.name, "holds": strip_controls(g.holds)} for g in view.groups]
+            shown = {**strip_controls_value(asdict(view)), "groups": groups}
+        return {
+            "title": surface.starting.title,
+            "form": surface.starting.form,
+            "model": services.local is not None and services.pack is not None,
+            "work": strip_controls_value(asdict(now)),
+            "view": shown,
+        }
+
+    @app.post("/api/starting/suggest")
+    def suggest_starting(body: _Body, request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        """Start asking the model, and answer at once: a browser may give up on a slow reply."""
+        with database() as conn:
+            member = owner_of(conn, request, "ask the model for a list")
+        starter, local, pack = surface.starting, services.local, services.pack
+        if starter is None or local is None or pack is None:
+            raise HTTPException(409, "there is no local model to ask")
+
+        def work(watch: Callable[[int, int], bool]) -> str:
+            root, key = services.trace_root, services.master_key
+            try:
+                with database() as conn:
+                    return starter.suggest(conn, member, root, pack(), local, key, watch)
+            except (SurfaceError, SessionError) as error:
+                return f"It could not finish: {error}."
+            except Exception as error:  # nobody else hears of it, and its words can quote anything
+                name = type(error).__name__
+                log.failed("POST /api/starting/suggest", f"unexpected {name}")
+                return "It could not finish. The terminal and the trace say more."
+
+        if not first_list.start(work):
+            raise HTTPException(409, "the model is making a list already")
+        return {"started": True}
+
+    @app.post("/api/starting/stop")
+    def stop_starting(body: _Body, request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        with database() as conn:
+            owner_of(conn, request, "stop the model")
+        first_list.stop()
+        return {"stopping": True}
 
     def queue_of() -> Any:
         if surface.queue is None:

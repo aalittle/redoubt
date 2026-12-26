@@ -49,7 +49,9 @@ The first file decides whether the household is real or fictional. The two can't
 
 ## Categorize
 
-A new household has no categories. The local model can suggest some from what you imported. In a terminal:
+A new household has no categories. After your first import, the page asks the local model for a list and shows how far it is. Rename, join or drop what you like, then choose **Save**. Saving adds the names only. With no model, it offers a plain list to start from.
+
+You can also do this in a terminal:
 
 ```bash
 uv run redoubt category suggest
