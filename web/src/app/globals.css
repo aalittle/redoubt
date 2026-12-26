@@ -113,6 +113,13 @@ nav button + button::after { content: ""; order: -1; width: 28px; height: 6px; m
 .who { display: flex; align-items: center; gap: 8px; }
 .who label { display: flex; align-items: center; gap: 8px; }
 .who label span { color: var(--quiet); font-size: 15px; }
+.trouble { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px 24px; margin: 16px clamp(16px, 4vw, 48px); padding: 20px 24px; border: 3px solid var(--ink); border-left-width: 14px; border-radius: 14px; background: var(--paper); color: var(--ink); }
+.trouble > div { flex: 1 1 420px; min-width: 0; }
+.trouble h2 { display: flex; align-items: center; gap: 8px; font-size: 22px; }
+.trouble p { margin-top: 6px; }
+.note.over { margin: 16px clamp(16px, 4vw, 48px); }
+.no-model { padding: 14px 18px; border: 2px solid var(--line); border-radius: 8px; font: 16px/1.5 "Figtree Variable", system-ui, sans-serif; }
+.no-model p + p { margin-top: 6px; }
 .plain, main > .note:not(.empty) { margin: 24px clamp(16px, 4vw, 48px); }
 
 /* The three promises. Every state has its own shape: ring with a tick, disc with a number, square
