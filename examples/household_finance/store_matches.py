@@ -244,7 +244,7 @@ def describe_match_stores(conn: Connection, payload: MatchStores) -> list[tuple[
             ("Categories", "the two are filed differently, so the store will not suggest one")
         )
     lines.append(("Stays the same", "every transaction, its category and your total spending"))
-    lines.append(("To take it back", "Remove it on the Agent screen"))
+    lines.append(("To take it back", "Remove it under What you taught me"))
     return lines
 
 

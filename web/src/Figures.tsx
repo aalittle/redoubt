@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   get,
   post,
-  postQuietly,
   type Block,
   type Outcome,
   type Pack,
@@ -12,8 +11,6 @@ import {
   type ScreenShown,
   type Since,
 } from "./api";
-import { GroupRow, reject, save } from "./GroupRow";
-import { leading, version } from "./groups";
 import { asText, Heading, Info, Message, useAction, when } from "./shared";
 import { amount, before, place, said, type Moved, type Sliders } from "./sliders";
 import type { Target } from "./Talk";
@@ -32,7 +29,7 @@ type Around = {
   pack: Pack;
   owner: boolean;
   asked: ReadonlySet<string>; // changes that now wait in Review
-  onAsked: (key: string) => void;
+  onAsked: (key: string, proposal: string) => void;
   onChanged: () => void;
   onAnswered: () => void; // something the page asked, so what is drawn next is all different
   onReview: () => void;
@@ -42,29 +39,28 @@ type Around = {
 /** A pack's screen. The page knows how to draw a figure, and not what any of them is about. */
 export function Figures({
   name,
-  first,
   pack,
   owner,
   looks,
   changes,
+  asked,
+  onAsked,
   onChanged,
   onReview,
   onSteps,
 }: {
   name: string;
-  first: boolean; // the screen the page opens with, which says what changed since the last visit
   pack: Pack;
   owner: boolean;
   looks: number;
   changes: number;
+  asked: ReadonlySet<string>;
+  onAsked: (key: string, proposal: string) => void;
   onChanged: () => void;
   onReview: () => void;
   onSteps: (open: Target) => void;
 }) {
   const [shown, setShown] = useState<ScreenShown | null>(null);
-  const [asked, setAsked] = useState<ReadonlySet<string>>(new Set()); // changes that now wait in Review
-  const onAsked = (key: string) => setAsked((before) => new Set(before).add(key));
-  const [news, setNews] = useState<Since | "lost" | null>(null);
   const loaded = useRef({ at: 0, changes: -1 });
   const newest = useRef(0);
   const { busy, note, act } = useAction();
@@ -79,20 +75,12 @@ export function Figures({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [name],
   );
-  const visit = useCallback(async () => {
-    try {
-      setNews(await postQuietly<Since>("/api/visit"));
-    } catch {
-      setNews("lost");
-    }
-  }, []);
   useEffect(() => {
     const { at, changes: then } = loaded.current;
     if (then === changes && Date.now() - at < OLD) return;
     loaded.current = { at: Date.now(), changes };
     void load();
-    if (first) void visit();
-  }, [load, visit, first, looks, changes]);
+  }, [load, looks, changes]);
 
   // The button that was pressed is gone by then, so the keyboard goes to what took its place.
   const top = useRef<HTMLDivElement>(null);
@@ -120,7 +108,6 @@ export function Figures({
             <Heading about="figures">{view.headline}</Heading>
           </div>
           <p className="lead">{view.summary}</p>
-          {news && <Changed news={news} />}
           <Blocks shown={shown} view={view} pick={null} around={around} />
         </>
       )}
@@ -137,7 +124,7 @@ export const NoFigures = ({ error }: { error: string }) => (
 
 /** A screen's blocks, the rows behind the one that was pressed, and what is left out. `pick` is set
  * for the closer look inside a screen, whose headings are one step down. */
-function Blocks({
+export function Blocks({
   shown,
   view,
   pick,
@@ -221,16 +208,6 @@ function Blocks({
           <Apart key={index} block={block} title={Title} onPress={press} />
         ) : block.type === "choice" ? (
           <Closer key={index} block={block} asOf={shown.run_id} around={around} />
-        ) : block.type === "queue_link" && pack.queue ? (
-          <Decisions
-            key={index}
-            block={block}
-            pack={pack}
-            owner={owner}
-            asOf={shown.run_id}
-            onChanged={onChanged}
-            onReview={onReview}
-          />
         ) : null,
       )}
       <section>
@@ -246,7 +223,7 @@ function Blocks({
 }
 
 /** What changed since this member last looked. On their first visit there is nothing to say. */
-function Changed({ news }: { news: Since | "lost" }) {
+export function Changed({ news }: { news: Since | "lost" }) {
   if (news === "lost") return <p className="quiet">What changed since you last looked can't be read right now.</p>;
   if (news.since === null) return null;
   if (news.items.length === 0) {
@@ -331,8 +308,8 @@ function Parts({ block, onPress }: { block: Of<"listing">; onPress: (id: string)
     <section>
       <h3>{block.label}</h3>
       <ul className="bars">
-        {block.rows.map((row) => (
-          <li key={row.label}>
+        {block.rows.map((row, index) => (
+          <li key={index}>
             <span>{row.label}</span>
             <span className="bar" aria-hidden="true">
               <span style={{ width: `${share(row.size, most)}%` }} />
@@ -374,8 +351,8 @@ function Described({
 }) {
   return (
     <ul className="lines">
-      {items.map((item) => (
-        <li key={item.label}>
+      {items.map((item, index) => (
+        <li key={index}>
           <div className="apart">
             <div className="line-head">
               <strong>{item.label}</strong>
@@ -505,11 +482,43 @@ function Closer({ block, asOf, around }: { block: Of<"choice">; asOf: string; ar
   );
 }
 
+/** A chart's own numbers, for a person who can't see it or wants them exactly. */
+function Numbers({ of, heads, rows }: { of: string; heads?: string[]; rows: string[][] }) {
+  return (
+    <details className="numbers">
+      <summary aria-label={`The numbers: ${of}`}>The numbers</summary>
+      <table>
+        {heads && (
+          <thead>
+            <tr>
+              {heads.map((head) => (
+                <th key={head} scope="col">
+                  {head}
+                </th>
+              ))}
+            </tr>
+          </thead>
+        )}
+        <tbody>
+          {rows.map(([first, ...others]) => (
+            <tr key={first}>
+              <th scope="row">{first}</th>
+              {others.map((value, at) => (
+                <td key={at}>{value}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </details>
+  );
+}
+
 const WIDE = 300; // of a line's own drawing, which is then stretched to fit
 const HIGH = 56;
 
 /** A small line for each thing. Each has its own scale, from zero, so only its shape is compared. */
-function Small({ block, onPress }: { block: Of<"lines">; onPress: (id: string) => void }) {
+export function Small({ block, onPress }: { block: Of<"lines">; onPress: (id: string) => void }) {
   return (
     <section>
       <h3>{block.label}</h3>
@@ -556,6 +565,10 @@ function Small({ block, onPress }: { block: Of<"lines">; onPress: (id: string) =
                 </span>
               </div>
               {line.note && <p className="note">{line.note}</p>}
+              <Numbers
+                of={line.label}
+                rows={line.points.map((point) => [point.label, point.value + (point.unfinished ? " so far" : "")])}
+              />
             </li>
           );
         })}
@@ -568,7 +581,7 @@ const TALL = 1000; // of the drawing, which is then stretched to fit
 
 /** One total step by step, beside how earlier ones grew. The slider only looks back: it changes the
  * sentence and the marker, and asks nothing. */
-function Growing({ block, onPress }: { block: Of<"buildup">; onPress: (id: string) => void }) {
+export function Growing({ block, onPress }: { block: Of<"buildup">; onPress: (id: string) => void }) {
   const last = block.so_far.length - 1;
   const [back, setBack] = useState(0); // steps before the last one, so new figures don't move it
   const at = Math.max(0, last - back);
@@ -649,6 +662,14 @@ function Growing({ block, onPress }: { block: Of<"buildup">; onPress: (id: strin
       </div>
       <p>{said}</p>
       {block.note && <p className="quiet">{block.note}</p>}
+      <Numbers
+        of={block.label}
+        heads={["Day", block.names.so_far, block.names.usual]}
+        rows={[
+          ...block.usual.map((usual, step) => [usual.label, block.so_far[step]?.value ?? "none yet", usual.value]),
+          ...block.ends.map((end) => [`${block.names.ends}, ${end.label}`, end.value, ""]),
+        ]}
+      />
       <button className="go" onClick={() => onPress(block.question)}>
         See the rows
       </button>
@@ -723,7 +744,7 @@ function Looks({
   block: Of<"notices">;
   owner: boolean;
   asked: ReadonlySet<string>;
-  onAsked: (key: string) => void;
+  onAsked: (key: string, proposal: string) => void;
   onPress: (id: string) => void;
   onReview: () => void;
 }) {
@@ -749,14 +770,14 @@ function Looks({
                   <button className="small" onClick={onReview}>
                     Waiting in Review
                   </button>
-                ) : (
+                ) : owner && (
                   <button
                     className="small"
-                    disabled={busy || !owner}
+                    disabled={busy}
                     onClick={() =>
                       void act(async () => {
-                        await post(`/api/forms/${item.form}`, { values: item.values });
-                        onAsked(key);
+                        const { proposal } = await post<{ proposal: string }>(`/api/forms/${item.form}`, { values: item.values });
+                        onAsked(key, proposal);
                         return "Nothing has changed yet. Approve it in Review.";
                       })
                     }
@@ -802,8 +823,8 @@ export function OneQuestion({
         <p key={line}>{line}</p>
       ))}
       <div className="row">
-        {block.answers.map((one) => (
-          <button key={one.label} disabled={busy || !owner} onClick={() => answer(one.values)}>
+        {owner && block.answers.map((one) => (
+          <button key={one.label} disabled={busy} onClick={() => answer(one.values)}>
             {one.label}
           </button>
         ))}
@@ -818,83 +839,6 @@ export function OneQuestion({
 }
 
 const EMPTY: Queue = { items: [], choices: [], sections: [], first: [] };
-
-/** The few decisions most worth making, here beside the figures they change. */
-function Decisions({
-  block,
-  pack,
-  owner,
-  asOf,
-  onChanged,
-  onReview,
-}: {
-  block: Of<"queue_link">;
-  pack: Pack;
-  owner: boolean;
-  asOf: string; // the run the figures came from: new figures, so look at the queue again
-  onChanged: () => void;
-  onReview: () => void;
-}) {
-  const [queue, setQueue] = useState(EMPTY);
-  const [lost, setLost] = useState(false); // the queue could not be read
-  const [off, setOff] = useState<ReadonlySet<string>>(new Set());
-  const { busy, note, act } = useAction();
-  const load = useCallback(async () => {
-    try {
-      setQueue(await get<Queue>("/api/queue"));
-      setLost(false);
-    } catch {
-      setQueue(EMPTY);
-      setLost(true);
-    }
-  }, []);
-  useEffect(() => {
-    void load();
-  }, [load, asOf]);
-  const change = (work: () => Promise<string>) =>
-    act(async () => {
-      try {
-        return await work();
-      } finally {
-        await load();
-        onChanged(); // and the figures are asked again
-      }
-    });
-  const groups = leading(queue, block.show);
-  if (groups.length === 0 && !lost && !note) return null;
-  return (
-    <section className="decisions">
-      <Heading about="queue">Worth settling first</Heading>
-      <Message note={note} />
-      {lost && <p className="note bad">What is waiting can't be read right now.</p>}
-      {groups.length > 0 && <p>{block.note}</p>}
-      {groups.length > 0 && !owner && <p className="quiet">You are a viewer. Only an owner can decide these.</p>}
-      {groups.length > 0 && queue.choices.length === 0 && (
-        <p className="quiet">There is nothing to choose from yet. Add some in Review.</p>
-      )}
-      <ul className="groups">
-        {groups.map(({ group, note }) => (
-          <GroupRow
-            key={version(group)}
-            group={group}
-            note={note}
-            same={pack.wording.group}
-            off={off}
-            setOff={setOff}
-            options={queue.choices}
-            sections={queue.sections}
-            disabled={busy || !owner}
-            onSave={(items, choice, also) => change(() => save(items, choice, pack.wording.item, also))}
-            onReject={(ids) => change(() => reject(ids))}
-          />
-        ))}
-      </ul>
-      <button className="go" onClick={onReview}>
-        {block.label}
-      </button>
-    </section>
-  );
-}
 
 const WHOLE = 16; // characters: a date, an amount or a short name stays on one line
 
@@ -913,7 +857,7 @@ export function Rows({
   question: ScreenQuestion;
   owner: boolean;
   asked: ReadonlySet<string>;
-  onAsked: (key: string) => void;
+  onAsked: (key: string, proposal: string) => void;
   onClose: () => void;
   onReview: () => void;
   onSteps: () => void;
@@ -931,14 +875,15 @@ export function Rows({
   }, []);
   // What a row's button sends is not for reading, so its column is not shown.
   const action = found?.action ?? null;
+  const offered = action !== null && owner;
   const sent = action && found?.table ? found.table.columns.indexOf(action.column) : -1;
   const read = (cells: unknown[]) => cells.filter((_, at) => at !== sent);
   const wanted = (row: unknown[]) => ({ ...action?.values, [action?.column ?? ""]: asText(row[sent]) });
   const keyOf = (row: unknown[]) => JSON.stringify([action?.form, wanted(row)]);
   const ask = (row: unknown[]) =>
     void act(async () => {
-      await post(`/api/forms/${action?.form}`, { values: wanted(row) });
-      onAsked(keyOf(row));
+      const { proposal } = await post<{ proposal: string }>(`/api/forms/${action?.form}`, { values: wanted(row) });
+      onAsked(keyOf(row), proposal);
       return "Nothing has changed yet. Approve it in Review.";
     });
   return (
@@ -962,7 +907,7 @@ export function Rows({
                 {read(found.table.columns).map((column) => (
                   <th key={asText(column)}>{asText(column)}</th>
                 ))}
-                {sent >= 0 && <th>change</th>}
+                {offered && sent >= 0 && <th>change</th>}
               </tr>
             </thead>
             <tbody>
@@ -973,14 +918,14 @@ export function Rows({
                       {asText(cell)}
                     </td>
                   ))}
-                  {action && sent >= 0 && (
+                  {offered && sent >= 0 && (
                     <td>
                       {asked.has(keyOf(row)) ? (
                         <button className="small" onClick={onReview}>
                           Waiting in Review
                         </button>
                       ) : (
-                        <button className="small" disabled={busy || !owner} onClick={() => ask(row)}>
+                        <button className="small" disabled={busy} onClick={() => ask(row)}>
                           {action.label}
                         </button>
                       )}

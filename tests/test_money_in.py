@@ -14,6 +14,7 @@ from household_finance.categorize import propose
 from household_finance.generator.household import DEFAULT_SEED
 from household_finance.generator.writer import build_files
 from household_finance.kinds import KINDS
+from household_finance.letter import TOTAL, LetterScreen
 from household_finance.money_in import MoneyRow, to_ask
 from household_finance.screens import MoneyInForm
 from household_finance.spend import build_pack
@@ -98,7 +99,8 @@ def test_a_name_that_was_answered_before_keeps_its_answer(
 def screens(settings: DbSettings) -> Sequence[Any]:
     surface = build_pack(settings, today=lambda: TODAY).surface
     assert surface is not None
-    return surface.screens
+    assert isinstance(surface.letter, LetterScreen)
+    return [surface.letter, *surface.screens]
 
 
 def opened(screen: Any, root: Path) -> dict[str, Any]:
@@ -107,17 +109,13 @@ def opened(screen: Any, root: Path) -> dict[str, Any]:
     return found["view"]
 
 
-def home(settings: DbSettings, root: Path) -> dict[str, Any]:
-    return opened(screens(settings)[0], root)
-
-
 def asking(view: Mapping[str, Any]) -> list[dict[str, Any]]:
     return [block for block in view["blocks"] if block["type"] == "asking"]
 
 
 def total(view: Mapping[str, Any]) -> str | None:
-    found = [b for b in view["blocks"] if b.get("label") == "December so far"]
-    return found[0]["value"] if found else None
+    said = [p for b in view["blocks"] if b["type"] == "paragraph" for p in b["said"]]
+    return next((p["text"] for p in said if isinstance(p, dict) and p["pick"] == TOTAL), None)
 
 
 class Household:
@@ -134,8 +132,8 @@ class Household:
     def world(self) -> World:  # it needs the owner that the first import makes
         return World(self.conn, self.root)
 
-    def home(self) -> dict[str, Any]:
-        return home(self.settings, self.root)
+    def letter(self) -> dict[str, Any]:
+        return opened(screens(self.settings)[0], self.root)
 
     def press(self, block: Mapping[str, Any], at: int) -> str:
         """As the page does: the form drafts, and the owner approves."""
@@ -169,10 +167,10 @@ def test_the_sample_household_with_nothing_filed_shows_no_negative_spending(
     for name, kind in (("chequing", "checking"), ("savings", "savings"), ("visa", "credit")):
         _import(built_settings, files[f"clean/{name}.csv"], f"synthetic_{name}", name, kind, KEY)
     assert household.value("select count(*) from txn where category_id is not null") == 0
-    view = household.home()
+    view = household.letter()
     (first,) = asking(view)
     assert first["label"] == "Is this your pay?" and "PAYROLL" in first["detail"][0]
-    assert total(view) is None and len(view["blocks"]) == 1  # in place of the total
+    assert total(view) is None and len(view["blocks"]) == 2  # in place of the total
 
     # Year has no question on it, and counts none of that money.
     year = opened(screens(built_settings)[1], tmp_path)
@@ -182,9 +180,8 @@ def test_the_sample_household_with_nothing_filed_shows_no_negative_spending(
     while total(view) is None:
         (block,) = asking(view)
         assert household.press(block, YES) == "applied"
-        view = household.home()
-    figures = [b["value"] for b in view["blocks"] if b["type"] == "figure"]
-    assert figures and not [value for value in figures if value.startswith("-")]
+        view = household.letter()
+    assert not (total(view) or "-").startswith("-")
     assert asking(view) == []
 
 
@@ -192,7 +189,7 @@ def test_with_only_a_card_its_payments_are_asked_about_and_leave_the_total(
     household: Household,
 ) -> None:
     assert household.card(*CARD) == 1
-    view = household.home()
+    view = household.letter()
     (block,) = asking(view)
     assert block["label"] == "Is this a payment to your card?"
     assert block["detail"] == ["PAYMENT THANK YOU: 1 deposit, $500.00 in all, on 2026-12-03."]
@@ -202,7 +199,7 @@ def test_with_only_a_card_its_payments_are_asked_about_and_leave_the_total(
         ["2026-12-03", "PAYMENT THANK YOU", "Visa", "500.00"]
     ]
     assert household.press(block, YES) == "applied"
-    view = household.home()
+    view = household.letter()
     assert (total(view), asking(view)) == ("$90.00", [])  # 40 + 60 - 10 back from the bookshop
     made = household.value("select in_totals::text from category where name = 'Card payments'")
     assert made == "false"
@@ -210,19 +207,20 @@ def test_with_only_a_card_its_payments_are_asked_about_and_leave_the_total(
 
 def test_a_no_counts_it_as_money_back(household: Household) -> None:
     household.card(*CARD)
-    (block,) = asking(household.home())
+    (block,) = asking(household.letter())
     assert household.press(block, REFUND) == "applied"
-    view = household.home()
+    view = household.letter()
     assert (total(view), asking(view)) == ("-$410.00", [])  # the person said so
 
 
 def test_not_sure_stays_open_out_of_the_total_and_is_asked_again(household: Household) -> None:
     household.card(*CARD)
-    (block,) = asking(household.home())
+    (block,) = asking(household.letter())
     assert household.press(block, UNSURE) == "applied"
-    view = household.home()
+    view = household.letter()
     assert total(view) == "$90.00"
-    (note,) = [b["note"] for b in view["blocks"] if b.get("label") == "December so far"]
+    closer = opened(screens(household.settings)[0].picked(TOTAL), household.root)
+    (note,) = [b["note"] for b in closer["blocks"] if b["type"] == "listing"]
     assert "1 deposit you haven't named yet, $500.00 in all" in note
     (again,) = asking(view)
     assert [one["label"] for one in again["answers"]] == [
@@ -230,25 +228,27 @@ def test_not_sure_stays_open_out_of_the_total_and_is_asked_again(household: Hous
         "No, money back from a store",
     ]
     assert household.press(again, YES) == "applied"
-    assert asking(household.home()) == []
+    assert asking(household.letter()) == []
 
 
 @pytest.mark.parametrize("answer", [YES, REFUND, UNSURE])
 def test_a_later_import_asks_only_about_something_new(household: Household, answer: int) -> None:
     household.card(*CARD)
-    (block,) = asking(household.home())
+    (block,) = asking(household.letter())
     household.press(block, answer)
     same = ("2026-12-10", "PAYMENT THANK YOU", "", "70.00")
     assert household.card(*CARD, same) == 0
-    assert total(household.home()) == {YES: "$90.00", REFUND: "-$480.00", UNSURE: "$90.00"}[answer]
+    assert (
+        total(household.letter()) == {YES: "$90.00", REFUND: "-$480.00", UNSURE: "$90.00"}[answer]
+    )
     assert household.card(*CARD, same, ("2026-12-11", "MERCI BEAUCOUP", "", "30.00")) == 1
-    (block,) = asking(household.home())
+    (block,) = asking(household.letter())
     assert block["detail"][0].startswith("MERCI BEAUCOUP: 1 deposit")
 
 
 def test_an_answer_covers_exactly_what_the_question_showed(household: Household) -> None:
     household.card(*CARD)
-    (block,) = asking(household.home())
+    (block,) = asking(household.letter())
     household.card(*CARD, ("2026-12-10", "PAYMENT THANK YOU", "", "70.00"))
     for at in (YES, REFUND, UNSURE):
         with pytest.raises(SurfaceError, match="has changed"):
@@ -262,7 +262,7 @@ def test_a_second_answer_to_the_same_money_is_refused_and_a_viewer_cannot_answer
     household: Household,
 ) -> None:
     household.card(*CARD)
-    (block,) = asking(household.home())
+    (block,) = asking(household.letter())
     world = household.world
     draft = MoneyInForm().draft(household.conn, block["answers"][REFUND]["values"])
     payload = dict(draft.payload)
@@ -282,14 +282,14 @@ def test_a_card_payment_category_that_counted_is_left_out_and_the_card_says_so(
 ) -> None:
     household.card(*CARD)
     household.conn.execute("insert into category (name) values ('Card payments')")
-    (block,) = asking(household.home())
+    (block,) = asking(household.letter())
     draft = MoneyInForm().draft(household.conn, block["answers"][YES]["values"])
     kind = KINDS[draft.kind]
     assert kind.describe is not None
     said = kind.describe(household.conn, kind.payload_model.model_validate(draft.payload))
     assert ("Also", "everything under Card payments leaves every total") in said
     assert household.press(block, YES) == "applied"
-    assert total(household.home()) == "$90.00"
+    assert total(household.letter()) == "$90.00"
 
 
 def test_pay_that_is_paired_later_needs_no_question(household: Household) -> None:
@@ -297,7 +297,7 @@ def test_pay_that_is_paired_later_needs_no_question(household: Household) -> Non
     chequing = "2026-12-03\tVISA PAYMENT\t500.00\t\t4500"
     summary = _import(household.settings, chequing.encode(), PROFILE, "Everyday", "checking")
     assert summary.transfers_paired == 1
-    view = household.home()
+    view = household.letter()
     assert asking(view) == [] and total(view) == "$90.00"
 
 
@@ -313,12 +313,6 @@ def test_an_answer_in_words_says_what_it_did_not_count(household: Household) -> 
     assert table is not None and Decimal(table.rows[0][0] or 0) == 90
 
 
-def letter(household: Household) -> dict[str, Any]:
-    surface = build_pack(household.settings, today=lambda: TODAY).surface
-    assert surface is not None and surface.letter is not None
-    return opened(surface.letter, household.root)
-
-
 def words(view: Mapping[str, Any]) -> str:
     said = [piece for b in view["blocks"] if b["type"] == "paragraph" for piece in b["said"]]
     return "".join(piece if isinstance(piece, str) else piece["text"] for piece in said)
@@ -326,18 +320,17 @@ def words(view: Mapping[str, Any]) -> str:
 
 def test_the_letter_asks_first_then_gives_the_total_and_asks_again(household: Household) -> None:
     household.card(*CARD)
-    view = letter(household)
+    view = household.letter()
     assert "$" not in words(view)
     (block,) = asking(view)
-    assert block == asking(household.home())[0]
     surface = build_pack(household.settings, today=lambda: TODAY).surface
     assert surface is not None and surface.letter is not None
     rows = open_rows(surface.letter, PACK, block["question"], household.root, caller=CALLER)
     assert rows is not None and len(rows["table"]["rows"]) == 1
     assert household.press(block, UNSURE) == "applied"
-    view = letter(household)
+    view = household.letter()
     assert "December has come to $90.00 so far." in words(view)
     (again,) = asking(view)
     assert "Until you know, it stays out of every total, and this asks again." in again["note"]
     assert household.press(again, YES) == "applied"
-    assert asking(letter(household)) == []
+    assert asking(household.letter()) == []

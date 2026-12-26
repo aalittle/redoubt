@@ -119,6 +119,7 @@ class MlxProvider:
         self._model_dir = model_dir
         self._backend_factory = backend_factory
         self._backend: Backend | None = None
+        self._failed: str | None = None  # why it did not load, the last time it was tried
         self._clock = clock
         self._lock = threading.Lock()
 
@@ -151,9 +152,22 @@ class MlxProvider:
             raw=raw,
         )
 
+    def missing(self) -> str | None:
+        """Why this model can't be asked, as far as is known without loading it. None if it can."""
+        if self._backend is not None:
+            return None
+        if not (self._model_dir / "config.json").is_file():
+            return "it has not been downloaded"
+        return self._failed
+
     def _load(self) -> Backend:
         if self._backend is None:
-            self._backend = self._backend_factory(self._model_dir)
+            try:
+                self._backend = self._backend_factory(self._model_dir)
+            except ProviderError as error:
+                self._failed = str(error)
+                raise
+            self._failed = None
         return self._backend
 
     def _generate(

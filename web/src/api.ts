@@ -1,5 +1,7 @@
 // Every request goes through here. The server refuses a change without this session's token.
 
+import { isTrouble, next, type Trouble } from "./trouble.ts";
+
 export type Member = { id: string; name: string; role: string };
 export type Session = { members: Member[]; member: Member | null; csrf: string };
 /** A heading in a long list of options, and the options under it. */
@@ -27,10 +29,16 @@ export type Pack = {
   queue: { title: string } | null;
   forms: { name: string; title: string; fields: Field[] }[];
   importer: { title: string; fields: Field[] } | null;
+  /** Whether the pack offers a first list of groups. */
+  starting: boolean;
   screens: { name: string; title: string }[];
   /** The page of sentences, and which of the screens come with it. */
-  letter: { name: string; enclosed: string[] } | null;
+  letter: { name: string } | null;
+  /** The screen with a question to change word by word. */
+  asking: string | null;
   wording: Wording;
+  /** Why the model on this computer can't be asked, or null. */
+  no_model: string | null;
 };
 /** What the pack calls things. The page itself has no words for what the data is about. */
 export type Wording = { example: string; item: string; group: string; guarded: string };
@@ -127,8 +135,18 @@ export type Block =
       action: string;
       note: string;
     }
-  | { type: "paragraph"; said: (string | Fact)[]; start: string; title: boolean }
-  | { type: "queue_link"; label: string; note: string; show: number };
+  | { type: "paragraph"; said: (string | Fact)[]; start: string; title: boolean; ways: Way[] }
+  | {
+      type: "sentence";
+      words: {
+        name: string;
+        before: string;
+        options: { pick: string; label: string; under: string }[];
+        chosen: string;
+      }[];
+      end: string;
+    }
+  | { type: "queue_link"; label: string };
 export type ScreenQuestion = {
   id: string;
   label: string;
@@ -143,6 +161,9 @@ export type ScreenShown = {
   view: { headline: string; summary: string; blocks: Block[]; limits: string[] } | null;
   questions: ScreenQuestion[];
 };
+/** Which sentence some typed words fill in. `declined`: it is only the nearest, and no answer. */
+export type Way = { label: string; form: string; values: Record<string, string> };
+export type Heard = { run_id: string; error: string | null; pick: string | null; note: string; declined: boolean };
 export type ScreenRows = {
   run_id: string;
   error: string | null;
@@ -153,7 +174,7 @@ export type ScreenRows = {
 type Decided = { kept: number; changed: number; dropped: number; decided: number };
 export type AgentShown = {
   sources: ({ label: string; months: ({ month: string } & Decided)[] } & Decided)[];
-  taught: { label: string; detail: string; form: string; values: Record<string, string> }[];
+  taught: { label: string; detail: string; form: string; values: Record<string, string>; under: string }[];
   limits: { what: string; allowed: string }[];
   tests: {
     latest: {
@@ -189,6 +210,10 @@ export type QueueItem = {
   suggested: string | null;
   source: string;
   confidence: number | null;
+  /** A model suggested it, so a person has to confirm it. */
+  guess: boolean;
+  /** Nothing written this way was ever decided. */
+  unseen: boolean;
 };
 export type Queue = {
   items: QueueItem[];
@@ -200,6 +225,22 @@ export type Queue = {
 export type NextTime = { label: string; lines: [string, string][]; values: Record<string, string> };
 /** One short round of asking the local model. `asked` goes back in the next one. */
 export type Guesses = { suggested: number; unsure: number; asked: string[]; left: number; failed: string | null };
+/** The first list of groups, and how the model is getting on with it. */
+export type StartingShown = {
+  title: string;
+  form: string;
+  model: boolean;
+  work: { state: "idle" | "working" | "done"; asked: number; of: number; message: string };
+  view: {
+    list: string;
+    intro: string;
+    groups: { name: string; holds: string }[];
+    notes: string[];
+    suggested: boolean;
+  } | null;
+};
+/** The newest signature that was not taken back. */
+export type LastSigned = { id: string; at: string; by: string; changes: number };
 export type Outcome = { status: string; message: string; changes: number; proposal?: string | null };
 export type Answer = {
   run_id: string;
@@ -226,11 +267,12 @@ export type Section = { title: string; events: TraceEvent[] };
 
 /** A request the server refused or could not do, with its status. */
 export class Failed extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-  ) {
+  readonly status: number; // 0: no reply at all
+  readonly unsure: boolean; // it may have been saved all the same
+  constructor(message: string, status: number, unsure = false) {
     super(message);
+    this.status = status;
+    this.unsure = unsure;
   }
 }
 
@@ -240,21 +282,38 @@ export type News = "before" | "after";
 export const listeners = new Set<(news: News) => void>();
 const tell = (news: News) => listeners.forEach((listener) => listener(news));
 
+/** What is wrong with the whole page, for the banner. Every reply can start or end it. */
+let trouble: Trouble | null = null;
+export const watchers = new Set<(trouble: Trouble | null) => void>();
+const found = (now: Trouble | null) => {
+  if (now === trouble) return;
+  trouble = now;
+  watchers.forEach((watcher) => watcher(now));
+};
+/** The person has looked, and everything could be read. */
+export const settled = () => found(null);
+
 let csrf = "";
 
 export function setToken(value: string) {
   csrf = value;
 }
 
-async function send<T>(path: string, options: RequestInit): Promise<T> {
+async function send<T>(path: string, options: RequestInit, saves = false): Promise<T> {
   let reply: Response;
   try {
     reply = await fetch(path, options);
-  } catch {
-    throw new Error("The server did not answer. Is `redoubt web` still running?");
+  } catch (error) {
+    // One that we gave up on ourselves says nothing about the server.
+    if (options.signal?.aborted) throw error;
+    // It may have arrived, and only the reply been lost.
+    found(next(trouble, saves ? "unsure" : "stopped"));
+    throw new Failed("The server did not answer. Is `redoubt web` still running?", 0, saves);
   }
   const body = await reply.json().catch(() => ({ error: "The server failed. See its terminal." }));
-  if (!reply.ok) throw new Failed(String(body.error ?? "The request failed."), reply.status);
+  if (reply.ok) found(next(trouble, null));
+  else if (isTrouble(body.trouble)) found(next(trouble, body.trouble));
+  if (!reply.ok) throw new Failed(String(body.error ?? "The request failed."), reply.status, body.trouble === "unsure");
   return body as T;
 }
 
@@ -268,14 +327,19 @@ export const get = <T>(path: string) =>
 export const getQuietly = (path: string, signal: AbortSignal) => send<unknown>(path, { signal });
 
 /** For what changes nothing that the strip shows. */
-export const postQuietly = <T>(path: string, body: unknown = {}) =>
-  send<T>(path, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-csrf-token": csrf },
-    body: JSON.stringify(body),
-  });
+export const postQuietly = <T>(path: string, body: unknown = {}, saves = false) =>
+  send<T>(
+    path,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-csrf-token": csrf },
+      body: JSON.stringify(body),
+    },
+    saves,
+  );
 
-export function post<T>(path: string, body: unknown = {}) {
+/** `saves` is false for a post that keeps nothing, so losing its reply leaves nothing unknown. */
+export function post<T>(path: string, body: unknown = {}, saves = true) {
   tell("before"); // while a question runs, nobody knows how it will be answered
-  return postQuietly<T>(path, body).finally(() => tell("after")); // a refused one is news as well
+  return postQuietly<T>(path, body, saves).finally(() => tell("after")); // a refused one is news as well
 }

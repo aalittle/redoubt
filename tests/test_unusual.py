@@ -9,7 +9,7 @@ from uuid import uuid4
 import pytest
 from household_finance.flags import EXPECTED, MONTHLY, TWICE, Flags
 from household_finance.generator.household import build_clean
-from household_finance.home import HomeScreen
+from household_finance.letter import LetterScreen
 from household_finance.reading import FinanceReader, Vocabulary
 from household_finance.record import FinanceRecord
 from household_finance.screens import ExpectedForm
@@ -165,7 +165,7 @@ def test_planted_ones_are_found_and_false_alarms_are_rare() -> None:
     assert (alarms, found_twice, found_rise) == (1, 298, 300)
 
 
-# --- on Home ---
+# --- in the letter ---
 
 
 def flags() -> Flags:
@@ -201,7 +201,7 @@ def _said_on(*days: int) -> str:
     return block.items[0].detail.partition(", to Visa")[0]
 
 
-def test_home_says_why_each_one_was_flagged() -> None:
+def test_it_says_why_each_one_was_flagged() -> None:
     block = flags().block({TWICE: PAIR, MONTHLY: PRICES, EXPECTED: table()})
     assert isinstance(block, Notices)
     rise, double = block.items
@@ -249,23 +249,23 @@ def test_one_marked_as_expected_stays_quiet_until_that_is_taken_back(
     args = ["import", str(export), "--account", "Visa", "--profile", "card_debit_credit"]
     assert main(args) == 0
 
-    def screen() -> HomeScreen:
+    def screen() -> LetterScreen:
         surface = build_pack(built_settings, today=lambda: TODAY).surface
-        assert surface is not None and isinstance(surface.screens[0], HomeScreen)
-        return surface.screens[0]
+        assert surface is not None and isinstance(surface.letter, LetterScreen)
+        return surface.letter
 
     caller = Caller(uuid4(), "owner", "web", uuid4())
 
     def shown() -> list[dict[str, object]]:
         found = open_screen(screen(), "household_finance", world.traces, caller=caller)
         assert found["error"] is None and all(q["error"] is None for q in found["questions"])
-        blocks = [b for b in found["view"]["blocks"] if b["type"] == "notices"]
-        return blocks[0]["items"] if blocks else []
+        blocks = [b for b in found["view"]["blocks"] if b["type"] == "paragraph"]
+        return [way for block in blocks for way in block["ways"]]
 
     rise, double = shown()
-    assert rise["label"] == "STREAMLY went up by $2.50 a month"
-    assert double["label"] == "GYM CENTRAL charged $50.00 twice"
-    for question, count in ((TWICE, 2), (MONTHLY, 4), (EXPECTED, 0)):
+    assert rise["label"] == "Expected: STREAMLY went up by $2.50 a month"
+    assert double["label"] == "Expected: GYM CENTRAL charged $50.00 twice"
+    for question, count in ((TWICE, 2), (MONTHLY, 4)):
         behind = open_rows(screen(), "household_finance", question, world.traces, caller=caller)
         assert behind is not None and len(behind["table"]["rows"]) == count
 
@@ -277,7 +277,7 @@ def test_one_marked_as_expected_stays_quiet_until_that_is_taken_back(
     assert [item["label"] for item in shown()] == [rise["label"]]
     assert "already set" in world.apply(draft.kind, payload)
 
-    # The Agent screen lists it, with the way to take it back.
+    # What you taught me lists it, with the way to take it back.
     (taught,) = FinanceRecord().read(world.conn).taught
     assert taught.label == "50.00 at GYM CENTRAL is expected"
     undo = ExpectedForm().draft(world.conn, taught.values)

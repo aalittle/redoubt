@@ -2,27 +2,25 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { get, post, setToken, type Pack, type Session } from "../api";
-import { Agent } from "../Agent";
-import { Figures } from "../Figures";
 import { Import } from "../Import";
-import { Letter } from "../Letter";
-import { Memory } from "../Memory";
+import { Letter, LIMITS, NOTES, REVIEW, STEPS } from "../Letter";
 import { usePlace } from "../places";
-import { Review } from "../Review";
 import { Info, Message, useAction } from "../shared";
+import { Starting } from "../Starting";
 import { Strip } from "../Strip";
 import { Talk, type Target, type Wanted } from "../Talk";
+import { Banner, useTrouble } from "../Banner";
 
-const SCREENS = ["Ask", "Import", "Review", "Memory", "Agent"] as const;
 const LETTER = "Letter";
-/** One of ours, or one of the pack's, which has its name after a colon. */
-type Screen = (typeof SCREENS)[number] | typeof LETTER | `pack:${string}`;
+const START = "Import"; // the first file and the first list, before there is a letter to read
+
+/** Addresses from before the letter held everything, and the paper that has it now. */
+const MOVED: Record<string, string> = { Ask: STEPS, Review: REVIEW, Memory: NOTES, Agent: LIMITS };
 
 export default function Page() {
   const [session, setSession] = useState<Session | null>(null);
   const [pack, setPack] = useState<Pack | null>(null);
   const [place, go] = usePlace(); // null: nobody has chosen one yet
-  const setScreen = (screen: Screen) => go({ screen, part: null });
   const [switches, setSwitches] = useState(0);
   const [changes, setChanges] = useState(0); // times something here may have changed the data
   const [looks, setLooks] = useState(0); // times the person came back to this window
@@ -31,6 +29,8 @@ export default function Page() {
   // The person the first import made. Nobody was here before them, so nothing needs clearing away.
   const [founder, setFounder] = useState<string | null>(null);
   const { busy, note, act } = useAction();
+  const trouble = useTrouble();
+  const [mended, setMended] = useState(0); // times everything had to be read again after trouble
 
   const load = useCallback(async () => {
     const now = await get<Session>("/api/session");
@@ -40,7 +40,7 @@ export default function Page() {
     nobody.current = now.members.length === 0;
     const ready = now.member !== null || now.members.length === 0;
     setPack(ready ? await get<Pack>("/api/pack") : null);
-    if (now.members.length === 0) setScreen("Import"); // and it stays there to say how it went
+    if (now.members.length === 0) go({ screen: START, part: null }); // and it stays there to say how it went
   }, []);
 
   useEffect(() => {
@@ -50,12 +50,14 @@ export default function Page() {
 
   const become = (id: string) =>
     act(async () => {
+      setWanted(null); // the last member's, and this one may not open it
       try {
-        setToken((await post<{ csrf: string }>("/api/session", { member: id })).csrf);
+        setToken((await post<{ csrf: string }>("/api/session", { member: id }, false)).csrf);
       } finally {
         // Even when it failed: the switch may have happened and only the reply been lost. If the
         // server can't say who this is now, show nobody rather than the old name.
         setSwitches((n) => n + 1);
+        if (place?.asked) go({ ...place, asked: null }); // the last member's
         await load().catch((error: unknown) => {
           setSession(null);
           throw error;
@@ -77,22 +79,26 @@ export default function Page() {
     setChanges((n) => n + 1);
     void act(load);
   };
+  /** After trouble. The screens that keep what they read start again, so nothing old is left. */
+  const lookAgain = async () => {
+    await load();
+    setMended((n) => n + 1);
+    setChanges((n) => n + 1);
+    setLooks((n) => n + 1);
+    main.current?.focus(); // the button that was pressed goes away
+  };
   const member = session?.member ?? null;
+  const first = session?.members.length === 0;
+  const letter = !first && place?.screen !== START;
+  // The address can be an old one, or name a paper that this pack doesn't have.
+  const part = place === null ? null : (MOVED[place.screen] ?? place.part ?? (/^pack:(.+)$/.exec(place.screen)?.[1] ?? null));
+  const asked = letter ? (place?.asked ?? null) : null;
+  const open = (paper: string | null) => go({ screen: LETTER, part: paper, asked });
   const openSteps = (target: Target) => {
     if (!member) return;
-    setScreen("Ask");
+    open(STEPS);
     setWanted({ ...target, at: Date.now(), member: member.id });
   };
-  const first = session?.members.length === 0;
-  const own = pack?.screens ?? [];
-  // The pack's first screen opens the page. A person who has just arrived has no question yet.
-  const start: Screen = own[0] && !first ? `pack:${own[0].name}` : "Ask";
-  const known = [...SCREENS, ...own.map(({ name }) => `pack:${name}` as const), ...(pack?.letter ? [LETTER] : [])];
-  // The address can be an old one, or name a screen that this pack doesn't have.
-  const screen: Screen = first
-    ? "Import"
-    : ((known as Screen[]).find((name) => name === place?.screen) ?? start);
-  const letter = screen === LETTER;
   const owner = member?.role === "owner";
 
   // The letter has a header of its own, so the button that was pressed is gone.
@@ -104,6 +110,22 @@ export default function Page() {
     main.current?.focus();
     window.scrollTo(0, 0);
   }, [letter]);
+  const files = pack && (
+    <>
+      {pack.importer && (
+        <Import importer={pack.importer} first={first ?? false} owner={owner || (first ?? false)} onChanged={reload} />
+      )}
+      {pack.starting && member && (
+        <Starting
+          owner={owner}
+          changes={changes}
+          thing={pack.wording.group}
+          onChanged={reload}
+          onDone={() => open(null)}
+        />
+      )}
+    </>
+  );
   return (
     <div className={letter ? "desk" : undefined}>
       <a
@@ -124,40 +146,11 @@ export default function Page() {
           </svg>
           Redoubt
         </h1>
-        <nav aria-label="Screens">
-          {letter && (
-            <button className="link" onClick={() => setScreen(own[0] ? `pack:${own[0].name}` : "Ask")}>
-              All screens
-            </button>
-          )}
-          {!letter && pack?.letter && (
-            <button className="own" disabled={first} onClick={() => setScreen(LETTER)}>
-              Letter
-            </button>
-          )}
-          {!letter && own.map(({ name, title }) => (
-            <button
-              key={name}
-              className="own"
-              aria-current={screen === `pack:${name}` ? "page" : undefined}
-              disabled={first}
-              onClick={() => setScreen(`pack:${name}`)}
-            >
-              {title}
-            </button>
-          ))}
-          {!letter && SCREENS.map((name) => (
-            <button
-              key={name}
-              className={name.toLowerCase()}
-              aria-current={screen === name ? "page" : undefined}
-              disabled={first && name !== "Import"}
-              onClick={() => setScreen(name)}
-            >
-              {name === "Ask" ? "Ask and trace" : name}
-            </button>
-          ))}
-        </nav>
+        {!letter && !first && (
+          <button className="link" onClick={() => open(null)}>
+            Read your letter
+          </button>
+        )}
         {session && !first && (
           <div className="who">
             <label>
@@ -175,30 +168,13 @@ export default function Page() {
           </div>
         )}
       </header>
-      {!letter && <Strip
-        key={`strip ${switches} ${member?.id}`}
-        idle={
-          member ? null : first ? "There is no data yet. Import a file first." : "Choose who you are, at the top right."
-        }
-        guarded={pack?.wording.guarded ?? null}
-        looks={looks}
-        onReview={() => setScreen("Review")}
-        onRun={openSteps}
-        member={member?.id ?? null}
-        onLost={() => void load().then(() => setLooks((n) => n + 1), () => undefined)}
-      />}
+      <Banner trouble={trouble} onLook={lookAgain} />
       {/* The key makes each screen start again after a switch, so nothing of the last member stays.
           It has the member too, because another tab can switch the profile for this one. */}
       <main key={`${switches} ${member?.id === founder ? undefined : member?.id}`} id="main" ref={main} tabIndex={-1}>
-        <Message note={note} />
+        {/* The banner says it better. */}
+        <Message note={trouble === null ? note : null} />
         {session && !member && !first && <p className="plain">Choose who you are, at the top right.</p>}
-        {/* Hidden, not removed: an answer is kept only in the page, so it must outlive a look at
-            another screen. */}
-        {pack && member && (
-          <div className="screen" hidden={screen !== "Ask"}>
-            <Talk example={pack.wording.example} shown={screen === "Ask"} looks={looks} changes={changes} wanted={wanted?.member === member.id ? wanted : null} />
-          </div>
-        )}
         {pack && member && letter && (
           <Letter
             pack={pack}
@@ -206,40 +182,40 @@ export default function Page() {
             owner={owner}
             looks={looks}
             changes={changes}
-            open={place?.part ?? null}
-            onOpen={(part) => go({ screen: LETTER, part })}
+            open={part}
+            onOpen={open}
+            asked={asked}
+            onAsk={(sentence) => go({ screen: LETTER, part, asked: sentence })}
             onChanged={reload}
-            onReview={() => setScreen("Review")}
+            onReview={() => open(REVIEW)}
             onSteps={openSteps}
-          />
-        )}
-        {pack &&
-          member &&
-          own
-            .filter(({ name }) => screen === `pack:${name}`)
-            .map(({ name }) => (
-              <Figures
-                key={name}
-                name={name}
-                first={name === own[0]?.name}
-                pack={pack}
-                owner={owner}
+            mended={mended}
+            files={files}
+            steps={
+              <Talk
+                example={pack.wording.example}
+                shown={part === STEPS}
                 looks={looks}
                 changes={changes}
-                onChanged={reload}
-                onReview={() => setScreen("Review")}
-                onSteps={openSteps}
+                wanted={wanted?.member === member.id ? wanted : null}
               />
-            ))}
-        {pack && member && screen === "Review" && <Review pack={pack} owner={owner} onChanged={reload} onSteps={openSteps} />}
-        {pack && member && screen === "Memory" && <Memory onChanged={reload} />}
-        {pack && member && screen === "Agent" && (
-          <Agent owner={owner} onChanged={reload} onReview={() => setScreen("Review")} />
+            }
+          />
         )}
-        {pack?.importer && screen === "Import" && (
-          <Import importer={pack.importer} first={first ?? false} owner={owner || (first ?? false)} onChanged={reload} />
-        )}
+        {!letter && files}
       </main>
+      <Strip
+        key={`strip ${switches} ${member?.id}`}
+        idle={
+          member ? null : first ? "There is no data yet. Import a file first." : "Choose who you are, at the top right."
+        }
+        guarded={pack?.wording.guarded ?? null}
+        looks={looks}
+        onReview={() => open(REVIEW)}
+        onRun={openSteps}
+        member={member?.id ?? null}
+        onLost={() => void load().then(() => setLooks((n) => n + 1), () => undefined)}
+      />
     </div>
   );
 }

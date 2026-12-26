@@ -50,7 +50,9 @@ The first file decides whether the household is real or fictional. The two can't
 
 ## Categorize
 
-A new household has no categories. The local model can suggest some from what you imported. In a terminal:
+A new household has no categories. After your first import, the page asks the local model for a list and shows how far it is. Rename, join or drop what you like, then choose **Save**. Saving adds the names only. With no model, it offers a plain list to start from.
+
+You can also do this in a terminal:
 
 ```bash
 uv run redoubt category suggest
@@ -91,25 +93,23 @@ A rule's suggestion always has confidence 1, because the rule is yours. A model'
 
 After each import, do steps 4 and 5 again.
 
-## Home
+## The letter
 
-The page opens on **Home** once someone has a profile. It shows this month so far, a usual month, the last full month, and where this month's money went. No model runs. Press a number, or **See the rows**, to see the rows it was made from, how it was asked and the SQL. The list at the bottom says what the numbers leave out.
+The page opens on **the letter** once someone has a profile. It says how this month stands beside a usual one, what looks odd, what stands out, and what needs you. No model runs. Press a number to see what it is made of, down to the purchases, with how it was asked and the SQL. **What this leaves out** says what the numbers don't count.
 
-A category shown as a range, such as "$720.00 to $800.00", has purchases that may still belong to it. The first number is what is filed. The second adds every purchase with no category that could be one of its own. Give them a category and the range closes.
+Under the letter is **Ask**, and under that is everything enclosed with it: Review, Trends, Regular payments, What you taught me, Your notes, What I may do, the bank file import, and **Ask the model, and see every step**. Press one to open it, and again to close it. At the foot are three promises, each with its proof.
 
 **Since you last looked** says what moved the figures since your last visit, and who did it: files imported, and purchases given a category, moved to another, or left out of totals. Coming back within 30 minutes is the same visit, so a reload keeps the list. What you do while you are there is not in it.
 
-**Worth settling first** shows up to three stores with the most money waiting for a category. Choose one and **Save**, as in Review, and the numbers above change.
+**One thing looks odd** appears only when there is something in it: the same amount charged twice within 3 days at one store, or a steady monthly charge that went up, since the start of last month. It may be nothing. The button that starts with **Expected** proposes to stop flagging that amount at that store. Approve it in Review. To have it flagged again, press **Remove** beside it under What you taught me. A flag never changes a total.
 
-**Worth a second look** appears only when there is something in it: the same amount charged twice within 3 days at one store, or a steady monthly charge that went up, since the start of last month. It may be nothing. **This is expected** proposes to stop flagging that amount at that store. Approve it in Review. To have it flagged again, press **Remove** beside it on the Agent screen. A flag never changes a total.
+**Leave out** beside a purchase, in the rows behind a number, proposes to leave that one out of every total. Approve it in Review. Each total then says what it is without, such as "Without 1 purchase you left out, $99.00 in all". To count it again, press the number of purchases you left out, in the letter. A pending purchase can't be left out until it has posted.
 
-**Leave out** beside a purchase, in the rows behind a number, proposes to leave that one out of every total. Approve it in Review. Each total then says what it is without, such as "Without 1 purchase you left out, $99.00 in all". To count it again, press **Left out by you** on Home. A pending purchase can't be left out until it has posted.
+**December, day by day** draws this month's running total beside a usual month, with a band between the lowest and highest past months. The dashed lines show where it could finish: this month so far, plus the least and the most that a past month added after the same day. The sentence says how often a range worked out this way came true. Drag the slider to look back at an earlier day. The line stops at the last day with a purchase, so import your newest files first. It needs 3 full months, and the finish needs 6.
 
-**Where December is heading** draws this month's running total beside a usual month, with a band between the lowest and highest past months. The dashed lines show where it could finish: this month so far, plus the least and the most that a past month added after the same day. The sentence says how often a range worked out this way came true. Drag the slider to look back at an earlier day. The line stops at the last day with a purchase, so import your newest files first. It needs 3 full months, and the finish needs 6.
+## Trends
 
-## Year
-
-**Year** shows the last 12 full months and this one: a bar for each month, and a small line for each category on its own scale. A sentence appears under a line only when the last six months differ from the six before by far more than the usual ups and downs. Most years it says that nothing did. **See the rows** works as on Home.
+**Trends** shows the last 12 full months and this one: a bar for each month, and a small line for each category on its own scale. A sentence appears under a line only when the last six months differ from the six before by far more than the usual ups and downs. Most years it says that nothing did. **See the rows** works as in the letter.
 
 **Explain a month** answers why a month was higher or lower. Pick one and press **Explain it**. It lists the categories that made the difference from a usual month, the largest first, with the stores and the largest purchase in each. The lines add up to the whole difference. **See the rows** opens the purchases of one line. It says what differed and not why, and it needs 3 full months. Travel counts here, unlike in the bars above it, and the figure without it is shown too.
 
@@ -119,7 +119,7 @@ A category shown as a range, such as "$720.00 to $800.00", has purchases that ma
 
 **Regular payments** lists what comes back every month or every year, the dearest first, with what it costs in a year. It says what is new, what went up, and what stopped. **See the rows** shows the payments behind each one. No model runs, and it gives no advice.
 
-A new one shows after 3 payments at one price, or 4 if the amount differs each time. Payments that come weekly or every three months are missed. If one shows twice under two names, use **Mark two names as one store** on Review.
+A new one shows after 3 payments at one price, or 4 if the amount differs each time. Payments that come weekly or every three months are missed. If one shows twice under two names, use **Mark two names as one store** under What you taught me.
 
 To see which ones are for the same thing, ask the local model what each is for:
 
@@ -127,15 +127,15 @@ To see which ones are for the same thing, ask the local model what each is for:
 uv run redoubt payments suggest
 ```
 
-Each answer waits in Review. **It guesses, so check each one.** Then the screen shows **More than one for the same thing**, with what those cost over a year. To set one yourself, open **Say what a regular payment is for** on Review. To take one back, press **Remove** beside it on the Agent screen.
+Each answer waits in Review. **It guesses, so check each one.** Then the screen shows **More than one for the same thing**, with what those cost over a year. To set one yourself, open **Say what a regular payment is for** under What you taught me. To take one back, press **Remove** beside it there.
 
 A payment counts as stopped only when newer purchases from its account were imported. So import your newest files first.
 
-## Agent
+## What you taught me, and what I may do
 
-**Agent** shows how its suggestions turned out, by month, with rules and guesses counted apart. A suggestion is right if you approved it and never changed it, so one approved without a close look counts as right too. Below that are the rules you approved, the names you marked as one store, the charges you marked as expected, your notes, what the agent may do, and the last result of `redoubt evals` on this computer.
+**What you taught me** lists the rules you approved, the names you marked as one store, what regular payments are for, the charges you expect, and the categories you left out of totals. **Remove** beside one proposes to take it back. Approve it in Review. A rule then suggests nothing, and what it filed keeps its category. The forms that teach something new are under the list.
 
-**Remove** beside a rule proposes to take it back. Approve it in Review. It then suggests nothing, and what it filed keeps its category.
+**What I may do** shows how its suggestions turned out, by month, with rules and guesses counted apart. A suggestion is right if you approved it and never changed it, so one approved without a close look counts as right too. Below that are what the agent may do, and the last result of `redoubt evals` on this computer.
 
 ## Ask
 
@@ -149,18 +149,21 @@ Rows without a category are in no category total. If a total looks low, check **
 
 ## See what it did
 
-The trace of the open question is on the right of **Ask and trace**: every step the harness took, in order. On a narrow window, switch between **Conversation** and **Trace**. Choose a step to see everything it recorded, and the small **i** beside it to see what it is. A part of an answer with a green line under it leads to its step.
+The trace of the open question is on the right of **Ask the model, and see every step**: every step the harness took, in order. On a narrow window, switch between **Conversation** and **Trace**. Choose a step to see everything it recorded, and the small **i** beside it to see what it is. A part of an answer with a green line under it leads to its step.
 
 Other questions are listed in the order they were asked, including ones an owner asked in the terminal. Choose one to see its trace. The answers themselves are not kept after you leave the page, so ask again to see the number. If you import, approve or change something on the page, older answers say your data may have changed.
 
 ## Add a person
 
-Open **Agent**, or **What I may do** under the letter, and go to **Who uses this**. Type a name and choose what they may do. A viewer can look, ask and keep notes. An owner can also approve changes, import files and add people. They then pick their name at the top right. It is not a login. Nobody can be removed yet.
+Open **What I may do** under the letter, and go to **Who uses this**. Type a name and choose what they may do. A viewer can look, ask and keep notes. An owner can also approve changes, import files and add people. They then pick their name at the top right. It is not a login. Nobody can be removed yet.
 
 ## If something goes wrong
 
 | What you see | What to do |
 |---|---|
+| "Redoubt has stopped on this computer" | Start `uv run redoubt web` again, then press the button. What was on the page is still there |
+| "I don't know if that was saved" | Press **Look again** before you repeat anything. The page then shows what was saved |
+| "There is no model to ask on this computer" | Totals and questions still work. `scripts/prepare.sh` downloads the model |
 | "could not connect to the database" | `docker compose up -d`. If it is running, check the passwords in `.env` and run `uv run redoubt db setup` |
 | "the database connection was lost, so this may or may not have been saved" | Look for the change on the page before you do it again |
 | "The screens are not built yet" | `uv run python web/build.py` |

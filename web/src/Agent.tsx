@@ -1,47 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
-import { get, post, type AgentShown } from "./api";
-import { Notes, type Note, type NoteType } from "./Memory";
+import { get, type AgentShown } from "./api";
 import { People } from "./People";
 import { Heading, Message, plural, useAction, when } from "./shared";
 
-/** How the agent has done, what it was taught, and what it may do. The same page for any pack. */
-export function Agent({
-  owner,
-  onChanged,
-  onReview,
-}: {
-  owner: boolean;
-  onChanged: () => void;
-  onReview: () => void;
-}) {
+/** How the agent has done, who uses this, and what each may do. The same page for any pack. */
+export function Agent({ owner, onChanged }: { owner: boolean; onChanged: () => void }) {
   const [shown, setShown] = useState<AgentShown | null>(null);
-  const [notes, setNotes] = useState<{ entries: Note[]; types: NoteType[] } | null>(null);
-  const [asked, setAsked] = useState<ReadonlySet<string>>(new Set()); // what a change now waits for
   const { busy, note, act } = useAction();
 
-  const load = useCallback(async () => {
-    const [agent, memory] = await Promise.all([
-      get<AgentShown>("/api/agent"),
-      get<{ entries: Note[]; types: NoteType[] }>("/api/memory"),
-    ]);
-    setShown(agent);
-    setNotes(memory);
-  }, []);
+  const load = useCallback(async () => setShown(await get<AgentShown>("/api/agent")), []);
   useEffect(() => {
     void act(load);
-    // Once: after that, each change here reloads.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load]);
-
-  const change = (work: () => Promise<string>) =>
-    act(async () => {
-      try {
-        return await work();
-      } finally {
-        await load();
-        onChanged();
-      }
-    });
 
   if (!shown) {
     return (
@@ -85,51 +56,6 @@ export function Agent({
           </ol>
         </section>
       ))}
-
-      <section>
-        <Heading about="taught">What you taught it</Heading>
-        {shown.taught.length === 0 && <p>Nothing yet. It suggests a rule when you correct it.</p>}
-        <ul className="lines">
-          {shown.taught.map((rule) => {
-            const key = JSON.stringify([rule.form, rule.values]);
-            return (
-              <li key={key}>
-                <div>
-                  <strong>{rule.label}</strong>
-                  <p className="quiet">{rule.detail}</p>
-                </div>
-                {asked.has(key) ? (
-                  <button className="small" onClick={onReview}>
-                    Waiting in Review
-                  </button>
-                ) : (
-                  <button
-                    className="small"
-                    disabled={busy || !owner}
-                    onClick={() =>
-                      void change(async () => {
-                        await post(`/api/forms/${rule.form}`, { values: rule.values });
-                        setAsked((before) => new Set(before).add(key));
-                        return "Nothing is removed yet. Approve it in Review.";
-                      })
-                    }
-                  >
-                    Remove
-                  </button>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-        {!owner && shown.taught.length > 0 && <p className="quiet">Only an owner can remove one.</p>}
-      </section>
-
-      <section>
-        <Heading about="memory">What it remembers about you ({notes?.entries.length ?? "…"})</Heading>
-        {notes && (
-          <Notes notes={notes.entries} types={notes.types} busy={busy} change={(work) => void change(work)} />
-        )}
-      </section>
 
       <People owner={owner} onChanged={onChanged} />
 

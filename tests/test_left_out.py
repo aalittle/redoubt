@@ -7,9 +7,10 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
-from household_finance.home import BY_MONTH, HomeScreen
+from household_finance.home import BY_MONTH
 from household_finance.kinds import SetPurchaseTotals, describe_set_purchase_totals
 from household_finance.left_out import LEFT_OUT
+from household_finance.letter import TOTAL, LetterScreen
 from household_finance.screens import PurchaseTotalsForm
 from household_finance.spend import build_pack
 from household_finance.year import YearScreen
@@ -37,6 +38,28 @@ def surface(settings: DbSettings) -> PackSurface:
     return found
 
 
+def letter_of(settings: DbSettings) -> LetterScreen:
+    letter = surface(settings).letter
+    assert isinstance(letter, LetterScreen)
+    return letter
+
+
+def said(world: World, letter: LetterScreen, question: str) -> str | None:
+    """The words in the letter that open this question's rows, or its closer look."""
+    found = open_screen(letter, "household_finance", world.traces, caller=CALLER)
+    pieces = [p for b in found["view"]["blocks"] if b["type"] == "paragraph" for p in b["said"]]
+    return next(
+        (p["text"] for p in pieces if isinstance(p, dict) and p["question"] == question), None
+    )
+
+
+def december_note(world: World, letter: LetterScreen) -> str:
+    """What is said beside this month's total, once it is opened."""
+    closer = letter.picked(TOTAL)
+    assert closer is not None
+    return str(shown(world, closer)["December so far, by category"]["note"])
+
+
 def shown(world: World, screen: Screen) -> dict[str, dict[str, Any]]:
     found = open_screen(screen, "household_finance", world.traces, caller=CALLER)
     assert found["error"] is None and not any(q["error"] for q in found["questions"])
@@ -49,14 +72,13 @@ def rows(world: World, screen: Screen, question: str) -> dict[str, Any]:
     return found
 
 
-def test_home_year_and_ask_agree_and_it_can_be_undone(
+def test_the_letter_trends_and_ask_agree_and_it_can_be_undone(
     world: World, built_settings: DbSettings
 ) -> None:
     def december() -> list[tuple[str, str]]:
-        """(the total, what is said beside it) on Home, on Year and in an answer."""
-        home, year = surface(built_settings).screens[:2]
-        assert isinstance(home, HomeScreen) and isinstance(year, YearScreen)
-        tile = shown(world, home)["December so far"]
+        """(the total, what is said beside it) in the letter, on Trends and in an answer."""
+        letter, year = letter_of(built_settings), surface(built_settings).screens[0]
+        assert isinstance(year, YearScreen)
         month = shown(world, year)["Each month"]["points"][-1]
         analyst = build_pack(built_settings, today=lambda: TODAY).agents[0]
         assert analyst.reader is not None
@@ -66,7 +88,10 @@ def test_home_year_and_ask_agree_and_it_can_be_undone(
         total = f"${Decimal(answer.result.table.rows[0][0] or 0):,.2f}"
         fields = {f.name: f.value for f in answer.reading.fields} if answer.reading else {}
         return [
-            (tile["value"], tile["note"].partition("Without ")[2]),
+            (
+                said(world, letter, BY_MONTH) or "",
+                december_note(world, letter).partition("Without ")[2].rstrip("."),
+            ),
             (month["value"], ""),
             (total, fields["measure"].partition("; not counted: ")[2]),
         ]
@@ -74,8 +99,8 @@ def test_home_year_and_ask_agree_and_it_can_be_undone(
     assert december() == [("$148.75", ""), ("$148.75", ""), ("$148.75", "")]
 
     # The button on a row sends the row's id, with what its question says.
-    home = surface(built_settings).screens[0]
-    behind = rows(world, home, BY_MONTH)
+    letter = letter_of(built_settings)
+    behind = rows(world, letter, BY_MONTH)
     at, action = behind["table"]["columns"].index(behind["action"]["column"]), behind["action"]
     (row,) = [r for r in behind["table"]["rows"] if SHOP in r]
     draft = PurchaseTotalsForm().draft(world.conn, {**action["values"], action["column"]: row[at]})
@@ -85,12 +110,12 @@ def test_home_year_and_ask_agree_and_it_can_be_undone(
     assert december()[0][0] == "$148.75"  # nothing is changed by asking
     assert world.apply(draft.kind, dict(draft.payload)) == "applied"
 
-    said = "1 purchase you left out, $99.00 in all"
-    assert december() == [("$49.75", said), ("$49.75", ""), ("$49.75", said)]
-    home = surface(built_settings).screens[0]
-    assert shown(world, home)["Left out by you"]["value"] == "$99.00"
+    aside = "1 purchase you left out, $99.00 in all"
+    assert december() == [("$49.75", aside), ("$49.75", ""), ("$49.75", aside)]
+    letter = letter_of(built_settings)
+    assert said(world, letter, LEFT_OUT) == "1 purchase, $99.00"
 
-    back = rows(world, home, LEFT_OUT)
+    back = rows(world, letter, LEFT_OUT)
     at, action = back["table"]["columns"].index("id"), back["action"]
     values = {**action["values"], "id": back["table"]["rows"][0][at]}
     undo = PurchaseTotalsForm().draft(world.conn, values)
@@ -107,8 +132,8 @@ def test_leaving_out_its_category_too_does_not_say_it_twice(
     world.apply("set_category", {"items": [{"txn": txn, "was": None, "category": "Gifts"}]})
     world.apply("set_purchase_totals", {"txn": txn, "in_totals": False})
     world.apply("set_category_totals", {"category": "Gifts", "in_totals": False})
-    home = surface(built_settings).screens[0]
-    assert "Without" not in shown(world, home)["December so far"]["note"]
+    letter = letter_of(built_settings)
+    assert "Without" not in december_note(world, letter)
 
 
 def test_what_no_total_counts_or_may_still_change_is_refused(world: World) -> None:

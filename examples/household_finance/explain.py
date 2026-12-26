@@ -5,11 +5,13 @@ whole difference to the cent. It says what differed. It never says why, or that 
 month differs from the average by something. See ADR 0044.
 """
 
+import json
+from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_FLOOR, Decimal
-from hashlib import sha256
+from hashlib import md5, sha256
 
 from household_finance.home import (
     BY_MONTH,
@@ -26,7 +28,7 @@ from household_finance.reading import (
     STORE_SQL,
     FinanceReader,
     FinanceReading,
-    with_stores,
+    Vocabulary,
 )
 from redoubt.reading import Reading, ReadingField
 from redoubt.surface import (
@@ -45,7 +47,10 @@ UNFILED = "no_category"
 CENT = Decimal("0.01")
 DETAILED = 5  # lines that say what they were made of. The rest are small, and have only their rows
 STORES = 3  # named in one line
+HASH = 16  # characters of a store name's hash. Two names sharing one is not a real chance
+PACKED = 12  # names in a row, so that the row stays under the 1,000 characters a value may have
 Category = str | None  # None: no category yet
+ByStore = Mapping[Category, Mapping[str, tuple[Decimal, Decimal]]]  # this month, all full months
 
 
 def category_question(category: str) -> str:
@@ -71,8 +76,8 @@ def usual_amounts(sums: Mapping[Category, Decimal], months: int) -> dict[Categor
 
 
 def full_months_sql(months: Sequence[str], uneven: Sequence[str]) -> str:
-    """The start of a query that knows the `full_months`, worked out as Home does: those after the
-    first month there is. `months` is oldest first, without the one not over yet."""
+    """The start of a query that knows the `full_months`, worked out as in `home.py`: those after
+    the first month there is. `months` is oldest first, without the one not over yet."""
     without = f" AND (category IS NULL OR category <> '{uneven[0]}')" if uneven else ""
     names = ", ".join(f"'{month}'" for month in months)
     values = ", ".join(f"('{month}')" for month in months[1:])
@@ -96,7 +101,7 @@ class Part:
 
 
 class ExplainScreen:
-    """The closer look at one month, opened from the Year screen."""
+    """The closer look at one month, opened from the Trends screen."""
 
     name = "explain"
 
@@ -105,7 +110,7 @@ class ExplainScreen:
         reader: FinanceReader,
         rows: Callable[[str], ToolResult],
         month: str,
-        months: Sequence[str],  # the Year screen's, oldest first, without the one not over yet
+        months: Sequence[str],  # the Trends screen's, oldest first, without the one not over yet
         categories: Sequence[str],
     ) -> None:
         self.reader = reader
@@ -113,7 +118,7 @@ class ExplainScreen:
         self.month = month
         self.months = list(months)
         self.categories = categories
-        self.title = f"Year: {month_name(month)}"
+        self.title = f"Trends: {month_name(month)}"
         self.uneven = [UNEVEN] if UNEVEN in reader.vocab.categories else []
         self._full = full_months_sql(self.months, self.uneven)
 
@@ -161,25 +166,27 @@ class ExplainScreen:
         )
 
     def _by_store(self) -> Question:
-        """The few stores in each category that differ the most. All of them could be too many rows
-        to bring back."""
-        many = "(SELECT COUNT(*) FROM full_months)"
+        """Every way a store's name is written, and what was paid under it. Which of them are one
+        store is put together in `by_store`, because a query has no room for a long list of names
+        (#189). Each name is a hash, and many are packed in a row, to stay under the limits on
+        rows and on the length of a value."""
         sql = (
-            f"{self._full}, stores AS (SELECT category,"
-            f" COALESCE(s.store, {STORE_SQL}) AS store, {self._sums}"
-            f" FROM {with_stores(self.reader.vocab)}"
+            f"{self._full}, names AS (SELECT category, {STORE_SQL} AS name, {self._sums}"
+            " FROM ask.transactions"
             " WHERE spend <> 0 AND month IN (SELECT month FROM full_months) GROUP BY 1, 2),"
-            " ranked AS (SELECT *, ROW_NUMBER() OVER (PARTITION BY category"
-            f" ORDER BY ABS(this_month * {many} - all_months) DESC, store) AS place FROM stores)"
-            " SELECT category, store, this_month, all_months FROM ranked"
-            f" WHERE place <= {STORES} ORDER BY category, place"
+            " placed AS (SELECT *, ROW_NUMBER() OVER (PARTITION BY category ORDER BY name) - 1"
+            " AS place FROM names)"
+            f" SELECT category, json_agg(json_build_array(left(md5(name), {HASH}), this_month,"
+            " all_months) ORDER BY place)::text AS name_this_month_and_all_months"
+            f" FROM placed GROUP BY category, place / {PACKED} ORDER BY category, MIN(place)"
         )
         return self._fixed(
             BY_STORE,
-            f"The stores that differ the most in {month_name(self.month)}",
+            f"What was paid under each store name, in {month_name(self.month)} and usually",
             sql,
             measure=f"spending in {month_name(self.month)}, and in all full months together",
-            group_by=f"category and store, the {STORES} that differ the most in each category",
+            group_by="category and store name. Names of one store are added up afterwards, and the"
+            f" {STORES} stores that differ the most in each category are shown",
             months=self._span(),
         )
 
@@ -273,6 +280,7 @@ class ExplainScreen:
         if gap < 0:
             sides.reverse()
         blocks: list[Block] = self._figures(without, spent, gap, full)
+        stores = by_store(answers[BY_STORE], self.reader.vocab)
         shown = [(side, up) for side, up in sides if side]
         top = max((abs(part.gap) for part in parts), default=zero)  # one scale for both blocks
         for at, (side, up) in enumerate(shown):
@@ -280,7 +288,7 @@ class ExplainScreen:
             if at == len(shown) - 1 and at > 0:
                 note = f"{note} Together with those above: {_over(gap)}."
             items = [
-                self._line(part, answers, len(full), detailed=place < DETAILED)
+                self._line(part, answers, stores, len(full), detailed=place < DETAILED)
                 for place, part in enumerate(side)
             ]
             label = "Higher than usual" if up else "Lower than usual"
@@ -289,7 +297,7 @@ class ExplainScreen:
             f"{name} was {_over(gap)}",
             self._summary(every, full, gap, shown[0][0][0] if shown else None),
             blocks,
-            self._limits(answers, full, sums),
+            self._limits(answers, stores, full, sums),
             [self._behind(part.category) for part in [*higher, *lower]],
         )
 
@@ -311,7 +319,7 @@ class ExplainScreen:
         usual = (sum(rest, Decimal(0)) / len(full)).quantize(CENT)
         alone = without.get(self.month, Decimal(0))
         if self.uneven and (alone, usual) != (spent, spent - gap):
-            note = f"{money(alone)}, and usually {money(usual)}. Home and the bars count this way"
+            note = f"{money(alone)}, and usually {money(usual)}. The letter and the bars count so"
             blocks.append(
                 Figure(f"Without {UNEVEN}", _over(alone - usual, "usual"), BY_MONTH, note)
             )
@@ -336,11 +344,19 @@ class ExplainScreen:
         label = first.category or NO_CATEGORY
         return f"{said} The largest difference is {label}: {way(first.gap)}."
 
-    def _line(self, part: Part, answers: Answers, months: int, *, detailed: bool) -> Difference:
+    def _line(
+        self,
+        part: Part,
+        answers: Answers,
+        by_store: ByStore | None,
+        months: int,
+        *,
+        detailed: bool,
+    ) -> Difference:
         name = month_name(self.month)
         details = [f"{money(part.this)} in {name}, and {money(part.usual)} in a usual month."]
         if detailed:
-            stores = _stores(answers[BY_STORE], part, months)
+            stores = _stores(by_store, part, months)
             if stores:
                 details.append(f"The most by store: {', '.join(stores)}.")
             if part.gap > 0 and (largest := _largest(answers[LARGEST], part.category)):
@@ -352,6 +368,7 @@ class ExplainScreen:
     def _limits(
         self,
         answers: Answers,
+        stores: ByStore | None,
         full: Sequence[str],
         sums: Mapping[Category, tuple[Decimal, Decimal]],
     ) -> list[str]:
@@ -361,7 +378,7 @@ class ExplainScreen:
             "This says what differed, and not why. Every month differs from the average by"
             " something, so it is no sign of a trend.",
         ]
-        if answers[BY_STORE] is None or answers[LARGEST] is None:
+        if stores is None or answers[LARGEST] is None:
             limits.append("The stores or the largest purchases could not be read just now.")
         if None in sums and sums[None][1]:
             limits.append(
@@ -372,7 +389,7 @@ class ExplainScreen:
         if out := self.reader.vocab.left_out:
             limits.append(f"Left out of everything, because you chose to: {', '.join(out)}.")
         if aside := self.reader.left_out(FinanceReading(months=list(full))):
-            limits.append(f"No figure counts {aside}. Home lists them.")
+            limits.append(f"No figure counts {aside}. The letter lists them.")
         return limits
 
 
@@ -393,17 +410,42 @@ def both_sums(answer: ToolResult | None) -> dict[Category, tuple[Decimal, Decima
     return {row[0]: (Decimal(row[1] or 0), Decimal(row[2] or 0)) for row in answer.table.rows}
 
 
-def _stores(answer: ToolResult | None, part: Part, months: int) -> list[str]:
-    """The stores that went the same way as their category. One that went the other way would read
-    as a reason for something it held back."""
+def name_hash(name: str) -> str:
+    """As the query writes it. It hides nothing: it is a short stand-in for a long name."""
+    return md5(name.encode(), usedforsecurity=False).hexdigest()[:HASH]
+
+
+def by_store(answer: ToolResult | None, vocab: Vocabulary) -> ByStore | None:
+    """What was paid at each store, all its names together. None if it can't be told, and also if a
+    name is not known: it came in after the names were read, and its store would be short of it."""
     if answer is None or answer.table is None:
-        return []
-    found: list[str] = []
-    for category, store, this, everything in answer.table.rows:
-        gap = (Decimal(this or 0) - Decimal(everything or 0) / months).quantize(CENT)
-        if category == part.category and gap and (gap > 0) == (part.gap > 0):
-            found.append(f"{(store or '').upper()} {way(gap)}")
+        return None
+    stores = {name_hash(name): store for store in vocab.merchants for name in vocab.written(store)}
+    found: defaultdict[Category, dict[str, tuple[Decimal, Decimal]]] = defaultdict(dict)
+    for category, packed in answer.table.rows:
+        for hashed, this, everything in json.loads(packed or "[]", parse_float=Decimal):
+            if (store := stores.get(hashed)) is None:
+                return None
+            before = found[category].get(store, (Decimal(0), Decimal(0)))
+            found[category][store] = (before[0] + this, before[1] + everything)
     return found
+
+
+def _stores(found: ByStore | None, part: Part, months: int) -> list[str]:
+    """Of the stores that differ the most, those that went the same way as their category. One that
+    went the other way would read as a reason for something it held back."""
+    if found is None:
+        return []
+    gaps = {
+        store: (this - everything / months).quantize(CENT)
+        for store, (this, everything) in found.get(part.category, {}).items()
+    }
+    most = sorted(gaps, key=lambda store: (-abs(gaps[store]), store))[:STORES]
+    return [
+        f"{store.upper()} {way(gaps[store])}"
+        for store in most
+        if gaps[store] and (gaps[store] > 0) == (part.gap > 0)
+    ]
 
 
 def _largest(answer: ToolResult | None, category: Category) -> str | None:

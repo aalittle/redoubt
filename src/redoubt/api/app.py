@@ -34,6 +34,7 @@ from redoubt.api.session import LIFETIME, Session, new_cookie, read_session
 from redoubt.api.static import StaticFile
 from redoubt.approvals import (
     Connection,
+    How,
     Kinds,
     Outcome,
     PendingProposal,
@@ -42,6 +43,7 @@ from redoubt.approvals import (
     create_proposal,
     list_pending,
     reject,
+    saved_changes,
     take_place_of,
 )
 from redoubt.ask import Caller, ReadingResult, identify, run_reading
@@ -60,16 +62,18 @@ from redoubt.memory import MAX_TEXT, Entry, MemberMemory, MemorySetup, MemoryUna
 from redoubt.people import ADD_MEMBER, asked_for
 from redoubt.providers.base import ModelProvider
 from redoubt.reading import Reader
-from redoubt.screens import open_rows, open_screen
+from redoubt.screens import hear, open_rows, open_screen
 from redoubt.sessions import SessionError
 from redoubt.signing import derive_key
 from redoubt.surface import (
     FileQuestion,
+    Hears,
     PackSurface,
     Picks,
     QueueChoice,
     Record,
     Screen,
+    SignedChoices,
     SurfaceError,
 )
 from redoubt.tools import Role
@@ -109,6 +113,8 @@ class Services:
     # The model on this Mac, which loads when it is first asked, and the pack it is asked for.
     local: ModelProvider | None = None
     pack: Callable[[], PackSpec] | None = None
+    # Why that model can't be asked, or None if nothing is known to be wrong with it.
+    no_model: Callable[[], str | None] = lambda: None
 
 
 def _storable(text: str) -> str:
@@ -155,6 +161,25 @@ class DecideForNextTime(DecideQueue):
     values: dict[Text, Text]
 
 
+class SignedBody(DecideQueue):
+    how: How
+    values: dict[Text, Text] | None = None
+
+    def signed(self) -> SignedChoices:
+        return SignedChoices(self.how, [item.value() for item in self.items], self.values)
+
+
+class SignQueue(_Body):
+    signature: UUID  # made by the page, so that it can ask about it if the reply is lost
+    signed: list[SignedBody] = Field(min_length=1, max_length=5000)
+    changes: int = Field(ge=1)  # the number on the button
+
+
+class TakeBack(_Body):
+    signature: UUID
+    changes: int = Field(ge=1)  # as the page showed it
+
+
 class GuessQueue(_Body):
     asked: list[Text] = Field(max_length=20_000)
 
@@ -173,6 +198,10 @@ class ImportBody(_Body):
     sure: bool = False  # the person has seen how their answers read this file
 
 
+class Typed(_Body):
+    text: Text = Field(min_length=1, max_length=500)
+
+
 class AskBody(_Body):
     question: Text = Field(min_length=1, max_length=2000)
     corrections: dict[Text, Text] = Field(default_factory=dict[str, str])
@@ -183,6 +212,57 @@ class NoteBody(_Body):
     type: Text = Field(max_length=100)
     text: Text = Field(min_length=1, max_length=MAX_TEXT)
     private: bool = False  # for one agent only
+
+
+@dataclass(frozen=True)
+class Work:
+    """How a piece of work in the background is going."""
+
+    state: Literal["idle", "working", "done"] = "idle"
+    asked: int = 0
+    of: int = 0
+    message: str = ""  # once done: what the person should know
+
+
+class Background:
+    """One piece of work at a time, in a thread of its own, which the page asks after."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._work = Work()
+        self._stop = False
+
+    def now(self) -> Work:
+        with self._lock:
+            return self._work
+
+    def stop(self) -> None:
+        with self._lock:
+            self._stop = True
+
+    def start(self, work: Callable[[Callable[[int, int], bool]], str]) -> bool:
+        """False if something is being done already."""
+        with self._lock:
+            if self._work.state == "working":
+                return False
+            self._work, self._stop = Work("working"), False
+
+        def watch(asked: int, of: int) -> bool:
+            with self._lock:
+                self._work = Work("working", asked, of)
+                return not self._stop
+
+        def run() -> None:
+            message = "It could not finish."
+            try:
+                message = work(watch)
+            finally:
+                with self._lock:
+                    self._work = Work("done", message=message)
+
+        # A daemon, so that Ctrl-C ends the server without waiting for the model.
+        threading.Thread(target=run, daemon=True, name="starting list").start()
+        return True
 
 
 class _NoDatabase(Exception):
@@ -265,8 +345,16 @@ def _readable(path: Path) -> bool:
         return False
 
 
-def _error(status: int, message: str) -> JSONResponse:
-    return JSONResponse({"error": strip_controls(message)}, status_code=status)
+# What the page says at the top until it is over, and not only beside what was pressed. "database":
+# nothing was done. "unsure": it may have been saved.
+Trouble = Literal["database", "unsure"]
+
+
+def _error(status: int, message: str, trouble: Trouble | None = None) -> JSONResponse:
+    body = {"error": strip_controls(message)}
+    if trouble is not None:
+        body["trouble"] = trouble
+    return JSONResponse(body, status_code=status)
 
 
 def create_app(services: Services) -> Guard:
@@ -415,11 +503,12 @@ def create_app(services: Services) -> Guard:
                     "title": importer.title,
                     "fields": [asdict(f) for f in importer.fields(conn)],
                 },
+                "starting": surface.starting is not None,
                 "screens": [{"name": s.name, "title": s.title} for s in surface.screens],
-                "letter": None
-                if surface.letter is None
-                else {"name": surface.letter.name, "enclosed": list(surface.enclosed)},
+                "letter": None if surface.letter is None else {"name": surface.letter.name},
+                "asking": None if surface.asking is None else surface.asking.name,
                 "wording": asdict(surface.wording),
+                "no_model": services.no_model(),
             }
         return strip_controls_value(result)
 
@@ -457,6 +546,17 @@ def create_app(services: Services) -> Guard:
             raise HTTPException(404, "no such question on this screen")
         return strip_controls_value(shown)
 
+    @app.post("/api/screens/{name}/typed")
+    def typed(  # pyright: ignore[reportUnusedFunction]
+        name: str, body: Typed, request: Request
+    ) -> dict[str, Any]:
+        """Which sentence the typed words fill in. No model runs, and nothing is answered yet."""
+        found, pack, caller = screen_for(name, None, request)
+        if not isinstance(found, Hears):
+            raise HTTPException(404, "nothing can be typed on this screen")
+        reply = hear(found, pack, body.text, services.trace_root, caller=caller)
+        return strip_controls_value(reply)
+
     @app.post("/api/visit")
     def visit(request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         """What changed since this member last looked. It also notes that they are looking now, so
@@ -476,6 +576,63 @@ def create_app(services: Services) -> Guard:
             member = member_of(conn, request)
             record = Record() if surface.record is None else surface.record.read(conn)
             return strip_controls_value(agent_json(conn, record, member.id, services.tests))
+
+    # --- the first list of groups ---
+
+    first_list = Background()
+
+    @app.get("/api/starting")
+    def starting(request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        if surface.starting is None:
+            raise HTTPException(404, "the installed packs have no starting list")
+        now = first_list.now()  # first, so that a list made in between is not called missing
+        with database() as conn:
+            member_of(conn, request)
+            view = surface.starting.view(conn)
+        # A group's name comes back when it is saved, so it is sent as stored.
+        shown = None
+        if view is not None:
+            groups = [{"name": g.name, "holds": strip_controls(g.holds)} for g in view.groups]
+            shown = {**strip_controls_value(asdict(view)), "groups": groups}
+        return {
+            "title": surface.starting.title,
+            "form": surface.starting.form,
+            "model": services.local is not None and services.pack is not None,
+            "work": strip_controls_value(asdict(now)),
+            "view": shown,
+        }
+
+    @app.post("/api/starting/suggest")
+    def suggest_starting(body: _Body, request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        """Start asking the model, and answer at once: a browser may give up on a slow reply."""
+        with database() as conn:
+            member = owner_of(conn, request, "ask the model for a list")
+        starter, local, pack = surface.starting, services.local, services.pack
+        if starter is None or local is None or pack is None:
+            raise HTTPException(409, "there is no local model to ask")
+
+        def work(watch: Callable[[int, int], bool]) -> str:
+            root, key = services.trace_root, services.master_key
+            try:
+                with database() as conn:
+                    return starter.suggest(conn, member, root, pack(), local, key, watch)
+            except (SurfaceError, SessionError) as error:
+                return f"It could not finish: {error}."
+            except Exception as error:  # nobody else hears of it, and its words can quote anything
+                name = type(error).__name__
+                log.failed("POST /api/starting/suggest", f"unexpected {name}")
+                return "It could not finish. The terminal and the trace say more."
+
+        if not first_list.start(work):
+            raise HTTPException(409, "the model is making a list already")
+        return {"started": True}
+
+    @app.post("/api/starting/stop")
+    def stop_starting(body: _Body, request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        with database() as conn:
+            owner_of(conn, request, "stop the model")
+        first_list.stop()
+        return {"stopping": True}
 
     def queue_of() -> Any:
         if surface.queue is None:
@@ -567,6 +724,40 @@ def create_app(services: Services) -> Guard:
             return _outcome(
                 queue_of().decide_for_next_time(conn, member, root, choices, body.values)
             )
+
+    @app.post("/api/queue/sign")
+    def sign_queue(body: SignQueue, request: Request) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+        signed = [one.signed() for one in body.signed]
+        with database() as conn:
+            member = owner_of(conn, request, "sign")
+            root = services.trace_root
+            return _outcome(
+                queue_of().sign(conn, member, root, body.signature, signed, body.changes)
+            )
+
+    @app.get("/api/queue/signed")
+    def last_signed(request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        with database() as conn:
+            member_of(conn, request)
+            last = queue_of().last_signed(conn)
+        if last is None:
+            return {"last": None}
+        at, by = last.at.isoformat(), strip_controls(last.by)
+        return {"last": {"id": str(last.id), "at": at, "by": by, "changes": last.changes}}
+
+    @app.post("/api/queue/take-back")
+    def take_back(body: TakeBack, request: Request) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+        with database() as conn:
+            member = owner_of(conn, request, "take a signature back")
+            root = services.trace_root
+            return _outcome(queue_of().take_back(conn, member, root, body.signature, body.changes))
+
+    @app.get("/api/queue/signed/{signature}")
+    def signed_queue(signature: UUID, request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        """What the record holds of a signature whose reply was lost."""
+        with database() as conn:
+            member = member_of(conn, request)
+            return {"changes": saved_changes(conn, services.kinds, signature, member.id)}
 
     @app.post("/api/queue/reject")
     def reject_queue(body: RejectQueue, request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
@@ -761,7 +952,9 @@ def create_app(services: Services) -> Guard:
     @app.exception_handler(_NoDatabase)
     def no_database(request: Request, _: _NoDatabase) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
         log.failed(endpoint(request), "could not connect to the database")
-        return _error(503, "could not connect to the database. Is `docker compose up -d` running?")
+        return _error(
+            503, "could not connect to the database. Is `docker compose up -d` running?", "database"
+        )
 
     @app.exception_handler(psycopg.OperationalError)
     def database_failed(request: Request, error: psycopg.OperationalError) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
@@ -769,9 +962,10 @@ def create_app(services: Services) -> Guard:
             log.failed(endpoint(request), describe(error))
             return _error(503, "the database could not finish that. Try again.")
         # Lost partway. If it went during the commit, the change was saved. Don't guess.
-        why = LOST if request.method == "GET" else LOST_WHILE_SAVING
+        read = request.method == "GET"
+        why = LOST if read else LOST_WHILE_SAVING
         log.failed(endpoint(request), why)
-        return _error(503, f"{why}. Check before you try again.")
+        return _error(503, f"{why}. Check before you try again.", "database" if read else "unsure")
 
     @app.exception_handler(Exception)
     def unexpected(request: Request, error: Exception) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
@@ -816,6 +1010,8 @@ def _outcome(outcome: Outcome, **extra: Any) -> JSONResponse:
     body = {"status": outcome.status, "message": message, "changes": outcome.changes, **extra}
     if status != 200:
         body["error"] = message
+        if outcome.unsure:
+            body["trouble"] = "unsure"
     return JSONResponse(body, status_code=status)
 
 

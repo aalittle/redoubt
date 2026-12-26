@@ -24,6 +24,7 @@ SOURCES = {
     "classifier": "The classifier's guesses",
     "model": "The local model's guesses",
 }
+COUNT = "Count it"  # one of the two choices of the form that leaves a category out
 HOW = {"exact": "is exactly", "prefix": "starts with", "contains": "contains"}
 
 
@@ -100,6 +101,7 @@ def _expected(conn: Connection) -> list[Taught]:
             else "A rise to this price is not flagged.",
             form="expect_charge",
             values={"store": store, "flag": flag, "cents": str(cents), "expected": "no"},
+            under="Charges you expect",
         )
         for flag, store, cents in rows
     ]
@@ -113,6 +115,7 @@ def _matched(conn: Connection) -> list[Taught]:
             f"Counted as one store since {one.created.astimezone():%B %-d, %Y}.",
             form="unmatch_stores",
             values={"match": str(one.id)},
+            under="Names that are one store",
         )
         for one in stored_matches(conn)
     ]
@@ -126,8 +129,24 @@ def _payments(conn: Connection) -> list[Taught]:
             f"What this regular payment is for, since {one.created.astimezone():%B %-d, %Y}.",
             form="payment_kind",
             values={"store": one.store, "kind": NO_KIND},
+            under="What regular payments are for",
         )
         for one in stored_kinds(conn)
+    ]
+
+
+def _left_out(conn: Connection) -> list[Taught]:
+    """Categories that are in no total, so that they can be counted again."""
+    rows = conn.execute("select name from category where not in_totals order by name").fetchall()
+    return [
+        Taught(
+            str(name),
+            "In no total. Removing this counts it again.",
+            form="totals",
+            values={"category": str(name), "totals": COUNT},
+            under="Categories left out of totals",
+        )
+        for (name,) in rows
     ]
 
 
@@ -147,11 +166,13 @@ class FinanceRecord:
                     f" kept {rule.kept} of its suggestions.",
                     form="remove_rule",
                     values={"rule": rule.label},
+                    under="Rules",
                 )
                 for rule in stored_rules(conn)
             ]
             + _matched(conn)
             + _payments(conn)
-            + _expected(conn),
+            + _expected(conn)
+            + _left_out(conn),
             limits=[("Move money", "Never. It has no connection to a bank")],
         )

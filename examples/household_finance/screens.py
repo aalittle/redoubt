@@ -15,6 +15,7 @@ from psycopg.rows import TupleRow
 
 from household_finance.categorize import (
     CategorizeError,
+    SignedStore,
     correct,
     file_with_rule,
     reject_suggestions,
@@ -22,11 +23,14 @@ from household_finance.categorize import (
     run_job,
     set_categories,
     shown_rule,
+    sign,
+    take_back,
 )
 from household_finance.generator.profiles import format_cents
 from household_finance.importer import (
     ACCOUNT_KINDS,
     MAX_FILE_BYTES,
+    NO_CATEGORIES,
     PROFILES,
     SYNTHETIC_MARKER_PREFIX,
     CsvProfile,
@@ -52,8 +56,9 @@ from household_finance.money_in import QUESTIONS, SAY_MONEY_IN, SayMoneyIn, open
 from household_finance.new_categories import renamed, waiting
 from household_finance.news import FinanceNews
 from household_finance.payment_kinds import NO_KIND, PAYMENT_KINDS, SET_KIND, draft_kind
-from household_finance.record import HOW, FinanceRecord, stored_rules
+from household_finance.record import COUNT, HOW, FinanceRecord, stored_rules
 from household_finance.sections import known, sections
+from household_finance.starting_groups import FirstCategories, StartingForm
 from household_finance.store_matches import (
     MATCH,
     UNMATCH,
@@ -61,6 +66,7 @@ from household_finance.store_matches import (
     stored_matches,
     stores_now,
 )
+from household_finance.take_back import last_signed
 from redoubt.agents import PackSpec
 from redoubt.approvals import Outcome
 from redoubt.members import Member
@@ -70,12 +76,14 @@ from redoubt.surface import (
     FileQuestion,
     FormField,
     Guesses,
+    LastSigned,
     Leading,
     NextTime,
     PackSurface,
     QueueChoice,
     QueueItem,
     QueueView,
+    SignedChoices,
     SurfaceError,
     Wording,
 )
@@ -109,7 +117,9 @@ class CategoryQueue:
         """Every shown transaction without a category, suggested ones first."""
         rows = conn.execute(
             "select t.id, t.norm_description, t.posted_on, t.amount_cents, a.name, c.name,"
-            " s.source, s.confidence from txn t join account a on a.id = t.account_id"
+            " s.source, s.confidence, t.norm_description not in (select f.norm_description"
+            " from txn f where f.category_id is not null and f.superseded_by is null)"
+            " from txn t join account a on a.id = t.account_id"
             " left join category_suggestion s on s.txn_id = t.id and s.status = 'pending'"
             " left join category c on c.id = s.category_id"
             " where t.category_id is null and t.superseded_by is null"
@@ -127,6 +137,8 @@ class CategoryQueue:
                 suggested=row[5],
                 source=SAID_BY.get(row[6], row[6] or ""),
                 confidence=row[7],
+                guess=row[6] in ("model", "classifier"),
+                unseen=row[8],
             )
             for row in rows
         ]
@@ -217,6 +229,36 @@ class CategoryQueue:
         except CategorizeError as error:
             raise SurfaceError(str(error)) from None
 
+    def sign(
+        self,
+        conn: Connection,
+        member: Member,
+        trace_root: Path,
+        signature: UUID,
+        signed: Sequence[SignedChoices],
+        changes: int,
+    ) -> Outcome:
+        stores: list[SignedStore] = []
+        for one in signed:
+            category, seen = _one_choice(one.choices)
+            txns = [_txn_id(choice.id) for choice in one.choices]
+            stores.append(SignedStore(one.how, category, seen, txns, one.values))
+        try:
+            return sign(conn, member, trace_root, signature, stores, changes)
+        except CategorizeError as error:
+            raise SurfaceError(str(error)) from None
+
+    def last_signed(self, conn: Connection) -> LastSigned | None:
+        return last_signed(conn)
+
+    def take_back(
+        self, conn: Connection, member: Member, trace_root: Path, signature: UUID, changes: int
+    ) -> Outcome:
+        try:
+            return take_back(conn, member, trace_root, signature, changes)
+        except CategorizeError as error:
+            raise SurfaceError(str(error)) from None
+
     def reject(self, conn: Connection, member: Member, trace_root: Path, ids: Sequence[str]) -> int:
         try:
             return reject_suggestions(conn, member, trace_root, [_txn_id(i) for i in ids])
@@ -273,7 +315,7 @@ class SuggestedForm:
         return Draft(SUGGESTED, payload, len(payload["categories"]), replaces=found[0])
 
 
-LEAVE_OUT, COUNT = "Leave it out", "Count it"
+LEAVE_OUT = "Leave it out"
 
 
 class TotalsForm:
@@ -432,7 +474,7 @@ class PaymentKindForm:
 
 
 class ExpectedForm:
-    """Only ever filled in by a flag on Home, or by what the Agent screen lists: a person has
+    """Only ever filled in by an odd charge in the letter, or by What you taught me: a person has
     nothing to type here."""
 
     name = "expect_charge"
@@ -477,8 +519,9 @@ def _generated_layout(data: bytes) -> CsvProfile | None:
 
 
 class MoneyInForm:
-    """Filled in by one of the answers under a question on Home, so there is nothing to type. The
-    page sends what the question showed, and an answer to figures that have changed is refused."""
+    """Filled in by one of the answers under a question in the letter, so there is nothing to type.
+    The page sends what the question showed, and an answer to figures that have changed is
+    refused."""
 
     name = "money_in"
     title = "Say what some money in is"
@@ -570,7 +613,7 @@ class CsvImporter:
             f"{summary.rows_superseded} pending rows replaced by their posted version",
             f"{summary.transfers_paired} transfers paired",
             *(
-                [f"{summary.to_ask} deposits need an answer from you. Home asks about them"]
+                [f"{summary.to_ask} deposits need an answer from you. The letter asks about them"]
                 if summary.to_ask
                 else []
             ),
@@ -578,7 +621,8 @@ class CsvImporter:
             *(f"Replaced at another amount: {line}" for line in summary.amounts_changed),
             *(f"Still pending, but not in this file: {line}" for line in summary.dropped_pending),
             f"Data origin: {summary.origin}",
-            *(f"Note: {note}" for note in notes + summary.notes),
+            # The page offers a list right below, so it doesn't send anyone to the terminal.
+            *(f"Note: {note}" for note in notes + summary.notes if note != NO_CATEGORIES),
         ]
 
 
@@ -597,7 +641,9 @@ SURFACE = PackSurface(
         ExpectedForm(),
         PurchaseTotalsForm(),
         MoneyInForm(),
+        StartingForm(),
     ),
+    starting=FirstCategories(),
     importer=CsvImporter(),
     record=FinanceRecord(),
     news=FinanceNews(),

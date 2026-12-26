@@ -18,7 +18,7 @@ ADR 0028 has no shape for a sentence. It also has a rule that must hold here: ev
 6. **The figures are Home's.** The letter asks the same questions. When two answers disagree, because an import came between them, it says that it can't tell.
 7. **This month is compared up to the same day.** ADR 0044 explains only a full month against full months. Here both sides stop on the last day with anything on it, as Home's chart does (ADR 0032).
 8. **The page's place is in the address, after the `#`.** Back and a reload work. The server serves a fixed list of files, so a path of its own would need new routes. Only names the page knows are followed.
-9. **It asks for no change yet.** Its rows have no button. Home keeps "Leave it out" until the letter can sign.
+9. **It asks for no change yet.** Its rows have no button. Home keeps "Leave it out" until the letter can sign. (Changed by [ADR 0059](0059-the-letter-holds-everything.md).)
 
 ## Rejected
 

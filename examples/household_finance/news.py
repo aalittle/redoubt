@@ -29,10 +29,11 @@ WRITTEN = (
     " when w.target_table = 'category' then 'totals'"
     " when w.after ->> 'in_totals' = 'false' then 'left out'"
     " when w.after ->> 'in_totals' = 'true' then 'counted'"
+    " when w.after ->> 'category' is null then 'returned'"
     " when w.before ->> 'category' is null then 'filed' else 'moved' end as what,"
     " coalesce(w.after ->> 'category', '') as name, w.applied_by, u.display_name, w.target_id"
     " from write_log w join membership m on m.id = w.applied_by join app_user u on u.id = m.user_id"
-    " where ((w.target_table = 'txn' and w.after ->> 'category' is not null)"
+    " where ((w.target_table = 'txn' and jsonb_exists(w.after, 'category'))"
     "  or (w.target_table in ('txn', 'category') and w.after ->> 'in_totals' is not null))"
     f" and {_NEW.format(at='w.applied_at', by='w.applied_by')}"
     ") as changed group by 1, 2, 3, 4 order by 1, 5 desc, 2"
@@ -43,6 +44,10 @@ SAID = {  # in this order: (one, several)
     "moved": (
         "1 transaction was moved to another category",
         "{} transactions were moved to another category",
+    ),
+    "returned": (
+        "1 transaction was returned to no category",
+        "{} transactions were returned to no category",
     ),
     "left out": ("1 purchase was left out of totals", "{} purchases were left out of totals"),
     "counted": ("1 purchase was counted again", "{} purchases were counted again"),

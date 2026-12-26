@@ -14,7 +14,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from household_finance.home import HomeScreen
+from household_finance.home import MonthFigures
 from household_finance.kinds import KINDS, MEMORY_TYPES
 from household_finance.letter import LetterScreen
 from household_finance.model_categories import categorizer
@@ -24,6 +24,7 @@ from household_finance.screens import SURFACE
 from household_finance.stores import Same
 from household_finance.suggest_matches import store_matcher
 from household_finance.suggest_payments import payment_sorter
+from household_finance.typed import AskingScreen
 from household_finance.year import YearScreen
 from redoubt.agents import AgentSpec, PackSpec, RoutingPolicy
 from redoubt.db.settings import DbSettings, load_settings
@@ -265,11 +266,9 @@ def build_pack(
     vocab = Vocabulary.from_names(descriptions, categories, accounts, left_out, set_aside, same)
     reader = FinanceReader(vocab, today(), make_reading_runner(run_sql), unavailable)
     rows = make_rows_runner(run_sql)
-    screens = (
-        HomeScreen(reader, today(), rows),
-        YearScreen(reader, today(), rows),
-        RegularScreen(reader, today(), rows),
-    )
+    home = MonthFigures(reader, today())
+    year = YearScreen(reader, today(), rows)
+    regular = RegularScreen(reader, today(), rows)
     return PackSpec(
         name="household_finance",
         supports_synthetic=True,
@@ -281,9 +280,9 @@ def build_pack(
         proposal_kinds=tuple(KINDS.values()),
         surface=replace(
             SURFACE,
-            screens=screens,
-            letter=LetterScreen(screens[0], rows),
-            enclosed=("year", "regular"),
+            screens=(year, regular),
+            letter=LetterScreen(home, rows),
+            asking=AskingScreen(home, year, regular, rows),
         ),
         agents=[
             spend_analyst(today(), reader),

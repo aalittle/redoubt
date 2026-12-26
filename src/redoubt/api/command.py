@@ -116,6 +116,7 @@ def run(args: argparse.Namespace) -> int:
     if "/" not in static:
         print("The screens are not built yet. Run: uv run python web/build.py", file=sys.stderr)
         return 1
+    model = MlxProvider()
     app = create_app(
         Services(
             settings=settings,
@@ -129,7 +130,8 @@ def run(args: argparse.Namespace) -> int:
             memory=memory,
             screens=screens,
             tests=RESULTS_DIR,
-            local=OneThread(MlxProvider()),
+            local=OneThread(model),
+            no_model=model.missing,
             pack=asked_for,
         )
     )

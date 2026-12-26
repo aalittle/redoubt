@@ -8,7 +8,7 @@ what the data is about come from the pack too (`Wording`). See ADR 0028.
 Everything here is text, numbers and choices. Nothing a pack returns is treated as HTML.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -19,7 +19,7 @@ from uuid import UUID
 import psycopg
 from psycopg.rows import TupleRow
 
-from redoubt.approvals import Outcome
+from redoubt.approvals import How, Outcome
 from redoubt.members import Member
 from redoubt.providers.base import ModelProvider
 from redoubt.reading import Reading
@@ -45,6 +45,8 @@ class QueueItem:
     suggested: str | None  # None: nothing suggests a choice, so the person has to
     source: str
     confidence: float | None
+    guess: bool = False  # a model suggested it, so the page must not show it as known
+    unseen: bool = False  # nothing written this way was ever decided, so the page must show it
 
 
 @dataclass(frozen=True)
@@ -54,6 +56,25 @@ class QueueChoice:
     id: str
     current: str | None
     choice: str
+
+
+@dataclass(frozen=True)
+class SignedChoices:
+    """The choice for one group, as a part of a signature."""
+
+    how: How
+    choices: Sequence[QueueChoice]
+    values: Mapping[str, str] | None = None  # what goes with it for next time, as it was shown
+
+
+@dataclass(frozen=True)
+class LastSigned:
+    """The newest signature that still stands, for the button that takes it back."""
+
+    id: UUID
+    at: datetime
+    by: str
+    changes: int
 
 
 @dataclass(frozen=True)
@@ -155,6 +176,29 @@ class ReviewQueue(Protocol):
         SurfaceError if what goes with it is not what `values` says any more."""
         ...
 
+    def sign(
+        self,
+        conn: Connection,
+        member: Member,
+        trace_root: Path,
+        signature: UUID,
+        signed: Sequence[SignedChoices],
+        changes: int,
+    ) -> Outcome:
+        """Apply all of these as one approved proposal with this id, or none of them. `changes` is
+        the number on the button. Another number is refused, and so is a guess that is said to have
+        been decided before."""
+        ...
+
+    def last_signed(self, conn: Connection) -> LastSigned | None: ...
+
+    def take_back(
+        self, conn: Connection, member: Member, trace_root: Path, signature: UUID, changes: int
+    ) -> Outcome:
+        """Return everything one signature changed to what it was, as an approval of its own. If
+        one of those rows has changed since, nothing is returned."""
+        ...
+
     def reject(self, conn: Connection, member: Member, trace_root: Path, ids: Sequence[str]) -> int:
         """Drop suggestions, so that they are not made again. Returns how many."""
         ...
@@ -192,6 +236,54 @@ class Form(Protocol):
         ...
 
     def draft(self, conn: Connection, values: Mapping[str, str]) -> Draft: ...
+
+
+@dataclass(frozen=True)
+class StartingGroup:
+    name: str
+    holds: str = ""  # what would be in it, in the pack's words
+
+
+@dataclass(frozen=True)
+class StartingGroups:
+    """A first list to change and save. `list` says which one it is, and comes back with it."""
+
+    list: str
+    intro: str
+    groups: Sequence[StartingGroup]
+    notes: Sequence[str] = ()
+    suggested: bool = False  # made from this person's own data by the local model
+
+
+class Starting(Protocol):
+    """The first list of groups that a new person sorts their data into."""
+
+    @property
+    def title(self) -> str: ...
+    @property
+    def form(self) -> str:
+        """The form that takes what the person made of the list. The page approves its proposal at
+        once, because pressing Save on a list they can see is the approval."""
+        ...
+
+    def view(self, conn: Connection) -> StartingGroups | None:
+        """The list to show now. None when they have groups already, or nothing to put in one."""
+        ...
+
+    def suggest(
+        self,
+        conn: Connection,
+        member: Member,
+        trace_root: Path,
+        pack: "PackSpec",
+        provider: ModelProvider,
+        master_key: bytes,
+        watch: Callable[[int, int], bool],
+    ) -> str:
+        """Ask the local model for a list, which `view` then gives. `watch` is told how many were
+        asked about, of how many, and answers False to stop. Returns what the person should know,
+        or nothing. Raises SurfaceError if it can't."""
+        ...
 
 
 @dataclass(frozen=True)
@@ -361,12 +453,10 @@ class Buildup:
 
 @dataclass(frozen=True)
 class QueueLink:
-    """A way to the review queue, with why it matters here. The first `show` of its leading groups
-    can be settled on the screen itself. With none left to show, the page leaves the link out."""
+    """Where a letter settles what waits in the review queue, and where it is signed. A pack with no
+    queue gets a link to Review with this label."""
 
     label: str
-    note: str = ""
-    show: int = 0
 
 
 @dataclass(frozen=True)
@@ -471,6 +561,7 @@ class Differences:
 class Option:
     pick: str  # sent back when it is chosen
     label: str
+    under: str = ""  # a heading for it and those after it, in a long list
 
 
 @dataclass(frozen=True)
@@ -497,6 +588,16 @@ class Fact:
 
 
 @dataclass(frozen=True)
+class Way:
+    """A button under a paragraph, that asks for a change to settle what it says. It names the
+    pack's form that proposes it, and what to put in it."""
+
+    label: str
+    form: str
+    values: Mapping[str, str]
+
+
+@dataclass(frozen=True)
 class Paragraph:
     """Sentences, for a page that is read and not scanned. Plain text holds the pack's own words
     and no digit, so that no number on the page lacks a question (see `screen_json`)."""
@@ -504,6 +605,36 @@ class Paragraph:
     said: Sequence[str | Fact]
     start: str = ""  # the first words, which stand out
     title: bool = False  # the one the page opens with
+    ways: Sequence[Way] = ()  # only an owner sees them
+
+
+@dataclass(frozen=True)
+class Word:
+    """One place in a sentence, filled from a list. With no options it is not shown, and `chosen` is
+    still sent back."""
+
+    name: str  # what the list is, for someone who hears the page
+    before: str  # the plain words in front of it
+    options: Sequence[Option]
+    chosen: str  # the `pick` of one of its options
+
+
+@dataclass(frozen=True)
+class Sentence:
+    """A question whose words are lists. The page joins the chosen words with a full stop, and that
+    is the `pick` of the screen that answers it (`Picks`). So there is no text to misread."""
+
+    words: Sequence[Word]
+    end: str = "?"
+
+    def __post_init__(self) -> None:
+        picks = [word.chosen for word in self.words]
+        picks += [option.pick for word in self.words for option in word.options]
+        if any("." in pick for pick in picks):
+            raise ValueError("a word of a sentence has a full stop in what is sent back")
+        for word in self.words:
+            if word.options and word.chosen not in {option.pick for option in word.options}:
+                raise ValueError(f"the word chosen for {word.name!r} is not in its list")
 
 
 Block = (
@@ -519,6 +650,7 @@ Block = (
     | Choice
     | QueueLink
     | Paragraph
+    | Sentence
 )
 BLOCK_NAMES: dict[type[Any], str] = {
     Figure: "figure",
@@ -533,6 +665,7 @@ BLOCK_NAMES: dict[type[Any], str] = {
     Choice: "choice",
     QueueLink: "queue_link",
     Paragraph: "paragraph",
+    Sentence: "sentence",
 }
 
 
@@ -596,6 +729,27 @@ class Finds(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class Heard:
+    """What a typed question came to, as a sentence of lists."""
+
+    pick: str | None  # the sentence it filled in, or None if none comes close
+    said: str = ""  # that sentence in words, for the trace
+    note: str = ""  # what was assumed, or why it was declined
+    # The sentence is only the nearest thing: what was typed is not answered, and `note` says why.
+    declined: bool = False
+
+
+@runtime_checkable
+class Hears(Screen, Protocol):
+    """A screen with a `Sentence` that typed words can fill in."""
+
+    def hear(self, text: str) -> Heard:
+        """No model may run here. Words that the sentence has no place for are never dropped: then
+        it is declined. Raises ReadingUnavailable when the pack's own data can't be read."""
+        ...
+
+
 def screen_json(view: ScreenView, asked: Sequence[Question]) -> dict[str, Any]:
     """What the browser gets. Refuses a figure whose question was not asked: a number with no
     question behind it can't be checked, so it must not be shown."""
@@ -618,7 +772,9 @@ def screen_json(view: ScreenView, asked: Sequence[Question]) -> dict[str, Any]:
             if any(char.isdigit() for text in plain for char in text):
                 raise SurfaceError(f"a sentence holds a number that names no question: {block}")
         else:
-            named = set[str]() if isinstance(block, QueueLink | Choice) else {block.question}
+            named = (
+                set[str]() if isinstance(block, QueueLink | Choice | Sentence) else {block.question}
+            )
         if not named <= known:
             raise SurfaceError(f"the screen shows a figure for a question it did not ask: {block}")
         blocks.append({"type": BLOCK_NAMES[type(block)], **asdict(block, dict_factory=_numbers)})
@@ -666,6 +822,7 @@ class Taught:
     detail: str
     form: str
     values: Mapping[str, str]
+    under: str = ""  # a heading for it and those after it, in a long list
 
 
 @dataclass(frozen=True)
@@ -714,13 +871,15 @@ class Wording:
 
 @dataclass(frozen=True)
 class PackSurface:
-    # A page of sentences that says what matters now, and which of the screens come with it, by
-    # name. Those are closed until the person opens one. See docs/adr/0048-a-page-of-sentences.md.
+    # A page of sentences that says what matters now. It opens the app, and `screens` come with it,
+    # closed until the person opens one. See docs/adr/0048-a-page-of-sentences.md.
     letter: Screen | None = None
-    enclosed: Sequence[str] = ()
+    # Beside the letter: a question to change word by word. Its screen draws a `Sentence`.
+    asking: Screen | None = None
     queue: ReviewQueue | None = None
     forms: Sequence[Form] = ()
     importer: FileImporter | None = None
+    starting: Starting | None = None
     screens: Sequence[Screen] = ()
     record: TrackRecord | None = None
     news: News | None = None
@@ -730,8 +889,7 @@ class PackSurface:
         names = [screen.name for screen in self.every_screen()]
         if len(set(names)) != len(names):
             raise ValueError("two screens of a pack have the same name")
-        if unknown := set(self.enclosed) - {screen.name for screen in self.screens}:
-            raise ValueError(f"the letter encloses screens the pack doesn't have: {unknown}")
 
     def every_screen(self) -> Sequence[Screen]:
-        return self.screens if self.letter is None else (self.letter, *self.screens)
+        beside = (self.letter, self.asking)
+        return (*(screen for screen in beside if screen is not None), *self.screens)

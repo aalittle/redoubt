@@ -10,8 +10,8 @@ from uuid import uuid4
 import pytest
 from household_finance.categorize import pending_suggestions, propose, rule_for, run_job
 from household_finance.flags import Flags
-from household_finance.home import HomeScreen
 from household_finance.kinds import KINDS, AddRule, describe_add_rule
+from household_finance.letter import LetterScreen
 from household_finance.reading import FinanceReader, Vocabulary, with_stores
 from household_finance.record import FinanceRecord
 from household_finance.screens import CategoryQueue, MatchForm, UnmatchForm
@@ -233,16 +233,16 @@ def test_a_price_rise_is_seen_across_the_two_names(
 
     def flagged() -> list[Any]:
         surface = build_pack(built_settings, today=lambda: TODAY).surface
-        assert surface is not None and isinstance(surface.screens[0], HomeScreen)
+        assert surface is not None and isinstance(surface.letter, LetterScreen)
         caller = Caller(uuid4(), "owner", "web", uuid4())
-        found = open_screen(surface.screens[0], "household_finance", world.traces, caller=caller)
+        found = open_screen(surface.letter, "household_finance", world.traces, caller=caller)
         assert all(question["error"] is None for question in found["questions"])
-        blocks = [b for b in found["view"]["blocks"] if b["type"] == "notices"]
-        return [item["label"] for block in blocks for item in block["items"]]
+        blocks = [b for b in found["view"]["blocks"] if b["type"] == "paragraph"]
+        return [way["label"] for block in blocks for way in block["ways"]]
 
     assert flagged() == []
     match(world, "smly services", "streamly")
-    assert flagged() == ["STREAMLY went up by $2.50 a month"]
+    assert flagged() == ["Expected: STREAMLY went up by $2.50 a month"]
 
 
 def test_homes_checks_fit_in_a_query_however_many_names_there_are() -> None:

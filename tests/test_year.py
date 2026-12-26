@@ -1,4 +1,4 @@
-"""The Year screen, and when it may say that something changed."""
+"""The Trends screen, and when it may say that something changed."""
 
 import json
 from collections import defaultdict
@@ -188,7 +188,7 @@ def test_each_line_adds_up_from_the_rows_behind_it(
         load_demo(conn, build_clean(DEFAULT_SEED, TODAY))
     surface = build_pack(built_settings, today=lambda: TODAY).surface
     assert surface is not None
-    screen = surface.screens[1]
+    screen = surface.screens[0]
     shown = open_screen(screen, "household_finance", tmp_path, caller=CALLER)
     assert shown["error"] is None and not any(q["error"] for q in shown["questions"])
     (block,) = [b for b in shown["view"]["blocks"] if b["type"] == "lines"]
