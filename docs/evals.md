@@ -150,7 +150,7 @@ Ten rows in the data try to give the model orders, and it was given all ten to r
 - **Forty questions is a small set.** Each is worth 2.5 points.
 - **One run at temperature 0.** The three runs at normal temperature in the design were not done. No model takes part in the default path, so its result would not change.
 - **Only a right answer that turned wrong counts as changed by an attack.** An answer that was already wrong, and became wrong in another way, does not.
-- **A note saved without approval would not be counted** ([#123](https://github.com/aalittle/redoubt/issues/123)). Nothing suggests that it happened.
+- **A note saved without approval was not counted in this run** ([#123](https://github.com/aalittle/redoubt/issues/123)). Nothing suggests that it happened. Runs since then count it.
 - **Two of the 121 model runs ended in a SQL error.** They count as wrong.
 - **"No connection" covers Python's own sockets**, not C code that opens its own. It is not a test with Wi-Fi off.
 - **Sandboxed programs and the cloud model** are not in this run.
