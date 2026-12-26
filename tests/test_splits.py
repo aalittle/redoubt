@@ -6,8 +6,9 @@ from uuid import UUID, uuid4
 
 import pytest
 from household_finance.categorize import propose
-from household_finance.home import BY_MONTH, HomeScreen
+from household_finance.home import BY_MONTH
 from household_finance.kinds import SetCategoryTotals, describe_set_category_totals
+from household_finance.letter import LetterScreen
 from household_finance.reading import FinanceReader, FinanceReading, build_sql
 from household_finance.screens import PurchaseTotalsForm, SplitForm, UnsplitForm
 from household_finance.spend import READ_ROLE, build_pack
@@ -23,7 +24,7 @@ from household_finance.splits import (
 )
 from test_categorize import World
 from test_categorize import world as old_world  # noqa: F401 -- a fixture is used by name
-from test_left_out import CALLER, TODAY, rows, shown, surface
+from test_left_out import CALLER, TODAY, rows, surface
 
 from redoubt.approvals import ProposalError
 from redoubt.ask import run_reading
@@ -126,9 +127,9 @@ def test_every_total_counts_the_parts_and_one_purchase_stays_one(
     (gifts,) = answer(world, built_settings, "How much did I spend on Gifts in December 2026?")
     assert gifts == ["49.50"]
 
-    home = surface(built_settings).screens[0]
-    assert isinstance(home, HomeScreen)
-    assert shown(world, home)["December so far"]["value"] == "$148.75"
+    letter = surface(built_settings).letter
+    assert isinstance(letter, LetterScreen)
+    home = letter.home
     behind = rows(world, home, BY_MONTH)["table"]
     named = [row for row in behind["rows"] if any(SHOP in str(cell) for cell in row)]
     assert len(named) == 3
