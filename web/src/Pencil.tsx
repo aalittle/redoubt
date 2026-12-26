@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Failed, get, post, postQuietly, type NextTime, type Outcome, type Pack, type Queue } from "./api";
+import { Failed, get, post, postQuietly, type LastSigned, type NextTime, type Outcome, type Pack, type Queue } from "./api";
 import { NextRule } from "./GroupRow";
 import { toSend, version } from "./groups";
 import {
@@ -13,7 +13,7 @@ import {
   type Penciled,
   type Settled,
 } from "./penciled";
-import { Heading, Info, Message, Options, plural, useAction } from "./shared";
+import { Heading, Info, Message, Options, plural, useAction, when } from "./shared";
 
 const FIRST = 8; // of a kind that needs a press for each, until asked for the rest
 const TITLES: Record<Kind, string> = {
@@ -46,15 +46,21 @@ export function Pencil({
   const heading = useRef<HTMLDivElement>(null);
   const [lost, setLost] = useState(false); // the queue could not be read
   const [doubt, setDoubt] = useState<string | null>(null); // a signature whose reply never came
+  const [last, setLast] = useState<LastSigned | null>(null); // what could be taken back
   const { busy, note, act } = useAction();
+  const reread = async () => {
+    const [queue, signed] = await Promise.all([
+      get<Queue>("/api/queue"),
+      get<{ last: LastSigned | null }>("/api/queue/signed"),
+    ]);
+    setQueue(queue);
+    setLast(signed.last);
+    setLost(false);
+  };
   useEffect(() => {
     // Not `act`: it would take away what the last signature said.
-    const found = (queue: Queue) => {
-      setQueue(queue);
-      setLost(false);
-    };
-    get<Queue>("/api/queue").then(found, () => setLost(true));
-  }, [asOf]);
+    reread().catch(() => setLost(true));
+  }, [asOf, mended]);
 
   const change = (key: string, to: (was: Settled | undefined) => Settled | null) =>
     setSettled((before) => {
@@ -89,13 +95,17 @@ export function Pencil({
   const rules = signed.filter((one) => one.values !== null).length;
   const looking = [...settled.values()].some((one) => one.next === "looking");
 
+  // Something here was saved. If the new queue can't be read, that must not look like a save that
+  // failed, or offer the same thing again.
+  const afresh = () => {
+    setQueue(null);
+    setLast(null);
+    return reread().catch(() => setLost(true));
+  };
   const saved = async (count: number) => {
     onChanged(); // new figures come with a new look at the queue
-    // What was on the page is saved. If the new queue can't be read, that must not look like a
-    // signature that failed, or offer it again.
-    setQueue(null);
     setSettled(new Map());
-    await get<Queue>("/api/queue").then(setQueue, () => setLost(true));
+    await afresh();
     return `Signed. ${plural(count, "change")} saved.`;
   };
   const sign = () =>
@@ -108,6 +118,17 @@ export function Pencil({
       } catch (error) {
         if (error instanceof Failed && error.unsure) setDoubt(signature);
         throw error;
+      } finally {
+        heading.current?.focus(); // the button may be gone
+      }
+    });
+  const takeBack = (one: LastSigned) =>
+    act(async () => {
+      try {
+        const outcome = await post<Outcome>("/api/queue/take-back", { signature: one.id, changes: one.changes });
+        onChanged();
+        await afresh();
+        return `Taken back. ${plural(outcome.changes, "change")} undone.`;
       } finally {
         heading.current?.focus(); // the button may be gone
       }
@@ -195,6 +216,16 @@ export function Pencil({
             )
           )}
         </div>
+      )}
+      {last && (
+        <p>
+          Last signed on {when(last.at)} by {last.by}: {plural(last.changes, "change")}.{" "}
+          {owner && (
+            <button className="link" disabled={busy || doubt !== null} onClick={() => void takeBack(last)}>
+              Take it back
+            </button>
+          )}
+        </p>
       )}
       {owner && (
         <button className="link" onClick={onReview}>

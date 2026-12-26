@@ -68,6 +68,16 @@ class SignedChoices:
 
 
 @dataclass(frozen=True)
+class LastSigned:
+    """The newest signature that still stands, for the button that takes it back."""
+
+    id: UUID
+    at: datetime
+    by: str
+    changes: int
+
+
+@dataclass(frozen=True)
 class Leading:
     """A group worth settling before the others, and what it is worth, in the pack's words."""
 
@@ -178,6 +188,15 @@ class ReviewQueue(Protocol):
         """Apply all of these as one approved proposal with this id, or none of them. `changes` is
         the number on the button. Another number is refused, and so is a guess that is said to have
         been decided before."""
+        ...
+
+    def last_signed(self, conn: Connection) -> LastSigned | None: ...
+
+    def take_back(
+        self, conn: Connection, member: Member, trace_root: Path, signature: UUID, changes: int
+    ) -> Outcome:
+        """Return everything one signature changed to what it was, as an approval of its own. If
+        one of those rows has changed since, nothing is returned."""
         ...
 
     def reject(self, conn: Connection, member: Member, trace_root: Path, ids: Sequence[str]) -> int:

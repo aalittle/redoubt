@@ -17,6 +17,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validat
 
 from household_finance.generator.profiles import format_cents
 from household_finance.importer import normalize
+from household_finance.locks import hold_rows
 from household_finance.money_in import CARD_PAYMENT, SAY_MONEY_IN, SayMoneyIn
 from household_finance.payment_kinds import (
     SET_KIND,
@@ -38,6 +39,13 @@ from household_finance.store_matches import (
     stores_now,
 )
 from household_finance.stores import store_name
+from household_finance.take_back import (
+    SIGN,
+    TAKE_BACK,
+    TakeBack,
+    apply_take_back,
+    describe_take_back,
+)
 from household_finance.unusual import DOUBLE, Flagged
 from redoubt.agents import MemoryType
 from redoubt.approvals import (
@@ -600,18 +608,6 @@ def apply_set_category(
     return changes
 
 
-def hold_rows(conn: Connection, txns: Iterable[UUID]) -> None:
-    """Lock these transactions, and then every suggestion, before several of them change.
-
-    In this order, because `apply_set_category` takes a transaction and then its suggestion. The
-    jobs lock the suggestions the same way, so none is replaced while this one goes on.
-    """
-    conn.execute(
-        "select 1 from txn where id = any(%s) order by id for no key update", (list(txns),)
-    )
-    conn.execute("lock table category_suggestion in share row exclusive mode")
-
-
 def hold_signed(conn: Connection, parts: Sequence[SetCategory | AddRule]) -> None:
     txns = [item.txn for part in parts if isinstance(part, SetCategory) for item in part.items]
     if len(set(txns)) != len(txns):
@@ -936,7 +932,6 @@ _SET_CATEGORY = ProposalKind(
     "set_category", SetCategory, "household", apply_set_category, describe_set_category
 )
 FILE_WITH_RULE = "set_category_and_add_rule"
-SIGN = "sign_letter"
 
 KINDS: dict[str, ProposalKind[Any]] = {
     kind.name: kind
@@ -1001,6 +996,7 @@ KINDS: dict[str, ProposalKind[Any]] = {
             ),
             first=hold_signed,
         ),
+        ProposalKind(TAKE_BACK, TakeBack, "household", apply_take_back, describe_take_back),
         memory_kind(MEMORY_TYPES),
     )
 }

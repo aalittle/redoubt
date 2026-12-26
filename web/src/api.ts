@@ -238,6 +238,8 @@ export type StartingShown = {
     suggested: boolean;
   } | null;
 };
+/** The newest signature that was not taken back. */
+export type LastSigned = { id: string; at: string; by: string; changes: number };
 export type Outcome = { status: string; message: string; changes: number; proposal?: string | null };
 export type Answer = {
   run_id: string;

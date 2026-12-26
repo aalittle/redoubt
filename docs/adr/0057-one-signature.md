@@ -34,4 +34,4 @@ ADR 0047 lets a signature hold answers the person pressed. Today there is one su
 - The server knows that a guess was sent as chosen. It can't know that the person looked.
 - If the rule for a choice can't be shown, the choice is signed without one, and no rule is proposed later.
 - If the database is busy at that moment, the signature stays in Review as a waiting proposal for 24 hours. Signing again works. The older one can then only be refused, because its rows have changed.
-- A signature can't be taken back yet. That is the next part of #199.
+- [ADR 0058](0058-taking-a-signature-back.md) says how a signature is taken back.
