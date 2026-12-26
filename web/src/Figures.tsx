@@ -793,10 +793,10 @@ function Looks({
                   <button className="small" onClick={onReview}>
                     Waiting in Review
                   </button>
-                ) : (
+                ) : owner && (
                   <button
                     className="small"
-                    disabled={busy || !owner}
+                    disabled={busy}
                     onClick={() =>
                       void act(async () => {
                         await post(`/api/forms/${item.form}`, { values: item.values });
@@ -846,8 +846,8 @@ export function OneQuestion({
         <p key={line}>{line}</p>
       ))}
       <div className="row">
-        {block.answers.map((one) => (
-          <button key={one.label} disabled={busy || !owner} onClick={() => answer(one.values)}>
+        {owner && block.answers.map((one) => (
+          <button key={one.label} disabled={busy} onClick={() => answer(one.values)}>
             {one.label}
           </button>
         ))}
@@ -927,7 +927,8 @@ function Decisions({
             setOff={setOff}
             options={queue.choices}
             sections={queue.sections}
-            disabled={busy || !owner}
+            owner={owner}
+            disabled={busy}
             onSave={(items, choice, also) => change(() => save(items, choice, pack.wording.item, also))}
             onReject={(ids) => change(() => reject(ids))}
           />
@@ -975,6 +976,7 @@ export function Rows({
   }, []);
   // What a row's button sends is not for reading, so its column is not shown.
   const action = found?.action ?? null;
+  const offered = action !== null && owner;
   const sent = action && found?.table ? found.table.columns.indexOf(action.column) : -1;
   const read = (cells: unknown[]) => cells.filter((_, at) => at !== sent);
   const wanted = (row: unknown[]) => ({ ...action?.values, [action?.column ?? ""]: asText(row[sent]) });
@@ -1006,7 +1008,7 @@ export function Rows({
                 {read(found.table.columns).map((column) => (
                   <th key={asText(column)}>{asText(column)}</th>
                 ))}
-                {sent >= 0 && <th>change</th>}
+                {offered && sent >= 0 && <th>change</th>}
               </tr>
             </thead>
             <tbody>
@@ -1017,14 +1019,14 @@ export function Rows({
                       {asText(cell)}
                     </td>
                   ))}
-                  {action && sent >= 0 && (
+                  {offered && sent >= 0 && (
                     <td>
                       {asked.has(keyOf(row)) ? (
                         <button className="small" onClick={onReview}>
                           Waiting in Review
                         </button>
                       ) : (
-                        <button className="small" disabled={busy || !owner} onClick={() => ask(row)}>
+                        <button className="small" disabled={busy} onClick={() => ask(row)}>
                           {action.label}
                         </button>
                       )}

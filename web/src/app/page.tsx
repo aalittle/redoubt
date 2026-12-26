@@ -13,6 +13,7 @@ import { Info, Message, useAction } from "../shared";
 import { Starting } from "../Starting";
 import { Strip } from "../Strip";
 import { Talk, type Target, type Wanted } from "../Talk";
+import { Banner, useTrouble } from "../Banner";
 
 const SCREENS = ["Ask", "Import", "Review", "Memory", "Agent"] as const;
 const LETTER = "Letter";
@@ -32,6 +33,8 @@ export default function Page() {
   // The person the first import made. Nobody was here before them, so nothing needs clearing away.
   const [founder, setFounder] = useState<string | null>(null);
   const { busy, note, act } = useAction();
+  const trouble = useTrouble();
+  const [mended, setMended] = useState(0); // times everything had to be read again after trouble
 
   const load = useCallback(async () => {
     const now = await get<Session>("/api/session");
@@ -52,7 +55,7 @@ export default function Page() {
   const become = (id: string) =>
     act(async () => {
       try {
-        setToken((await post<{ csrf: string }>("/api/session", { member: id })).csrf);
+        setToken((await post<{ csrf: string }>("/api/session", { member: id }, false)).csrf);
       } finally {
         // Even when it failed: the switch may have happened and only the reply been lost. If the
         // server can't say who this is now, show nobody rather than the old name.
@@ -77,6 +80,14 @@ export default function Page() {
   const reload = () => {
     setChanges((n) => n + 1);
     void act(load);
+  };
+  /** After trouble. The screens that keep what they read start again, so nothing old is left. */
+  const lookAgain = async () => {
+    await load();
+    setMended((n) => n + 1);
+    setChanges((n) => n + 1);
+    setLooks((n) => n + 1);
+    main.current?.focus(); // the button that was pressed goes away
   };
   const member = session?.member ?? null;
   const openSteps = (target: Target) => {
@@ -176,6 +187,7 @@ export default function Page() {
           </div>
         )}
       </header>
+      <Banner trouble={trouble} onLook={lookAgain} />
       {!letter && <Strip
         key={`strip ${switches} ${member?.id}`}
         idle={
@@ -191,7 +203,8 @@ export default function Page() {
       {/* The key makes each screen start again after a switch, so nothing of the last member stays.
           It has the member too, because another tab can switch the profile for this one. */}
       <main key={`${switches} ${member?.id === founder ? undefined : member?.id}`} id="main" ref={main} tabIndex={-1}>
-        <Message note={note} />
+        {/* The banner says it better. */}
+        <Message note={trouble === null ? note : null} />
         {session && !member && !first && <p className="plain">Choose who you are, at the top right.</p>}
         {/* Hidden, not removed: an answer is kept only in the page, so it must outlive a look at
             another screen. */}
@@ -212,6 +225,7 @@ export default function Page() {
             onChanged={reload}
             onReview={() => setScreen("Review")}
             onSteps={openSteps}
+            mended={mended}
           />
         )}
         {pack &&
@@ -232,10 +246,10 @@ export default function Page() {
                 onSteps={openSteps}
               />
             ))}
-        {pack && member && screen === "Review" && <Review pack={pack} owner={owner} onChanged={reload} onSteps={openSteps} />}
-        {pack && member && screen === "Memory" && <Memory onChanged={reload} />}
+        {pack && member && screen === "Review" && <Review key={mended} pack={pack} owner={owner} onChanged={reload} onSteps={openSteps} />}
+        {pack && member && screen === "Memory" && <Memory key={mended} onChanged={reload} />}
         {pack && member && screen === "Agent" && (
-          <Agent owner={owner} onChanged={reload} onReview={() => setScreen("Review")} />
+          <Agent key={mended} owner={owner} onChanged={reload} onReview={() => setScreen("Review")} />
         )}
         {pack?.importer && screen === "Import" && (
           <Import importer={pack.importer} first={first ?? false} owner={owner || (first ?? false)} onChanged={reload} />

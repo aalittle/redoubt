@@ -58,6 +58,7 @@ export function Talk({
   const openNow = useRef<string | null>(null); // `open`, for code that waited for a reply
   const moveTo = useRef<"open" | "list" | null>(null); // where the keyboard goes after a redraw
   const loaded = useRef(false);
+  const [read, setRead] = useState(false); // the list came, so an empty one is really empty
   const { busy, note, act, clear } = useAction();
   const opening = useAction();
 
@@ -69,6 +70,7 @@ export function Talk({
       ...old.filter((run) => run.id === openNow.current && !latest.some((other) => other.id === run.id)),
     ]);
     loaded.current = true;
+    setRead(true);
   }, []);
   // Again each time this screen or the window comes back: Review and the terminal make runs too.
   useEffect(() => {
@@ -126,7 +128,7 @@ export function Talk({
       const at = new Date().toISOString();
       const before = openNow.current;
       try {
-        const answer = await post<Answer>("/api/ask", { question: text, corrections, corrects });
+        const answer = await post<Answer>("/api/ask", { question: text, corrections, corrects }, false);
         // A correction that was refused leaves the last good answer and reading in place.
         if (answer.error && Object.keys(corrections).length > 0) throw new Error(answer.error);
         const ending = answer.error ? "error" : answer.table ? "answered" : "declined";
@@ -177,7 +179,11 @@ export function Talk({
       </div>
       <section className="talk" aria-label="Conversation">
         <div className="scroller">
-          {items.length === 0 && <p className="quiet">No questions yet. Ask one below.</p>}
+          {items.length === 0 && (read || !busy) && (
+            <p className="quiet">
+              {read ? "No questions yet. Ask one below." : "Your earlier questions can’t be read right now."}
+            </p>
+          )}
           {visible.length < items.length && (
             <button
               className="small"

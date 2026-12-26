@@ -159,6 +159,9 @@ Other questions are listed in the order they were asked, including ones an owner
 
 | What you see | What to do |
 |---|---|
+| "Redoubt has stopped on this computer" | Start `uv run redoubt web` again, then press the button. What was on the page is still there |
+| "I don't know if that was saved" | Press **Look again** before you repeat anything. The page then shows what was saved |
+| "There is no model to ask on this computer" | Totals and questions still work. `scripts/prepare.sh` downloads the model |
 | "could not connect to the database" | `docker compose up -d`. If it is running, check the passwords in `.env` and run `uv run redoubt db setup` |
 | "the database connection was lost, so this may or may not have been saved" | Look for the change on the page before you do it again |
 | "The screens are not built yet" | `uv run python web/build.py` |
