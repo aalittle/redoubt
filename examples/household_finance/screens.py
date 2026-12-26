@@ -15,6 +15,7 @@ from psycopg.rows import TupleRow
 
 from household_finance.categorize import (
     CategorizeError,
+    SignedStore,
     correct,
     file_with_rule,
     reject_suggestions,
@@ -22,6 +23,7 @@ from household_finance.categorize import (
     run_job,
     set_categories,
     shown_rule,
+    sign,
 )
 from household_finance.generator.profiles import format_cents
 from household_finance.importer import (
@@ -78,6 +80,7 @@ from redoubt.surface import (
     QueueChoice,
     QueueItem,
     QueueView,
+    SignedChoices,
     SurfaceError,
     Wording,
 )
@@ -111,7 +114,9 @@ class CategoryQueue:
         """Every shown transaction without a category, suggested ones first."""
         rows = conn.execute(
             "select t.id, t.norm_description, t.posted_on, t.amount_cents, a.name, c.name,"
-            " s.source, s.confidence from txn t join account a on a.id = t.account_id"
+            " s.source, s.confidence, t.norm_description not in (select f.norm_description"
+            " from txn f where f.category_id is not null and f.superseded_by is null)"
+            " from txn t join account a on a.id = t.account_id"
             " left join category_suggestion s on s.txn_id = t.id and s.status = 'pending'"
             " left join category c on c.id = s.category_id"
             " where t.category_id is null and t.superseded_by is null"
@@ -130,6 +135,7 @@ class CategoryQueue:
                 source=SAID_BY.get(row[6], row[6] or ""),
                 confidence=row[7],
                 guess=row[6] in ("model", "classifier"),
+                unseen=row[8],
             )
             for row in rows
         ]
@@ -217,6 +223,25 @@ class CategoryQueue:
         txns = [_txn_id(choice.id) for choice in choices]
         try:
             return file_with_rule(conn, member, trace_root, txns, category, seen, values)
+        except CategorizeError as error:
+            raise SurfaceError(str(error)) from None
+
+    def sign(
+        self,
+        conn: Connection,
+        member: Member,
+        trace_root: Path,
+        signature: UUID,
+        signed: Sequence[SignedChoices],
+        changes: int,
+    ) -> Outcome:
+        stores: list[SignedStore] = []
+        for one in signed:
+            category, seen = _one_choice(one.choices)
+            txns = [_txn_id(choice.id) for choice in one.choices]
+            stores.append(SignedStore(one.how, category, seen, txns, one.values))
+        try:
+            return sign(conn, member, trace_root, signature, stores, changes)
         except CategorizeError as error:
             raise SurfaceError(str(error)) from None
 

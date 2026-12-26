@@ -145,7 +145,8 @@ def test_with_nothing_left_to_file_it_asks_for_nothing() -> None:
     filed = {THIS_MONTH: table(("Groceries", "900"))}
     view = written(letter(), answered(**filed))
     assert "I need you" not in " ".join(words(view))
-    assert not any(isinstance(block, QueueLink) for block in view.blocks)
+    # The way to the queue stays: an earlier month can wait, and signing is confirmed there.
+    assert isinstance(view.blocks[-1], QueueLink)
 
 
 def test_the_difference_adds_up_and_names_both_directions() -> None:

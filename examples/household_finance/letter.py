@@ -276,18 +276,20 @@ class LetterScreen(_Base):
             Paragraph(self._usual(by_month, answers)),
             self._chart(by_month, answers),
             self._odd(answers),
-            self._unfiled(by_category, totals(answers[UNFILED])),
             self._aside(by_category, answers),
         ]
         said: list[Block] = [one for one in found if one is not None]
-        if by_category is None or None in by_category:
-            said.append(QueueLink("See them in Review"))
         if waiting is None:
             said.append(Paragraph(["I can't tell whether some money in still needs your answer."]))
         said += [money_in.block(one) for one in waiting or ()]
-        # Last, and in one place, so that they are easy to move to another page.
+        # In one place, so that they are easy to move to another page.
         if findings := Findings(self, answers).lines():
             said.append(Lines("What stands out", findings))
+        # Last: a signature closes the letter, and this is what it covers.
+        if unfiled := self._unfiled(by_category, totals(answers[UNFILED])):
+            said.append(unfiled)
+        # Also when nothing this month waits: an earlier month can, and signing is confirmed here.
+        said.append(QueueLink("See them in Review"))
         behind = [money_in.behind(one) for one in waiting or ()]
         return ScreenView(headline, "", said, self._limits(by_month), behind)
 

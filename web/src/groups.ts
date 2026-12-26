@@ -4,7 +4,7 @@
 import type { Queue, QueueItem } from "./api";
 
 export type Group = { name: string; items: QueueItem[] };
-type Choice = { id: string; current: string | null; choice: string };
+export type Choice = { id: string; current: string | null; choice: string };
 export type Send = {
   path: "/api/queue/decide" | "/api/queue/correct" | "/api/queue/decide-next";
   items: Choice[];

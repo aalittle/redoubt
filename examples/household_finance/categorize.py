@@ -22,6 +22,7 @@ import redoubt
 from household_finance.kinds import (
     FILE_WITH_RULE,
     KINDS,
+    SIGN,
     AddRule,
     MatchKind,
     category_ids,
@@ -35,7 +36,7 @@ from household_finance.kinds import (
 from household_finance.store_matches import matched_names
 from household_finance.stores import name_start
 from redoubt.agents import PackSpec
-from redoubt.approvals import Outcome, ProposalError, approve, create_proposal
+from redoubt.approvals import How, Outcome, ProposalError, approve, create_proposal
 from redoubt.ask import WEEK1_SESSION, one_line, trace_dir
 from redoubt.db.command import command_connection
 from redoubt.db.errors import LOST_WHILE_SAVING, database_errors_traced, describe, is_lost
@@ -278,6 +279,7 @@ def propose(
     reason: str,
     source: str,
     rows: int | None = None,
+    proposal_id: UUID | None = None,
 ) -> UUID:
     """A proposal from a person's command, with a small trace of its own."""
     trace_id = uuid4()
@@ -296,6 +298,7 @@ def propose(
             proposed_by=member.id,
             source=source,
             affected_rows=rows,
+            proposal_id=proposal_id,
         )
 
 
@@ -530,6 +533,62 @@ def file_with_rule(
         conn, member, trace_root, FILE_WITH_RULE, {"parts": parts}, why, "correct", len(items) + 1
     )
     return approve(conn, KINDS, proposal, member.id, trace_root)
+
+
+@dataclass(frozen=True)
+class SignedStore:
+    """One store in a signature. `rule` is the one shown beside the choice, if it was ticked."""
+
+    how: How
+    category: str
+    seen: str | None
+    txns: Sequence[UUID]
+    rule: Mapping[str, str] | None = None
+
+
+def sign(
+    conn: Connection,
+    member: Member,
+    trace_root: Path,
+    signature: UUID,
+    stores: Sequence[SignedStore],
+    changes: int,
+) -> Outcome:
+    """Everything the person settled in the letter, as one approval: all of it or nothing. The
+    proposal is stored now and not before, and `signature` is its id. `filed_before` in kinds.py
+    refuses a guess that nobody checked."""
+    if member.role != "owner":
+        raise refused(member, trace_root, "only an owner may sign")
+    known = category_ids(conn)
+    parts: list[dict[str, Any]] = []
+    for store in stores:
+        if store.category not in known:
+            raise CategorizeError(f"there is no category named {store.category!r}")
+        items = [{"txn": str(t), "was": store.seen, "category": store.category} for t in store.txns]
+        parts.append({"kind": "set_category", "how": store.how, "payload": {"items": items}})
+        if store.rule is None:
+            continue
+        found = rule_for(conn, store.txns, store.category, others_left_out=True)
+        if found is None or shown_rule(found[0]) != store.rule:
+            name = store.rule.get("pattern", "one of these")
+            raise CategorizeError(f"the rule for {name} has changed since; look at it again")
+        rule = found[0].model_dump(mode="json")
+        parts.append({"kind": "add_rule", "how": store.how, "payload": rule})
+    try:
+        propose(
+            conn,
+            member,
+            trace_root,
+            SIGN,
+            {"parts": parts},
+            "signed in the letter",
+            "letter",
+            changes,
+            proposal_id=signature,
+        )
+    except ProposalError as error:
+        raise CategorizeError(str(error)) from None
+    return approve(conn, KINDS, signature, member.id, trace_root)
 
 
 def shown_rule(rule: AddRule) -> dict[str, str]:

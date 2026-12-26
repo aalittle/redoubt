@@ -34,6 +34,7 @@ from redoubt.api.session import LIFETIME, Session, new_cookie, read_session
 from redoubt.api.static import StaticFile
 from redoubt.approvals import (
     Connection,
+    How,
     Kinds,
     Outcome,
     PendingProposal,
@@ -42,6 +43,7 @@ from redoubt.approvals import (
     create_proposal,
     list_pending,
     reject,
+    saved_changes,
     take_place_of,
 )
 from redoubt.ask import Caller, ReadingResult, identify, run_reading
@@ -70,6 +72,7 @@ from redoubt.surface import (
     QueueChoice,
     Record,
     Screen,
+    SignedChoices,
     SurfaceError,
 )
 from redoubt.trace import (
@@ -149,6 +152,20 @@ class DecideQueue(_Body):
 
 class DecideForNextTime(DecideQueue):
     values: dict[Text, Text]
+
+
+class SignedBody(DecideQueue):
+    how: How
+    values: dict[Text, Text] | None = None
+
+    def signed(self) -> SignedChoices:
+        return SignedChoices(self.how, [item.value() for item in self.items], self.values)
+
+
+class SignQueue(_Body):
+    signature: UUID  # made by the page, so that it can ask about it if the reply is lost
+    signed: list[SignedBody] = Field(min_length=1, max_length=5000)
+    changes: int = Field(ge=1)  # the number on the button
 
 
 class GuessQueue(_Body):
@@ -672,6 +689,23 @@ def create_app(services: Services) -> Guard:
             return _outcome(
                 queue_of().decide_for_next_time(conn, member, root, choices, body.values)
             )
+
+    @app.post("/api/queue/sign")
+    def sign_queue(body: SignQueue, request: Request) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+        signed = [one.signed() for one in body.signed]
+        with database() as conn:
+            member = owner_of(conn, request, "sign")
+            root = services.trace_root
+            return _outcome(
+                queue_of().sign(conn, member, root, body.signature, signed, body.changes)
+            )
+
+    @app.get("/api/queue/signed/{signature}")
+    def signed_queue(signature: UUID, request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        """What the record holds of a signature whose reply was lost."""
+        with database() as conn:
+            member = member_of(conn, request)
+            return {"changes": saved_changes(conn, services.kinds, signature, member.id)}
 
     @app.post("/api/queue/reject")
     def reject_queue(body: RejectQueue, request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
