@@ -105,6 +105,8 @@ Under the letter is **Ask**, and under that is everything enclosed with it: Revi
 
 **Leave out** beside a purchase, in the rows behind a number, proposes to leave that one out of every total. Approve it in Review. Each total then says what it is without, such as "Without 1 purchase you left out, $99.00 in all". To count it again, press the number of purchases you left out, in the letter. A pending purchase can't be left out until it has posted.
 
+**Ask** can compare two things ("how much more on dining in October than in September?"), give a percentage ("what percent of my income went to rent?"), and say what was left over. It reads days ("last week", "since October 15") and amounts ("under $20"). Check the lines under the answer: they say how it read the question. When it doesn't know a word, it names the word and gives no answer.
+
 **Split a purchase** is for one that holds things of several categories, such as groceries and a birthday present from the same shop. Under **Teach me something**, on the page What you taught me, choose the purchase, the category that part of it was, and how much. Approve it in Review. The rest stays where it is, so the parts always add up to what the bank says. **Take back a split** puts it all under one category again. In the terminal:
 
 ```bash

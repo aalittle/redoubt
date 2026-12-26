@@ -21,6 +21,7 @@ from household_finance.reading import (
     INCOME_WORDS,
     MERCHANT_WORDS,
     NOT_A_NAME,
+    SHAPES,
     FinanceReading,
     plain,
     read_period,
@@ -54,6 +55,7 @@ NO_COUNT = (
     "I can add up, and list what took the most. The sentence has no word for a count or for the"
     " average of one purchase."
 )
+NO_TWO = "The sentence has no word for a difference, a percentage or what was left over."
 NO_COMPARE = "I can only compare one month with the month before it, or with a usual month."
 
 ADVICE = re.compile(
@@ -253,8 +255,12 @@ class _Typed:
         """Why the lists can't say this, or None."""
         if reading.accounts:
             return "The sentence has no word for one account."
-        if reading.min_amount is not None:
-            return "The sentence has no word for purchases over an amount."
+        if reading.kind in SHAPES:
+            return NO_TWO
+        if reading.days is not None:
+            return "The sentence has whole months, and no word for some days."
+        if reading.min_amount is not None or reading.max_amount is not None:
+            return "The sentence has no word for purchases over or under an amount."
         if reading.status is not None:
             return "The sentence has no word for pending or posted."
         if reading.measure == "refunds":

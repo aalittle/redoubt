@@ -124,7 +124,7 @@ def _names(settings: DbSettings, sql: str) -> list[str]:
 
 # One column, because `_names` reads one. Few rows are ever left out, or wait for an answer.
 SET_ASIDE = (
-    "select json_build_array(month, description, category, account, status, amount::text,"
+    "select json_build_array(posted_on, description, category, account, status, amount::text,"
     " not left_out)::text from ask.transactions where left_out"
     " or (money_in is not null and coalesce(money_in_answer, 'unsure') = 'unsure')"
     " order by posted_on, id"
@@ -132,8 +132,10 @@ SET_ASIDE = (
 
 
 def _set_aside(text: str) -> SetAside:
-    month, description, category, account, status, amount, waiting = json.loads(text)
-    return SetAside(month, description, category, account, status, Decimal(amount), waiting)
+    day, description, category, account, status, amount, waiting = json.loads(text)
+    return SetAside(
+        date.fromisoformat(day), description, category, account, status, Decimal(amount), waiting
+    )
 
 
 MATCHES = "select json_build_array(store, names)::text from ask.store_matches order by id"

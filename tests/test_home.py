@@ -64,7 +64,14 @@ def test_a_month_with_no_rows_between_two_others_counts_as_nothing_spent() -> No
 
 def test_what_was_left_out_of_some_months_is_said_beside_their_total() -> None:
     def gone(month: str, category: str | None, amount: str) -> SetAside:
-        return SetAside(month, "LOBLAWS", category, "Visa", "posted", Decimal(amount))
+        return SetAside(
+            date.fromisoformat(f"{month}-15"),
+            "LOBLAWS",
+            category,
+            "Visa",
+            "posted",
+            Decimal(amount),
+        )
 
     figures = home(
         set_aside=(
