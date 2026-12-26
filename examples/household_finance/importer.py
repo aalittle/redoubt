@@ -27,9 +27,9 @@ import re
 import sys
 import uuid
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -84,6 +84,10 @@ class ImportFileError(Exception):
     """The file, or the command's options, cannot be imported. Nothing was written."""
 
 
+UNKNOWN_LAYOUT = (
+    "nobody has said how this account's files are laid out. Import one on the Import page of"
+    " `redoubt web`, which asks, or name a layout with --profile"
+)
 NO_CATEGORIES = (
     "you have no categories yet. `redoubt category suggest` can suggest some from what you imported"
 )
@@ -111,6 +115,8 @@ class CsvProfile:
     # as a wrong amount.
     column_count: int | None = None
     help: str = ""
+    # A person said what each part is (ADR 0050). Lines above the first row may then be left out.
+    taught: bool = False
 
 
 def _from_generator(profile: ImportProfile) -> CsvProfile:
@@ -179,20 +185,34 @@ class ImportSummary:
 
 # --- parsing: no database ---
 
-_AMOUNT = re.compile(r"(?P<minus>-)?\$?(?P<whole>\d{1,3}(?:,\d{3})+|\d+)(?:\.(?P<frac>\d{1,2}))?")
+_AMOUNT = re.compile(
+    r"(?P<sign>[-+]\$?|\$[-+]?)?(?P<whole>\d{1,3}(?:,\d{3})+|\d+)(?:\.(?P<frac>\d{1,2}))?"
+)
+_NEGATIVE = re.compile(r"\((?P<brackets>[^()+-]+)\)|(?P<after>[^()+-]+)-")  # (12.00) and 12.00-
+
+
+def _amount_match(text: str) -> tuple[re.Match[str] | None, bool]:
+    text = text.strip().replace("\u2212", "-")  # the minus sign proper
+    turned = _NEGATIVE.fullmatch(text)
+    match = _AMOUNT.fullmatch(text if turned is None else turned[1] or turned[2])
+    return match, turned is not None or (match is not None and "-" in (match["sign"] or ""))
+
+
+def is_amount(text: str) -> bool:
+    return _amount_match(text)[0] is not None
 
 
 def parse_cents(text: str, *, line: int, allow_negative: bool) -> int:
     """'1,234.5' -> 123450. Integers only: a float would turn 0.10 into 0.1000000000000000055."""
-    match = _AMOUNT.fullmatch(text.strip())
+    match, negative = _amount_match(text)
     if match is None:
         raise ImportFileError(f"line {line}: {text.strip()!r} is not an amount")
-    if match["minus"] and not allow_negative:
+    if negative and not allow_negative:
         raise ImportFileError(f"line {line}: a debit or credit column holds a negative amount")
     cents = int(match["whole"].replace(",", "")) * 100 + int((match["frac"] or "0").ljust(2, "0"))
     if cents >= MAX_CENTS:  # ask.transactions shows amounts as numeric(12,2)
         raise ImportFileError(f"line {line}: {text.strip()!r} is too large")
-    return -cents if match["minus"] else cents
+    return -cents if negative else cents
 
 
 def dedupe_keys(rows: Sequence[ParsedRow]) -> list[ParsedRow]:
@@ -249,12 +269,35 @@ def decode(data: bytes) -> tuple[str, list[str]]:
         ]
 
 
-def parse_file(data: bytes, profile: CsvProfile) -> tuple[list[ParsedRow], list[str]]:
-    """Every row of the file, or ImportFileError naming the first line that is wrong."""
+def read_date(text: str, form: str) -> date | None:
+    """The date `text` holds when written as `form`. A form with a short month name also reads the
+    long one, since a file of only May can't show which it is."""
+    for each in (form, form.replace("%b", "%B")) if "%b" in form else (form,):
+        with suppress(ValueError):
+            day = datetime.strptime(text, each).date()
+            if 1970 <= day.year <= 2100:  # an 8-digit number is not always a date
+                return day
+    return None
+
+
+@dataclass(frozen=True)
+class Table:
+    """A file's rows, with the line each is on, and what is above them."""
+
+    header: list[str] | None
+    rows: list[tuple[int, list[str]]]
+    skipped: int  # lines above the headings, such as "Statement for December"
+
+    @property
+    def width(self) -> int:
+        return Counter(len(record) for _, record in self.rows).most_common(1)[0][0]
+
+
+def _records(data: bytes) -> tuple[list[tuple[int, list[str]]], list[str]]:
     text, notes = decode(data)
-    lines = text.splitlines()
-    first = next((line for line in lines if line.strip()), "")
-    delimiter = "\t" if "\t" in first else ","
+    lines = [line for line in text.splitlines() if line.strip()]
+    tabbed = sum("\t" in line for line in lines)
+    delimiter = "\t" if tabbed and ("\t" in lines[0] or 2 * tabbed > len(lines)) else ","
     reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter)
     try:
         records = [(number, record) for number, record in enumerate(reader, 1) if any(record)]
@@ -262,12 +305,67 @@ def parse_file(data: bytes, profile: CsvProfile) -> tuple[list[ParsedRow], list[
         raise ImportFileError(f"line {reader.line_num}: {error}") from None
     if not records:
         raise ImportFileError("the file has no rows")
+    return records, notes
+
+
+def read_table(data: bytes, is_date: Callable[[str], bool]) -> Table:
+    """Find the first row that holds a date and an amount. The line above it is the headings, if it
+    holds neither, and any line above that is not part of the table.
+
+    A line up there with an amount in it is refused by name: it may be a purchase whose date can't
+    be read, and leaving it out in silence would make the total wrong.
+    """
+    records, _ = _records(data)
+    at = 0
+    for _, record in records:
+        cells = [cell.strip() for cell in record]
+        dates = [i for i, cell in enumerate(cells) if is_date(cell)]
+        if dates and any(is_amount(cell) for i, cell in enumerate(cells) if i not in dates):
+            break
+        at += 1
+    else:
+        raise ImportFileError("no line of this file holds a date and an amount")
+    above, rows = records[:at], records[at:]
+    for number, record in above:
+        if any("." in cell and is_amount(cell) for cell in record):
+            raise ImportFileError(f"line {number}: it holds an amount, and no date can be read")
+    header = above[-1][1] if above and sum(bool(c.strip()) for c in above[-1][1]) > 1 else None
+    return Table(header, rows, len(above) - (header is not None))
+
+
+def _taught_records(
+    data: bytes, records: list[tuple[int, list[str]]], profile: CsvProfile
+) -> list[tuple[int, list[str]]]:
+    """Leave out what is above the table, and the empty cells a bank adds at the end of a row."""
+    table = read_table(data, lambda text: read_date(text, profile.date_format) is not None)
+    count = profile.column_count or 0
+    kept: list[tuple[int, list[str]]] = []
+    for number, record in records[table.skipped :]:
+        while len(record) > count and not record[-1].strip():
+            record = record[:-1]
+        if profile.has_header and len(record) > count:
+            raise ImportFileError(
+                f"line {number}: {len(record)} columns under {count} headings"
+                " (an unquoted comma in a description shifts the columns)"
+            )
+        kept.append((number, record))
+    return kept
+
+
+def parse_file(data: bytes, profile: CsvProfile) -> tuple[list[ParsedRow], list[str]]:
+    """Every row of the file, or ImportFileError naming the first line that is wrong."""
+    records, notes = _records(data)
+    if profile.taught:
+        records = _taught_records(data, records, profile)
 
     columns: dict[str, int] = {}
     if profile.has_header:
         number, header = records.pop(0)
         names = [name.strip().lower() for name in header]
         for key, name in profile.columns.items():
+            if isinstance(name, int):  # its headings don't tell the columns apart
+                columns[key] = name
+                continue
             wanted = str(name).lower()
             if wanted not in names:
                 raise ImportFileError(
@@ -280,7 +378,8 @@ def parse_file(data: bytes, profile: CsvProfile) -> tuple[list[ParsedRow], list[
     needed = max(columns.values()) + 1
     rows: list[ParsedRow] = []
     for number, record in records:
-        if profile.column_count is not None and len(record) != profile.column_count:
+        exact = profile.column_count is not None and not (profile.taught and profile.has_header)
+        if exact and len(record) != profile.column_count:
             raise ImportFileError(
                 f"line {number}: {len(record)} columns, expected {profile.column_count}"
                 " (an unquoted comma in a description shifts the columns)"
@@ -297,12 +396,10 @@ def _parse_row(
     number: int, record: list[str], columns: dict[str, int], profile: CsvProfile
 ) -> ParsedRow:
     raw_date = record[columns["date"]].strip()
-    try:
-        posted_on = datetime.strptime(raw_date, profile.date_format).date()
-    except ValueError:
-        raise ImportFileError(
-            f"line {number}: {raw_date!r} is not a date in the form {profile.date_format}"
-        ) from None
+    posted_on = read_date(raw_date, profile.date_format)
+    if posted_on is None:
+        written = "the way this file writes them" if profile.taught else profile.date_format
+        raise ImportFileError(f"line {number}: {raw_date!r} is not a date in the form {written}")
 
     if "amount" in columns:
         amount = parse_cents(record[columns["amount"]], line=number, allow_negative=True)
@@ -507,8 +604,11 @@ def import_rows(
     member_name: str = "owner",
     imported_by: str | None = None,
     must_be_first: bool = False,
+    taught: CsvProfile | None = None,
 ) -> ImportSummary:
-    """Write `rows` into the named account in one transaction. See the module docstring."""
+    """Write `rows` into the named account in one transaction. See the module docstring.
+
+    With `taught`, the layout is kept for the account's next file, and names the batch."""
     summary = ImportSummary(origin=origin, rows_seen=len(rows))
     with conn.transaction():
         # Always run: it also creates the household, and refuses to mix real and synthetic data.
@@ -517,7 +617,11 @@ def import_rows(
         )
         if imported_by is not None:
             member = imported_by
-        account = _account(conn, account_name, account_kind, profile_name)
+        account = _account(
+            conn, account_name, account_kind, None if taught is not None else profile_name
+        )
+        if taught is not None:
+            profile_name = _layout_name(account)
         batch = _one(
             conn,
             b"insert into import_batch"
@@ -528,6 +632,8 @@ def import_rows(
             profile_name,
             len(rows),
         )
+        if taught is not None:
+            _save_layout(conn, replace(taught, name=profile_name), batch, member)
         if conn.execute("select 1 from category limit 1").fetchone() is None:
             summary.notes.append(NO_CATEGORIES)
         new_ids: set[str] = set()
@@ -672,7 +778,10 @@ def _household_member(
     return str(owner[0])
 
 
-def _account(conn: psycopg.Connection[TupleRow], name: str, kind: str | None, profile: str) -> str:
+def find_account(
+    conn: psycopg.Connection[TupleRow], name: str, kind: str | None
+) -> tuple[str, str] | None:
+    """The account's id and kind, or None if it can be created. Raises if it is neither."""
     # A hidden character would make a second account that looks the same as the first.
     if name != strip_controls(name).strip() or not 1 <= len(name) <= 100 or "\n" in name:
         raise ImportFileError("an account name is 1 to 100 visible characters on one line")
@@ -682,21 +791,31 @@ def _account(conn: psycopg.Connection[TupleRow], name: str, kind: str | None, pr
     if found:
         if kind is not None and kind != found[0][1]:
             raise ImportFileError(f"account {name!r} is {found[0][1]}, not {kind}")
-        # Profiles disagree on signs, so one account takes one profile: a Visa export read with
-        # a chequing profile would import every charge as money in.
-        used = conn.execute(
-            b"select distinct b.profile from txn t join import_batch b on b.id = t.import_batch"
-            b" where t.account_id = %s",
-            (found[0][0],),
-        ).fetchall()
-        others = sorted(str(row[0]) for row in used if row[0] != profile)
-        if others:
-            raise ImportFileError(
-                f"account {name!r} was imported with profile {others[0]}, not {profile}"
-            )
-        return str(found[0][0])
+        return str(found[0][0]), str(found[0][1])
     if kind is None:
         raise ImportFileError(f"no account named {name!r}; choose its type (--kind) to create it")
+    return None
+
+
+def _account(
+    conn: psycopg.Connection[TupleRow], name: str, kind: str | None, profile: str | None
+) -> str:
+    """The account's id, made if it is new. `profile` is None when a person has just read back
+    which way this file's money goes, which is what the check below stands in for."""
+    found = find_account(conn, name, kind)
+    if found is not None:
+        # Profiles disagree on signs, so one account takes one profile: a Visa export read with
+        # a chequing profile would import every charge as money in.
+        others = sorted(used for used in _profiles_used(conn, found[0]) if used != profile)
+        if profile is not None and others:
+            other = others[0]
+            other = (
+                "the layout you taught it"
+                if other == _layout_name(found[0])
+                else f"profile {other}"
+            )
+            raise ImportFileError(f"account {name!r} was imported with {other}, not {profile}")
+        return found[0]
     household = _one(conn, b"select id from household")
     return _one(
         conn,
@@ -704,6 +823,80 @@ def _account(conn: psycopg.Connection[TupleRow], name: str, kind: str | None, pr
         household,
         name,
         kind,
+    )
+
+
+def _profiles_used(conn: psycopg.Connection[TupleRow], account: str) -> list[str]:
+    return [
+        str(row[0])
+        for row in conn.execute(
+            b"select distinct b.profile from txn t join import_batch b on b.id = t.import_batch"
+            b" where t.account_id = %s",
+            (account,),
+        )
+    ]
+
+
+# --- the layout a person taught, one for each account ---
+
+
+def _layout_name(account: str) -> str:
+    return f"account:{account}"
+
+
+def account_layout(conn: psycopg.Connection[TupleRow], account: str) -> CsvProfile | None:
+    """How this account's last file was laid out: what a person taught, else a built-in layout."""
+    row = conn.execute(
+        b"select name, column_map, sign, date_format from import_profile where name = %s",
+        (_layout_name(account),),
+    ).fetchone()
+    if row is not None:
+        return CsvProfile(
+            name=row[0],
+            columns=row[1]["columns"],
+            sign=row[2],
+            date_format=row[3],
+            has_header=row[1]["has_header"],
+            column_count=row[1]["column_count"],
+            taught=True,
+        )
+    used = _profiles_used(conn, account)
+    return PROFILES.get(used[0]) if len(used) == 1 else None
+
+
+def _save_layout(
+    conn: psycopg.Connection[TupleRow], layout: CsvProfile, batch: str, member: str
+) -> None:
+    def shown(it: CsvProfile) -> dict[str, object]:
+        where = {
+            "columns": it.columns,
+            "has_header": it.has_header,
+            "column_count": it.column_count,
+        }
+        return {"column_map": where, "sign": it.sign, "date_format": it.date_format}
+
+    before = account_layout(conn, layout.name.partition(":")[2])
+    before = before if before is not None and before.taught else None
+    if before == layout:
+        return
+    after = shown(layout)
+    conn.execute(
+        b"insert into import_profile (name, column_map, sign, date_format) values (%s, %s, %s, %s)"
+        b" on conflict (name) do update set column_map = excluded.column_map,"
+        b" sign = excluded.sign, date_format = excluded.date_format",
+        (layout.name, json.dumps(after["column_map"]), layout.sign, layout.date_format),
+    )
+    conn.execute(
+        b"insert into write_log"
+        b" (import_batch, applied_by, target_table, target_id, before, after)"
+        b" values (%s, %s, 'import_profile', %s, %s, %s)",
+        (
+            batch,
+            member,
+            layout.name,
+            None if before is None else json.dumps(shown(before)),
+            json.dumps(after),
+        ),
     )
 
 
@@ -794,14 +987,17 @@ def import_data(
     data: bytes,
     trace_root: Path,
     *,
-    profile_name: str,
+    profile: CsvProfile | ImportFileError,
     account: str,
     kind: str | None,
     imported_by: str | None = None,
     must_be_first: bool = False,
     surface: str = "cli",
 ) -> tuple[ImportSummary, list[str]]:
-    """One whole file, from bytes to rows, with a trace. Used by the command and the web UI."""
+    """One whole file, from bytes to rows, with a trace. Used by the command and the web UI.
+
+    `profile` is an error when nobody could say how the file is laid out, so that refusing it
+    leaves the same trace as any other refusal."""
     trace_id = uuid.uuid4()
     path = trace_path(trace_root, trace_id, datetime.now(UTC).date())
     digest = hashlib.sha256(data).hexdigest()
@@ -839,7 +1035,7 @@ def import_data(
         try:
             with database_errors_traced(trace, "import"):
                 summary, notes = _import_data(
-                    conn, data, digest, profile_name, account, kind, imported_by, must_be_first
+                    conn, data, digest, profile, account, kind, imported_by, must_be_first
                 )
         except psycopg.Error as error:
             with suppress(TraceError):  # the database error is the one to report
@@ -872,7 +1068,7 @@ def _import_data(
     conn: psycopg.Connection[TupleRow],
     data: bytes,
     digest: str,
-    profile_name: str,
+    profile: CsvProfile | ImportFileError,
     account: str,
     kind: str | None,
     imported_by: str | None,
@@ -880,7 +1076,8 @@ def _import_data(
 ) -> tuple[ImportSummary, list[str]]:
     if len(data) > MAX_FILE_BYTES:
         raise ImportFileError(f"the file is too large; the limit is {MAX_FILE_BYTES} bytes")
-    profile = PROFILES[profile_name]
+    if isinstance(profile, ImportFileError):
+        raise profile
     body, origin, notes = read_file(data, profile, load_or_create_key())
     rows, decode_notes = parse_file(body, profile)
     summary = import_rows(
@@ -893,6 +1090,7 @@ def _import_data(
         file_sha256=digest,
         imported_by=imported_by,
         must_be_first=must_be_first,
+        taught=profile if profile.taught else None,
     )
     return summary, notes + decode_notes
 
@@ -906,9 +1104,9 @@ def configure(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument(
         "--profile",
-        required=True,
         choices=sorted(PROFILES),
-        help="; ".join(f"{p.name}: {p.help}" for p in PROFILES.values()),
+        help="how the file is laid out; leave it out if this account has been imported before. "
+        + "; ".join(f"{p.name}: {p.help}" for p in PROFILES.values()),
     )
     parser.set_defaults(handler=run)
 
@@ -919,11 +1117,15 @@ def run(args: argparse.Namespace) -> int:
         with path.open("rb") as file:
             data = file.read(MAX_FILE_BYTES + 1)  # one over, so import_data sees it and refuses
         with command_connection("import", trace_dir(), autocommit=False) as conn:
+            profile = PROFILES.get(args.profile)
+            if profile is None:
+                known = find_account(conn, args.account, args.kind)
+                profile = None if known is None else account_layout(conn, known[0])
             summary, notes = import_data(
                 conn,
                 data,
                 trace_dir(),
-                profile_name=args.profile,
+                profile=profile or ImportFileError(UNKNOWN_LAYOUT),
                 account=args.account,
                 kind=args.kind,
             )

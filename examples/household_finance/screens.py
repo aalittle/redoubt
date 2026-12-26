@@ -24,7 +24,17 @@ from household_finance.categorize import (
     shown_rule,
 )
 from household_finance.generator.profiles import format_cents
-from household_finance.importer import ACCOUNT_KINDS, PROFILES, ImportFileError, import_data
+from household_finance.importer import (
+    ACCOUNT_KINDS,
+    MAX_FILE_BYTES,
+    PROFILES,
+    SYNTHETIC_MARKER_PREFIX,
+    CsvProfile,
+    ImportFileError,
+    account_layout,
+    find_account,
+    import_data,
+)
 from household_finance.kinds import (
     INCOME,
     SUGGESTED,
@@ -36,6 +46,7 @@ from household_finance.kinds import (
     shop_of,
     why_not_left_out,
 )
+from household_finance.layouts import ask_layout, fits
 from household_finance.model_categories import ask_a_few
 from household_finance.money_in import QUESTIONS, SAY_MONEY_IN, SayMoneyIn, open_money
 from household_finance.new_categories import renamed, waiting
@@ -56,6 +67,7 @@ from redoubt.members import Member
 from redoubt.providers.base import ModelProvider
 from redoubt.surface import (
     Draft,
+    FileQuestion,
     FormField,
     Guesses,
     Leading,
@@ -454,6 +466,16 @@ class PurchaseTotalsForm:
         return Draft("set_purchase_totals", {"txn": str(txn), "in_totals": count}, 1)
 
 
+def _generated_layout(data: bytes) -> CsvProfile | None:
+    """The layout a file from `redoubt generate` names on its first line. Whether the file really
+    is generated is decided later, by its signature."""
+    first = data.partition(b"\n")[0]
+    if not first.startswith(SYNTHETIC_MARKER_PREFIX):
+        return None
+    words = first.split()
+    return next((p for p in PROFILES.values() if f"profile={p.name}".encode() in words), None)
+
+
 class MoneyInForm:
     """Filled in by one of the answers under a question on Home, so there is nothing to type. The
     page sends what the question showed, and an answer to figures that have changed is refused."""
@@ -479,12 +501,11 @@ class MoneyInForm:
 
 
 class CsvImporter:
-    title = "Import a bank CSV"
+    title = "Import a bank file"
 
     def fields(self, conn: Connection) -> Sequence[FormField]:
         rows = conn.execute("select name from account order by name").fetchall()
         known = ", ".join(str(row[0]) for row in rows)
-        profiles = "; ".join(f"{p.name}: {p.help}" for p in PROFILES.values())
         return [
             FormField(
                 "account",
@@ -492,7 +513,6 @@ class CsvImporter:
                 f"Existing: {known}." if known else "A name such as 'Visa ...1234'.",
             ),
             FormField("kind", "New account's type", options=(NEW_ACCOUNT, *ACCOUNT_KINDS)),
-            FormField("profile", "File layout", profiles, options=tuple(sorted(PROFILES))),
         ]
 
     def run(
@@ -502,19 +522,42 @@ class CsvImporter:
         trace_root: Path,
         data: bytes,
         values: Mapping[str, str],
-    ) -> Sequence[str]:
+        sure: bool = False,
+    ) -> Sequence[str] | FileQuestion:
         account = values.get("account", "").strip()
-        kind, profile = values.get("kind", NEW_ACCOUNT), values.get("profile", "")
-        if not account or profile not in PROFILES or kind not in (NEW_ACCOUNT, *ACCOUNT_KINDS):
-            raise SurfaceError("choose an account, its type and a file layout")
+        kind = values.get("kind", NEW_ACCOUNT)
+        named = values.get("profile")  # a script may name a built-in layout; the page never does
+        if not account or kind not in (NEW_ACCOUNT, *ACCOUNT_KINDS):
+            raise SurfaceError("choose an account and its type")
+        if named is not None and named not in PROFILES:
+            raise SurfaceError("no file layout has that name")
+        kind = None if kind == NEW_ACCOUNT else kind
         try:
+            found = find_account(conn, account, kind)  # before asking, not after they answered
+            layout: CsvProfile | ImportFileError | None = (
+                PROFILES[named] if named is not None else _generated_layout(data)
+            )
+            changed = False
+            if layout is None and found is not None:
+                layout = account_layout(conn, found[0])
+                if layout is not None and not fits(data, layout):
+                    layout, changed = None, True
+            if layout is None and len(data) <= MAX_FILE_BYTES:
+                try:
+                    asked = ask_layout(data, values, changed=changed)
+                except ImportFileError as error:
+                    layout = error
+                else:
+                    if asked.layout is None or not sure:
+                        return asked.question
+                    layout = asked.layout
             summary, notes = import_data(
                 conn,
                 data,
                 trace_root,
-                profile_name=profile,
+                profile=layout or ImportFileError("the file is too large"),
                 account=account,
-                kind=None if kind == NEW_ACCOUNT else kind,
+                kind=kind,
                 imported_by=None if member is None else str(member.id),
                 must_be_first=member is None,
                 surface="web",

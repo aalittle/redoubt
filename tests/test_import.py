@@ -67,13 +67,22 @@ def test_a_comma_separated_file_with_a_quoted_comma_parses_the_same() -> None:
 
 @pytest.mark.parametrize(
     ("text", "cents"),
-    [("12.52", 1252), ("0.10", 10), ("1,234.5", 123450), ("7", 700), ("$3.05", 305)],
+    [("12.52", 1252), ("0.10", 10), ("1,234.5", 123450), ("7", 700), ("$3.05", 305), ("+4", 400)],
 )
 def test_amounts_become_exact_cents(text: str, cents: int) -> None:
     assert parse_cents(text, line=1, allow_negative=False) == cents
 
 
-@pytest.mark.parametrize("text", ["12.345", "abc", "1.2.3", "", "12,34.00"])
+@pytest.mark.parametrize("text", ["-1.50", "-$1.50", "$-1.50", "(1.50)", "($1.50)", "1.50-"])
+def test_each_way_a_bank_writes_a_minus_is_read(text: str) -> None:
+    assert parse_cents(text, line=1, allow_negative=True) == -150
+    with pytest.raises(ImportFileError, match="negative"):
+        parse_cents(text, line=1, allow_negative=False)
+
+
+@pytest.mark.parametrize(
+    "text", ["12.345", "(-1.00)", "--1", "-1-", "()", "abc", "1.2.3", "", "12,34.00"]
+)
 def test_a_malformed_amount_is_refused(text: str) -> None:
     with pytest.raises(ImportFileError, match="line 3"):
         parse_cents(text, line=3, allow_negative=True)
