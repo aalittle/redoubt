@@ -153,6 +153,10 @@ The trace of the open question is on the right of **Ask the model, and see every
 
 Other questions are listed in the order they were asked, including ones an owner asked in the terminal. Choose one to see its trace. The answers themselves are not kept after you leave the page, so ask again to see the number. If you import, approve or change something on the page, older answers say your data may have changed.
 
+## Add a person
+
+Open **What I may do** under the letter, and go to **Who uses this**. Type a name and choose what they may do. A viewer can look, ask and keep notes. An owner can also approve changes, import files and add people. They then pick their name at the top right. It is not a login. Nobody can be removed yet.
+
 ## If something goes wrong
 
 | What you see | What to do |

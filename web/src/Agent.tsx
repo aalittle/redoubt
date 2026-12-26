@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { get, type AgentShown } from "./api";
+import { People } from "./People";
 import { Heading, Message, plural, useAction, when } from "./shared";
 
-/** How the agent has done, and what it may do. The same page for any pack. */
-export function Agent() {
+/** How the agent has done, who uses this, and what each may do. The same page for any pack. */
+export function Agent({ owner, onChanged }: { owner: boolean; onChanged: () => void }) {
   const [shown, setShown] = useState<AgentShown | null>(null);
   const { busy, note, act } = useAction();
 
@@ -55,6 +56,8 @@ export function Agent() {
           </ol>
         </section>
       ))}
+
+      <People owner={owner} onChanged={onChanged} />
 
       <section>
         <Heading about="agent_limits">What it may do</Heading>

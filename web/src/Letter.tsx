@@ -233,7 +233,7 @@ export function Letter({
             ) : paper.name === TAUGHT ? (
               <Taught key={mended} pack={pack} owner={owner} asked={asks} onAsked={onAsked} onChanged={onChanged} onReview={onReview} />
             ) : paper.name === LIMITS ? (
-              <Agent key={mended} />
+              <Agent key={mended} owner={owner} onChanged={onChanged} />
             ) : (
               <Figures
                 name={paper.name}

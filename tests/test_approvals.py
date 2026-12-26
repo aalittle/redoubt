@@ -42,6 +42,7 @@ from redoubt.cli import main
 from redoubt.db.bootstrap import APP_ROLE, OWNER_ROLE
 from redoubt.db.command import command_connection
 from redoubt.db.settings import SUPERUSER, DbSettings
+from redoubt.people import ADD_MEMBER
 from redoubt.trace import (
     ApprovalEvent,
     Blocked,
@@ -836,7 +837,7 @@ def test_two_packs_cannot_declare_the_same_kind() -> None:
     registry.add_pack(PackSpec("a", "a", proposal_kinds=[SET_NAME]))
     with pytest.raises(RegistryError, match="redefines"):
         registry.add_pack(PackSpec("b", "b", proposal_kinds=[SET_NAME]))
-    assert registry.proposal_kinds == {"set_name": SET_NAME}
+    assert registry.proposal_kinds == {ADD_MEMBER.name: ADD_MEMBER, "set_name": SET_NAME}
 
 
 # --- the command line ---

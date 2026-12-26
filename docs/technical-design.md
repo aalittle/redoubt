@@ -1001,6 +1001,8 @@ What each one is for comes from `redoubt payments suggest` ([ADR 0046](adr/0046-
 
 **Agent** (`src/redoubt/api/agent.py`, `web/src/Agent.tsx`, [ADR 0030](adr/0030-an-agent-screen.md)) is the harness's own screen, the same for any pack. `GET /api/agent` returns four things. The pack's `TrackRecord` counts decided suggestions by month and by who made them, and lists the rules in use (`examples/household_finance/record.py`). The harness adds what every agent may do, with the cloud line read from the member's setting and the data's origin, and the newest file in `~/.redoubt/evals/`. Notes come from `/api/memory`, as on the Memory screen. A rule is removed through the pack's `remove_rule` form and a `remove_rule` proposal. It is marked with `removed_at` and not deleted.
 
+**People** ([ADR 0054](adr/0054-an-owner-adds-people-from-the-page.md)): `src/redoubt/people.py` holds `add_member`, the one proposal kind that belongs to the harness. `POST /api/people` only proposes it, for an owner. The new membership is in the household of whoever approves.
+
 ## 8. Memory
 
 Memory types are declared by each pack. The finance pack's:
