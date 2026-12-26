@@ -50,7 +50,7 @@ A person would probably call the last two right. The rule was fixed before the r
 
 ### Refunds and the largest categories, again
 
-Measured on Dec 26, 2026, and not part of the run above (#122). Two wrong answers in that run were fixed: savings interest counted as a refund, and "no category" was listed as a category. A separate author, who had not seen the reader or the old questions, wrote 14 new ones: 7 about refunds and 7 about the largest categories. Every gold answer was worked out twice, in SQL and in Python.
+Measured on Dec 26, 2026, and not part of the run above (#122). Two wrong answers in that run were fixed: savings interest counted as a refund, and "no category" was listed as a category. A separate author, who had not seen the reader or the old questions, wrote 14 new ones: 7 about refunds and 7 about the largest categories. Every gold answer was worked out twice, in SQL and in Python. One of them came out nearly the same as an old question ("how much have we gotten back in refunds this year?"), and it is one of the 8 right answers, so only 13 are new.
 
 | | Right | Wrong | Declined |
 |---|---|---|---|
