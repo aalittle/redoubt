@@ -79,6 +79,7 @@ from household_finance.store_matches import (
     stores_now,
 )
 from household_finance.take_back import last_signed
+from household_finance.trip_forms import TRIP_FORMS
 from redoubt.agents import PackSpec
 from redoubt.approvals import Outcome
 from redoubt.members import Member
@@ -708,6 +709,7 @@ SURFACE = PackSurface(
         PurchaseTotalsForm(),
         SplitForm(),
         UnsplitForm(),
+        *TRIP_FORMS,
         MoneyInForm(),
         StartingForm(),
     ),

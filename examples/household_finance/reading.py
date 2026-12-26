@@ -48,6 +48,7 @@ from household_finance.shapes import (
 )
 from household_finance.splits import SHOWN_NAME
 from household_finance.stores import STORE_SQL, Same, group_stores, store_name
+from household_finance.trip_names import Means, read_trips
 from redoubt.reading import CorrectionError, Reading, ReadingField, ReadingUnavailable, Source
 from redoubt.tools import ToolResult
 
@@ -107,6 +108,7 @@ FIELD_HELP: dict[str, str] = {
     "categories": "comma-separated category names, or 'any'",
     "merchants": "comma-separated merchant names, or 'any'",
     "accounts": "comma-separated account names, or 'any'",
+    "trips": "comma-separated names of trips or projects, or 'any'",
     "months": "YYYY-MM..YYYY-MM, a comma-separated list of YYYY-MM, or 'all'",
     "status": "posted | pending | any",
     "excluded_categories": "comma-separated category names, or 'none'",
@@ -210,6 +212,7 @@ class SetAside:
     status: str
     amount: Decimal  # as the bank has it: money out is negative
     waiting: bool = False  # money in that waits for a person's answer (ADR 0049)
+    trip: str | None = None
 
 
 @dataclass(frozen=True)
@@ -222,6 +225,7 @@ class Vocabulary:
     left_out: tuple[str, ...] | None = ()  # categories left out of totals; None if unknown
     similar: Mapping[str, tuple[str, ...]] = field(default_factory=dict[str, tuple[str, ...]])
     set_aside: tuple[SetAside, ...] | None = ()  # single rows left out of totals; None if unknown
+    trips: tuple[str, ...] = ()  # trips and projects, by the names a person gave them
 
     @classmethod
     def from_names(
@@ -232,6 +236,7 @@ class Vocabulary:
         left_out: Sequence[str] | None = (),
         set_aside: Sequence[SetAside] | None = (),
         same: Sequence[Same] = (),
+        trips: Sequence[str] = (),
     ) -> "Vocabulary":
         stores = group_stores(descriptions, same)
         return cls(
@@ -241,6 +246,7 @@ class Vocabulary:
             accounts=tuple(sorted(accounts)),
             left_out=None if left_out is None else tuple(sorted(left_out)),
             set_aside=None if set_aside is None else tuple(set_aside),
+            trips=tuple(sorted(trips)),
         )
 
     def written(self, store: str) -> list[str]:
@@ -269,6 +275,7 @@ class FinanceReading:
     categories: list[str] = field(default_factory=lambda: [])
     merchants: list[str] = field(default_factory=lambda: [])  # merchant keys
     accounts: list[str] = field(default_factory=lambda: [])
+    trips: list[str] = field(default_factory=lambda: [])
     months: list[str] | None = None  # 'YYYY-MM'; None means all dates
     days: Days | None = None  # instead of months, when the period is not whole months
     status: str | None = None  # None means posted and pending
@@ -1113,6 +1120,26 @@ def _asks_for_all(rest: str, period_text: str) -> bool:
     return SPENT.search(rest) is not None and set(words) <= ONLY_ASKING
 
 
+def _all_names(text: str, vocab: Vocabulary) -> list[tuple[int, int]]:
+    """Where a text has the name of a store, a category or an account, or the word for a store."""
+    mains = {main for key in vocab.merchants if (main := _main_word(key))}
+    words = [m.span() for m in re.finditer(r"[a-z0-9']+", text) if m.group() in mains]
+    return [*(span[:2] for span in _spans(vocab, text)), *words]
+
+
+def _also_means(name: str, vocab: Vocabulary) -> Means:
+    """What a trip's name may mean when a question gives the name alone."""
+    words = set(re.findall(r"[^\W_]+", name))
+    ordinary = {*MONTHS, *NOT_A_NAME, *STOPWORDS, *"spring summer fall autumn winter".split()}  # noqa: SIM905
+    if all(word in ordinary or word.isdigit() for word in words):
+        return "name"
+    if any(span[:2] == (0, len(name)) for span in _spans(vocab, name)) or name in vocab.merchants:
+        return "name"
+    if _spans(vocab, name) or words & {_main_word(key) for key in vocab.merchants}:
+        return "part"
+    return None
+
+
 def read_question(question: str, vocab: Vocabulary, today: date) -> FinanceReading:
     """The reading of the question alone, before any correction."""
     q = plain(question).replace("qxz", " ")  # never mistake typed text for a placeholder
@@ -1120,6 +1147,17 @@ def read_question(question: str, vocab: Vocabulary, today: date) -> FinanceReadi
     sources: dict[str, Source] = {}
 
     q = _read_amounts(q, reading, sources)
+    in_trips = read_trips(
+        q,
+        vocab.trips,
+        lambda name: _also_means(name, vocab),
+        lambda text: _all_names(text, vocab),
+    )
+    q, reading.trips = in_trips.rest, list(in_trips.names)
+    if in_trips.names:
+        sources["trips"] = "question"
+    if in_trips.problem:
+        reading.problems.append(("", in_trips.problem))
     rest, named = _read_names(q, vocab, reading)
     months, period_text, unread = read_period(rest, today)
     try:
@@ -1190,6 +1228,7 @@ def read_question(question: str, vocab: Vocabulary, today: date) -> FinanceReadi
         reading.categories
         or reading.merchants
         or reading.accounts
+        or reading.trips
         or reading.excluded_categories
         or reading.excluded_merchants
         or reading.status
@@ -1289,6 +1328,8 @@ def apply_corrections(
             setattr(out, name, [_canonical(v, keys, "merchant") for v in names])
         elif name == "accounts":
             out.accounts = [_canonical(v, vocab.accounts, "account") for v in _list(value, "any")]
+        elif name == "trips":
+            out.trips = [_canonical(v, vocab.trips, "trip") for v in _list(value, "any")]
         elif name == "months":
             out.months, out.days = parse_months(value), None
             out.period_text = ""
@@ -1468,6 +1509,8 @@ def build_sql(reading: FinanceReading, vocab: Vocabulary) -> tuple[str | None, l
         out = [name for name in reading.categories if name in (vocab.left_out or ())]
         if out:
             missing.append(f"{', '.join(out)} is left out of totals, so it is no part of one")
+    if reading.trips and (kind in SHAPES or measure == "income"):
+        missing.append("a trip can't be in a comparison, a share or income yet; clear trips")
     if measure == "income" and reading.categories:
         missing.append("income has no spending category; clear categories")
     if measure == "income" and "Income" in reading.excluded_categories:
@@ -1561,6 +1604,8 @@ def _counted(reading: FinanceReading, vocab: Vocabulary) -> tuple[str, list[str]
         where.append(_at(reading.merchants, vocab))
     if reading.accounts:
         where.append(_in("account", reading.accounts))
+    if reading.trips:
+        where.append(_in("trip", reading.trips))
     if reading.months:
         where.append(_in("month", reading.months))
     if reading.days:
@@ -1681,6 +1726,7 @@ def set_aside(reading: FinanceReading, vocab: Vocabulary) -> list[SetAside]:
             and (not reading.categories or row.category in reading.categories)
             and (not reading.merchants or store in reading.merchants)
             and (not reading.accounts or row.account in reading.accounts)
+            and (not reading.trips or row.trip in reading.trips)
             and (not reading.months or f"{row.day:%Y-%m}" in reading.months)
             and (not reading.days or reading.days.first <= row.day <= reading.days.last)
             and (not reading.status or row.status == reading.status)
@@ -1782,6 +1828,7 @@ def show_fields(reading: FinanceReading, vocab: Vocabulary) -> tuple[ReadingFiel
         "categories": _names(reading.categories, "any"),
         "merchants": _store_names(reading.merchants, "any", vocab),
         "accounts": _names(reading.accounts, "any"),
+        "trips": _names(reading.trips, "any"),
         "months": months,
         "status": f"{reading.status} only" if reading.status else "posted and pending",
         "excluded_categories": _names(reading.excluded_categories, "none"),

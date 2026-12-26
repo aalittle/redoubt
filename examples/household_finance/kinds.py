@@ -57,6 +57,22 @@ from household_finance.take_back import (
     apply_take_back,
     describe_take_back,
 )
+from household_finance.trips import (
+    ADD,
+    PUT,
+    REMOVE,
+    TAKE_OUT,
+    AddTrip,
+    TripPurchases,
+    apply_add,
+    apply_put,
+    apply_remove,
+    apply_take_out,
+    describe_add,
+    describe_put,
+    describe_remove,
+    describe_take_out,
+)
 from household_finance.unusual import DOUBLE, Flagged
 from redoubt.agents import MemoryType
 from redoubt.approvals import (
@@ -1006,6 +1022,10 @@ KINDS: dict[str, ProposalKind[Any]] = {
         ),
         ProposalKind(SPLIT, SplitPurchase, "household", apply_split, describe_split),
         ProposalKind(UNSPLIT, UnsplitPurchase, "household", apply_unsplit, describe_unsplit),
+        ProposalKind(ADD, AddTrip, "household", apply_add, describe_add),
+        ProposalKind(PUT, TripPurchases, "household", apply_put, describe_put),
+        ProposalKind(TAKE_OUT, TripPurchases, "household", apply_take_out, describe_take_out),
+        ProposalKind(REMOVE, TripPurchases, "household", apply_remove, describe_remove),
         _SET_CATEGORY,
         together(FILE_WITH_RULE, (_SET_CATEGORY, _ADD_RULE)),
         signature(
