@@ -122,6 +122,24 @@ Run `uv run redoubt db setup` once after getting this version.
 
 ## Trends
 
+**Trips and projects** hold purchases that belong together, whatever their category, so that you can ask "What did the Lisbon trip cost?" Under **Teach me something**, on the page What you taught me:
+
+1. **Name a trip or project**, with its first and last day.
+2. **Put a category's purchases in a trip** offers what was bought on those days, one category at a time. Leave rent and bills out by not choosing them. **Put one purchase in a trip** is for one from another day, such as a flight bought earlier.
+3. Approve each in Review. The card lists every purchase.
+
+The page **Trips and projects** shows what each came to. Open one to see its purchases, and press **Take out** on one that doesn't belong. A purchase keeps its category, and is in one trip at most. In the terminal:
+
+```bash
+uv run redoubt trip add Lisbon 2026-10-03 2026-10-12
+uv run redoubt trip find Lisbon                # bought on its days, and in no trip
+uv run redoubt trip find Lisbon "air north"    # of any day, by name
+uv run redoubt trip put Lisbon ID ID
+uv run redoubt trip list                       # also: show NAME, take NAME ID, remove NAME
+```
+
+Run `uv run redoubt db setup` once after getting this version.
+
 **Trends** shows the last 12 full months and this one: a bar for each month, and a small line for each category on its own scale. A sentence appears under a line only when the last six months differ from the six before by far more than the usual ups and downs. Most years it says that nothing did. **See the rows** works as in the letter.
 
 **Explain a month** answers why a month was higher or lower. Pick one and press **Explain it**. It lists the categories that made the difference from a usual month, the largest first, with the stores and the largest purchase in each. The lines add up to the whole difference. **See the rows** opens the purchases of one line. It says what differed and not why, and it needs 3 full months. Travel counts here, unlike in the bars above it, and the figure without it is shown too.

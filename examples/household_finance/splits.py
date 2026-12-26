@@ -83,7 +83,7 @@ _CAN_BE_SPLIT = (
 )
 
 
-def _purchases(conn: Connection, where: str, *params: object, most: int) -> list[Purchase]:
+def purchases_where(conn: Connection, where: str, *params: object, most: int) -> list[Purchase]:
     rows = conn.execute(
         "select t.id, t.posted_on, t.norm_description, a.name, -t.amount_cents, c.name"
         " from txn t join account a on a.id = t.account_id"
@@ -108,17 +108,17 @@ def can_be_split(conn: Connection, text: str = "", most: int = 100) -> list[Purc
     """The newest purchases, or the newest with these words in the name."""
     escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     where = f"{_CAN_BE_SPLIT} and t.norm_description ilike %s"
-    return _purchases(conn, where, f"%{escaped}%", most=most)
+    return purchases_where(conn, where, f"%{escaped}%", most=most)
 
 
 def split_now(conn: Connection) -> list[Purchase]:
-    return _purchases(
+    return purchases_where(
         conn, "t.id in (select txn_id from txn_part) and t.superseded_by is null", most=1000
     )
 
 
 def find_purchase(conn: Connection, txn: UUID) -> Purchase | None:
-    return next(iter(_purchases(conn, "t.id = %s", txn, most=1)), None)
+    return next(iter(purchases_where(conn, "t.id = %s", txn, most=1)), None)
 
 
 def labels(purchases: Sequence[Purchase]) -> dict[str, Purchase]:
@@ -135,7 +135,7 @@ def labels(purchases: Sequence[Purchase]) -> dict[str, Purchase]:
 
 def why_not_split(conn: Connection, payload: SplitPurchase) -> str | None:
     """Why this can't be done, or None if it can. The caller holds the row, if it will write."""
-    found = _purchases(conn, f"{_CAN_BE_SPLIT} and t.id = %s", payload.txn, most=1)
+    found = purchases_where(conn, f"{_CAN_BE_SPLIT} and t.id = %s", payload.txn, most=1)
     if not found:
         return (
             "only a purchase that has posted can be split, and not one that is left out of totals,"

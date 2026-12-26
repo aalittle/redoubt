@@ -24,6 +24,7 @@ from household_finance.screens import SURFACE
 from household_finance.stores import Same
 from household_finance.suggest_matches import store_matcher
 from household_finance.suggest_payments import payment_sorter
+from household_finance.trips_screen import TripsScreen
 from household_finance.typed import AskingScreen
 from household_finance.year import YearScreen
 from redoubt.agents import AgentSpec, PackSpec, RoutingPolicy
@@ -125,16 +126,23 @@ def _names(settings: DbSettings, sql: str) -> list[str]:
 # One column, because `_names` reads one. Few rows are ever left out, or wait for an answer.
 SET_ASIDE = (
     "select json_build_array(posted_on, description, category, account, status, amount::text,"
-    " not left_out)::text from ask.transactions where left_out"
+    " not left_out, trip)::text from ask.transactions where left_out"
     " or (money_in is not null and coalesce(money_in_answer, 'unsure') = 'unsure')"
     " order by posted_on, id"
 )
 
 
 def _set_aside(text: str) -> SetAside:
-    day, description, category, account, status, amount, waiting = json.loads(text)
+    day, description, category, account, status, amount, waiting, trip = json.loads(text)
     return SetAside(
-        date.fromisoformat(day), description, category, account, status, Decimal(amount), waiting
+        date.fromisoformat(day),
+        description,
+        category,
+        account,
+        status,
+        Decimal(amount),
+        waiting,
+        trip,
     )
 
 
@@ -239,6 +247,7 @@ def build_pack(
     accounts: list[str] = []
     descriptions: list[str] = []
     same: list[Same] = []
+    trips: list[str] = []
     left_out: list[str] | None = None  # unknown until read: an answer must not hide it
     set_aside: list[SetAside] | None = None  # the same
     unavailable: str | None = None
@@ -252,6 +261,7 @@ def build_pack(
         )
         # Before what is left out, so that a failure here leaves that unknown: no total is given.
         same = [_same(text) for text in _names(settings, MATCHES)]
+        trips = _names(settings, "select name from ask.trips order by 1")
         left_out = _names(
             settings, "select name from ask.categories where not in_totals order by 1"
         )
@@ -271,7 +281,9 @@ def build_pack(
         login = ReadLogin(settings, READ_ROLE)
         return run_generated_sql(login, READ_ROLE, sql, max_chars=MAX_READING_CHARS)
 
-    vocab = Vocabulary.from_names(descriptions, categories, accounts, left_out, set_aside, same)
+    vocab = Vocabulary.from_names(
+        descriptions, categories, accounts, left_out, set_aside, same, trips
+    )
     reader = FinanceReader(vocab, today(), make_reading_runner(run_ours), unavailable)
     rows = make_rows_runner(run_ours)
     home = MonthFigures(reader, today())
@@ -288,7 +300,7 @@ def build_pack(
         proposal_kinds=tuple(KINDS.values()),
         surface=replace(
             SURFACE,
-            screens=(year, regular),
+            screens=(year, regular, TripsScreen(reader, rows)),
             letter=LetterScreen(home, rows),
             asking=AskingScreen(home, year, regular, rows),
         ),
