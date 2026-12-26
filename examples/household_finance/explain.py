@@ -76,8 +76,8 @@ def usual_amounts(sums: Mapping[Category, Decimal], months: int) -> dict[Categor
 
 
 def full_months_sql(months: Sequence[str], uneven: Sequence[str]) -> str:
-    """The start of a query that knows the `full_months`, worked out as in `home.py`: those after the
-    first month there is. `months` is oldest first, without the one not over yet."""
+    """The start of a query that knows the `full_months`, worked out as in `home.py`: those after
+    the first month there is. `months` is oldest first, without the one not over yet."""
     without = f" AND (category IS NULL OR category <> '{uneven[0]}')" if uneven else ""
     names = ", ".join(f"'{month}'" for month in months)
     values = ", ".join(f"('{month}')" for month in months[1:])
