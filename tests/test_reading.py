@@ -148,7 +148,7 @@ def test_a_correction_changes_the_sql_and_is_marked() -> None:
     after = read("How much did I spend on groceries in October?", {"kind": "count"})
     assert before.sql is not None and after.sql is not None
     assert "SUM(spend)" in before.sql
-    assert after.sql.startswith("SELECT COUNT(*)")
+    assert after.sql.startswith("SELECT COUNT(DISTINCT id)")
     assert {f.name: f.source for f in after.fields}["kind"] == "correction"
 
 
@@ -471,7 +471,7 @@ def test_the_command_line_passes_corrections_and_refuses_them_with_model_sql(
     monkeypatch.setenv("REDOUBT_TRACE_DIR", str(tmp_path))
 
     assert cli.main(["ask", "groceries in October", "--set", "kind=count"]) == 0
-    assert run.sqls and run.sqls[0].startswith("SELECT COUNT(*)")
+    assert run.sqls and run.sqls[0].startswith("SELECT COUNT(DISTINCT id)")
     assert "(corrected)" in capsys.readouterr().out
 
     assert cli.main(["ask", "groceries in October", "--set", "kind=count", "--model-sql"]) == 1

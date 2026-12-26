@@ -320,6 +320,15 @@ create table txn (
   unique (account_id, dedupe_key)
 );
 
+create table txn_part (                         -- taken out of a purchase by a person (ADR 0060)
+  id           serial primary key,
+  txn_id       uuid not null references txn(id),
+  category_id  int not null references category(id),
+  amount_cents bigint not null check (amount_cents < 0),
+  proposal_id  uuid,
+  unique (txn_id, category_id)
+);
+
 create table import_profile (                  -- banks disagree on columns and signs
   name         text primary key,
   column_map   jsonb not null,                 -- which CSV column is date, amount, debit, credit, description, status
@@ -383,7 +392,7 @@ create table payment_kind (                    -- what a regular payment is for 
 -- Read-only surface for generated SQL. Only these are visible to redoubt_ask.
 create schema ask;
 create view ask.transactions as
-  select t.id, t.posted_on, (t.amount_cents / 100.0)::numeric(12,2) as amount,
+  select t.id, t.posted_on, (p.amount_cents / 100.0)::numeric(12,2) as amount,
          t.status, t.norm_description as description, c.name as category,
          a.name as account, a.kind as account_kind,
          (t.transfer_pair_id is not null) as is_transfer,
@@ -398,17 +407,24 @@ create view ask.transactions as
                 or (a.kind = 'savings' and t.amount_cents > 0)  -- interest is not a refund
                 or (t.category_id is null and t.money_in is not null     -- nobody has said that it
                     and t.money_in_answer is distinct from 'refund') then 0      -- is a refund
-              else (-t.amount_cents / 100.0)::numeric(12,2) end as spend,  -- purchases +, refunds -
-         case when t.category_id is null then     -- what waits for a person; never the category (#143)
+              else (-p.amount_cents / 100.0)::numeric(12,2) end as spend,  -- purchases +, refunds -
+         case when p.category_id is null then     -- what waits for a person; never the category (#143)
            (select case when count(distinct s.category_id) = 1 then min(sc.name) end
               from category_suggestion s join category sc on sc.id = s.category_id
              where s.txn_id = t.id and s.status = 'pending') end as suggested_category,
          not t.in_totals as left_out,
-         money_in, money_in_answer               -- while there is no category and no pair (ADR 0049)
-  from txn t
+         money_in, money_in_answer,              -- while there is no category and no pair (ADR 0049)
+         case when p.split then (-t.amount_cents / 100.0)::numeric(12,2) end as part_of
+  -- One row for each part of a split purchase, all with its id: what a person took out, and what is
+  -- left, which is worked out here and never stored. Any other row is itself (ADR 0060).
+  from (<what is left of each txn> union all <each txn_part>) p
+  join txn t on t.id = p.txn_id
   join account a on a.id = t.account_id
-  left join category c on c.id = t.category_id
+  left join category c on c.id = p.category_id
   where t.superseded_by is null;               -- a pending row replaced by its posted version is hidden
+create view ask.charges as                    -- one row for each line of the bank's, split or not
+  select id, posted_on, description, account, status, month, sum(amount) as amount, sum(spend) as spend
+  from ask.transactions group by id, posted_on, description, account, status, month;
 create view ask.categories as select id, name, parent_id, in_totals from category;
 create view ask.expected_charges as           -- what the letter must not flag (ADR 0033)
   select flag, norm_description as store,
@@ -988,6 +1004,8 @@ The page keeps its place in the address, after the `#` (`web/src/places.ts`), so
 **Asking by changing words** (`examples/household_finance/sentence.py`, `typed.py`, `web/src/Sentence.tsx`, [ADR 0055](adr/0055-ask-by-changing-words.md)). Under the letter is a question whose words are lists. A pack offers it as `PackSurface.asking`, a `Screen` that draws a `Sentence` block. The chosen words, joined with a full stop, are a `pick`, and the screen it opens draws the same sentence with its answer. The finance pack states a whole `FinanceReading` for each, so `build_sql` answers it. A screen that also has `hear` (`Hears`) takes typed words: `POST /api/screens/{name}/typed` returns the sentence they fill in, or why it is declined. That is code, and its trace holds the sentence or the reason. The question stands in the address, so a reload keeps it.
 
 **What money in is** (`examples/household_finance/money_in.py`, `money_question.py`, [ADR 0049](adr/0049-ask-what-money-in-is.md)). A deposit can be pay, a payment to a card, or a refund, and only the person knows. After pairing, an import marks the ones to ask about in `txn.money_in`. `ask.transactions.spend` is 0 for them until they are answered, so no total can go negative because of pay. The letter draws one `Asking` block in place of the total for each name nobody has answered yet. An `Asking` block is a question with every answer it can have. The page has the pack's form propose the answer and approves it in the same press. "I'm not sure" brings the total back, without that money, and keeps the question under the figures. The letter does the same, with the same question. `set_aside_text` says in every answer how many such deposits it did not count.
+
+**Split a purchase** (`examples/household_finance/splits.py`, [ADR 0060](adr/0060-split-a-purchase-by-hand.md)) takes amounts out of one purchase and files them under other categories. The rest stays where it is. `ask.transactions` then has several rows with one `id`, so a sum needs no rule of its own, and whatever counts purchases counts ids. `part_of` is the whole purchase, and the rows a person reads say "(part of 180.00)". What looks at charges one by one, which is the flags and Regular payments, reads `ask.charges`. SQL written by the model isn't told about parts, so its `SUM(spend)` is right and its `COUNT(*)` counts a split purchase more than once.
 
 **Since you last looked** ([ADR 0035](adr/0035-since-you-last-looked.md)) is at the end of the letter. `POST /api/visit` notes that the member is looking (`src/redoubt/visits.py`) and returns what the pack's `News` says has happened since they last did (`examples/household_finance/news.py`, from the import batches and the write log). Looking again within 30 minutes is the same visit. If it fails, the figures still show.
 

@@ -58,6 +58,18 @@ from household_finance.news import FinanceNews
 from household_finance.payment_kinds import NO_KIND, PAYMENT_KINDS, SET_KIND, draft_kind
 from household_finance.record import COUNT, HOW, FinanceRecord, stored_rules
 from household_finance.sections import known, sections
+from household_finance.splits import (
+    SPLIT,
+    UNSPLIT,
+    SplitPurchase,
+    can_be_split,
+    draft_split,
+    draft_unsplit,
+    labels,
+    split_now,
+    to_cents,
+    why_not_split,
+)
 from household_finance.starting_groups import FirstCategories, StartingForm
 from household_finance.store_matches import (
     MATCH,
@@ -325,7 +337,7 @@ class TotalsForm:
     def fields(self, conn: Connection) -> Sequence[FormField]:
         out = conn.execute("select name from category where not in_totals order by name").fetchall()
         now = f"Left out now: {', '.join(str(row[0]) for row in out)}." if out else ""
-        names = tuple(name for name in sorted(category_ids(conn)) if name != INCOME)
+        names = _spending_categories(conn)
         help_text = f"For card payments and moves to savings, not real spending. {now}".strip()
         return [
             FormField(
@@ -508,6 +520,60 @@ class PurchaseTotalsForm:
         return Draft("set_purchase_totals", {"txn": str(txn), "in_totals": count}, 1)
 
 
+class SplitForm:
+    name = "split"
+    title = "Split a purchase"
+
+    def fields(self, conn: Connection) -> Sequence[FormField]:
+        purchases, names = tuple(labels(can_be_split(conn))), _spending_categories(conn)
+        if not purchases or not names:
+            return []
+        help_text = "The newest 100. For an older one: redoubt split find, in the terminal."
+        return [
+            FormField("purchase", "Purchase", help_text, options=purchases),
+            FormField("category", "Part of it was", options=names, sections=sections(conn, names)),
+            FormField("amount", "Which came to", "Such as 24.50. The rest stays where it is."),
+        ]
+
+    def draft(self, conn: Connection, values: Mapping[str, str]) -> Draft:
+        chosen = labels(can_be_split(conn)).get(values.get("purchase", ""))
+        if chosen is None:
+            raise SurfaceError("that purchase is not in the list any more; look at the page again")
+        try:
+            cents = to_cents(values.get("amount", ""))
+        except ValueError as error:
+            raise SurfaceError(str(error)) from None
+        category = values.get("category", "")
+        if category not in category_ids(conn):
+            raise SurfaceError("choose a category")
+        payload = draft_split(chosen.id, {category: cents})
+        if (why := why_not_split(conn, SplitPurchase.model_validate(payload))) is not None:
+            raise SurfaceError(why)
+        return Draft(SPLIT, payload, 1)
+
+
+class UnsplitForm:
+    name = "unsplit"
+    title = "Take back a split"
+
+    def fields(self, conn: Connection) -> Sequence[FormField]:
+        purchases = tuple(labels(split_now(conn)))
+        help_text = "All of it goes back under one category."
+        return (
+            [FormField("purchase", "Purchase", help_text, options=purchases)] if purchases else []
+        )
+
+    def draft(self, conn: Connection, values: Mapping[str, str]) -> Draft:
+        chosen = labels(split_now(conn)).get(values.get("purchase", ""))
+        if chosen is None:
+            raise SurfaceError("that purchase is not split any more; look at the page again")
+        return Draft(UNSPLIT, draft_unsplit(chosen), len(chosen.parts))
+
+
+def _spending_categories(conn: Connection) -> tuple[str, ...]:
+    return tuple(name for name in sorted(category_ids(conn)) if name != INCOME)
+
+
 def _generated_layout(data: bytes) -> CsvProfile | None:
     """The layout a file from `redoubt generate` names on its first line. Whether the file really
     is generated is decided later, by its signature."""
@@ -640,6 +706,8 @@ SURFACE = PackSurface(
         PaymentKindForm(),
         ExpectedForm(),
         PurchaseTotalsForm(),
+        SplitForm(),
+        UnsplitForm(),
         MoneyInForm(),
         StartingForm(),
     ),

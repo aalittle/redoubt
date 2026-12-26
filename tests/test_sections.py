@@ -110,7 +110,7 @@ def test_every_picker_offers_the_same_sections(world: World) -> None:
     view = queue.view(world.conn)
     named = [field for form in SURFACE.forms for field in form.fields(world.conn)]
     pickers = [field for field in named if field.name == "category"]
-    assert len(pickers) == 3
+    assert len(pickers) == 4
     for options, found in [
         (view.choices, view.sections),
         *((field.options, field.sections) for field in pickers),

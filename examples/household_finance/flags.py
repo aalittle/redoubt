@@ -36,6 +36,7 @@ RISE_FROM = 6
 # Characters of store names to put in a query, which may have 20,000 in all. With more, a rise at a
 # store with two names can be missed, and the check still works for the others.
 NAMES = 15_000
+CHARGES = "ask.charges"  # one row for each of the bank's, split or not
 LABEL = "Worth a second look"
 CANT_TELL = "Can't tell"
 
@@ -63,7 +64,7 @@ class Flags:
         year = self._months(HABIT_FROM)
         twice = (
             "WITH charges AS (SELECT id, posted_on, description, account, status, spend"
-            f" FROM ask.transactions WHERE spend <> 0 AND month IN ({year})),"
+            f" FROM ask.charges WHERE spend <> 0 AND month IN ({year})),"
             " near AS (SELECT DISTINCT a.account, a.spend FROM charges a JOIN charges b"
             " ON b.account = a.account AND b.spend = a.spend AND b.id <> a.id"
             f" AND b.posted_on BETWEEN a.posted_on AND a.posted_on + {CLOSE.days}"
@@ -76,7 +77,7 @@ class Flags:
         monthly = (
             "WITH charges AS (SELECT posted_on, description, account, status, spend,"
             f" id, COALESCE(s.store, {STORE_SQL}) AS store"
-            f" FROM {with_stores(self.reader.vocab, NAMES)}"
+            f" FROM {with_stores(self.reader.vocab, NAMES, CHARGES)}"
             f" WHERE spend > 0 AND month IN ({self._months(RISE_FROM)}))"
             " SELECT posted_on, description, account, status, id, spend AS amount FROM charges"
             f" WHERE store IN (SELECT store FROM charges GROUP BY store HAVING COUNT(*) {few})"

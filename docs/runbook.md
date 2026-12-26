@@ -105,6 +105,17 @@ Under the letter is **Ask**, and under that is everything enclosed with it: Revi
 
 **Leave out** beside a purchase, in the rows behind a number, proposes to leave that one out of every total. Approve it in Review. Each total then says what it is without, such as "Without 1 purchase you left out, $99.00 in all". To count it again, press the number of purchases you left out, in the letter. A pending purchase can't be left out until it has posted.
 
+**Split a purchase** is for one that holds things of several categories, such as groceries and a birthday present from the same shop. Under **Teach me something**, on the page What you taught me, choose the purchase, the category that part of it was, and how much. Approve it in Review. The rest stays where it is, so the parts always add up to what the bank says. **Take back a split** puts it all under one category again. In the terminal:
+
+```bash
+uv run redoubt split find "general store"                    # shows each purchase with its id
+uv run redoubt split add ID Gifts 45.00 Household 12.50      # the rest keeps its category
+uv run redoubt split list
+uv run redoubt split undo ID
+```
+
+Run `uv run redoubt db setup` once after getting this version.
+
 **December, day by day** draws this month's running total beside a usual month, with a band between the lowest and highest past months. The dashed lines show where it could finish: this month so far, plus the least and the most that a past month added after the same day. The sentence says how often a range worked out this way came true. Drag the slider to look back at an earlier day. The line stops at the last day with a purchase, so import your newest files first. It needs 3 full months, and the finish needs 6.
 
 ## Trends

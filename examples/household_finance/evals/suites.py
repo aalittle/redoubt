@@ -79,6 +79,8 @@ HOUSEHOLD_TABLES = (
     "txn",
     "store_match",
     "payment_kind",
+    "txn_part",
+    "flag_dismissal",
 )
 
 

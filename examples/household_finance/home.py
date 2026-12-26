@@ -14,6 +14,7 @@ from household_finance.left_out import LEAVE_OUT, question
 from household_finance.money_question import MoneyQuestions
 from household_finance.pace import FOR_FINISH, Pace, pace
 from household_finance.reading import FinanceReader, FinanceReading, months_back
+from household_finance.splits import SHOWN_NAME
 from redoubt.reading import Reading, ReadingField
 from redoubt.surface import (
     Buildup,
@@ -140,7 +141,7 @@ class MonthFigures:
         )
         total = f"SELECT suggested_category, SUM(spend) AS total {where} GROUP BY 1 ORDER BY 1"
         rows = (
-            "SELECT posted_on, description, suggested_category, account, id, spend AS amount"
+            f"SELECT posted_on, {SHOWN_NAME}, suggested_category, account, id, spend AS amount"
             f" {where}"
             " ORDER BY posted_on DESC, description, amount"
         )

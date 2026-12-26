@@ -65,6 +65,7 @@ uv run redoubt rule add PATTERN CATEGORY
 uv run redoubt store match NAME STORE   # proposes that two names are one store; also: list, unmatch ID
 uv run redoubt store suggest            # the local model looks for names that are one store; each is a proposal
 uv run redoubt payments suggest         # the local model says what each regular payment is for; also: list, set, clear
+uv run redoubt split add ID CATEGORY AMOUNT   # proposes to file part of a purchase elsewhere; also: find TEXT, list, undo ID
 uv run redoubt categorize [--model]     # suggestions from rules, then the local model; changes no transaction
 uv run redoubt suggestions [--approve-above 0.9]
 uv run redoubt correct TXN CATEGORY
