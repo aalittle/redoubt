@@ -22,7 +22,12 @@ export default function Page() {
   const [session, setSession] = useState<Session | null>(null);
   const [pack, setPack] = useState<Pack | null>(null);
   const [place, go] = usePlace(); // null: nobody has chosen one yet
-  const setScreen = (screen: Screen) => go({ screen, part: null });
+  const lastAsked = useRef<string | null>(null); // so that the letter still has it on the way back
+  useEffect(() => {
+    if (place?.screen === LETTER) lastAsked.current = place.asked ?? null;
+  }, [place]);
+  const setScreen = (screen: Screen) =>
+    go({ screen, part: null, asked: screen === LETTER ? lastAsked.current : null });
   const [switches, setSwitches] = useState(0);
   const [changes, setChanges] = useState(0); // times something here may have changed the data
   const [looks, setLooks] = useState(0); // times the person came back to this window
@@ -56,6 +61,8 @@ export default function Page() {
         // Even when it failed: the switch may have happened and only the reply been lost. If the
         // server can't say who this is now, show nobody rather than the old name.
         setSwitches((n) => n + 1);
+        lastAsked.current = null; // the last member's
+        if (place?.asked) go({ ...place, asked: null });
         await load().catch((error: unknown) => {
           setSession(null);
           throw error;
@@ -207,7 +214,9 @@ export default function Page() {
             looks={looks}
             changes={changes}
             open={place?.part ?? null}
-            onOpen={(part) => go({ screen: LETTER, part })}
+            onOpen={(part) => go({ screen: LETTER, part, asked: place?.asked })}
+            asked={place?.asked ?? null}
+            onAsk={(asked) => go({ screen: LETTER, part: place?.part ?? null, asked })}
             onChanged={reload}
             onReview={() => setScreen("Review")}
             onSteps={openSteps}

@@ -137,7 +137,7 @@ export const NoFigures = ({ error }: { error: string }) => (
 
 /** A screen's blocks, the rows behind the one that was pressed, and what is left out. `pick` is set
  * for the closer look inside a screen, whose headings are one step down. */
-function Blocks({
+export function Blocks({
   shown,
   view,
   pick,
@@ -331,8 +331,8 @@ function Parts({ block, onPress }: { block: Of<"listing">; onPress: (id: string)
     <section>
       <h3>{block.label}</h3>
       <ul className="bars">
-        {block.rows.map((row) => (
-          <li key={row.label}>
+        {block.rows.map((row, index) => (
+          <li key={index}>
             <span>{row.label}</span>
             <span className="bar" aria-hidden="true">
               <span style={{ width: `${share(row.size, most)}%` }} />
@@ -374,8 +374,8 @@ function Described({
 }) {
   return (
     <ul className="lines">
-      {items.map((item) => (
-        <li key={item.label}>
+      {items.map((item, index) => (
+        <li key={index}>
           <div className="apart">
             <div className="line-head">
               <strong>{item.label}</strong>
