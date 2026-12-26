@@ -25,6 +25,17 @@ from household_finance.payment_kinds import (
     describe_set_payment_kind,
 )
 from household_finance.sections import guessed, placed
+from household_finance.splits import (
+    IS_SPLIT,
+    SPLIT,
+    UNSPLIT,
+    SplitPurchase,
+    UnsplitPurchase,
+    apply_split,
+    apply_unsplit,
+    describe_split,
+    describe_unsplit,
+)
 from household_finance.store_matches import (
     MATCH,
     UNMATCH,
@@ -448,7 +459,8 @@ def why_not_left_out(conn: Connection, txn: UUID) -> str | None:
     """Why this row can't be left out of totals, or None if it can."""
     row = conn.execute(
         "select t.superseded_by is not null, t.transfer_pair_id is not null, t.status, c.name,"
-        " t.in_totals from txn t left join category c on c.id = t.category_id"
+        " t.in_totals, exists (select 1 from txn_part p where p.txn_id = t.id)"
+        " from txn t left join category c on c.id = t.category_id"
         " where t.id = %s for no key update of t",
         (txn,),
     ).fetchone()
@@ -461,6 +473,8 @@ def why_not_left_out(conn: Connection, txn: UUID) -> str | None:
     if row[2] == "pending":
         # Its posted version is another row, and would be counted without a word.
         return "it is still pending; leave it out once it has posted"
+    if row[5]:
+        return IS_SPLIT
     return None if row[4] else "it is already left out"
 
 
@@ -776,9 +790,13 @@ def describe_set_category_totals(
         state = "counted in" if payload.in_totals else "left out of"
         return [("Effect", f"none: it is already {state} totals")]
     row = conn.execute(
-        "select count(*), coalesce(sum(t.amount_cents) filter (where t.amount_cents < 0), 0),"
-        " coalesce(sum(t.amount_cents) filter (where t.amount_cents > 0), 0)"
-        " from txn t join category c on c.id = t.category_id where c.name = %s"
+        "select count(*), coalesce(sum(p.cents) filter (where p.cents < 0), 0),"
+        " coalesce(sum(p.cents) filter (where p.cents > 0), 0)"
+        # The parts of split purchases that are in it, and what is left of those filed under it.
+        " from (select w.id, w.category_id, w.amount_cents - coalesce((select sum(s.amount_cents)"
+        "         from txn_part s where s.txn_id = w.id), 0) as cents from txn w"
+        "       union all select txn_id, category_id, amount_cents from txn_part) p"
+        " join txn t on t.id = p.id join category c on c.id = p.category_id where c.name = %s"
         " and t.superseded_by is null and t.transfer_pair_id is null and t.in_totals",
         (payload.category,),
     ).fetchone()
@@ -940,6 +958,8 @@ KINDS: dict[str, ProposalKind[Any]] = {
         ProposalKind(
             SAY_MONEY_IN, SayMoneyIn, "household", apply_say_money_in, describe_say_money_in
         ),
+        ProposalKind(SPLIT, SplitPurchase, "household", apply_split, describe_split),
+        ProposalKind(UNSPLIT, UnsplitPurchase, "household", apply_unsplit, describe_unsplit),
         _SET_CATEGORY,
         together(FILE_WITH_RULE, (_SET_CATEGORY, _ADD_RULE)),
         memory_kind(MEMORY_TYPES),

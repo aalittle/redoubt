@@ -1,6 +1,6 @@
 # ADR 0034: One purchase can be left out of every total, and each total says so
 
-Status: proposed
+Status: proposed. ADR 0060 allows splitting a purchase between categories, which this one rejected.
 
 ## Context
 

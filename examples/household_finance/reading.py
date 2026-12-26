@@ -22,6 +22,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Literal, get_args
 
+from household_finance.splits import SHOWN_NAME
 from household_finance.stores import STORE_SQL, Same, group_stores, store_name
 from redoubt.reading import CorrectionError, Reading, ReadingField, ReadingUnavailable, Source
 from redoubt.tools import ToolResult
@@ -1099,7 +1100,9 @@ def _at(stores: list[str], vocab: Vocabulary) -> str:
     return _in(STORE_SQL, [name for store in stores for name in vocab.written(store)])
 
 
-def with_stores(vocab: Vocabulary, longest: int | None = None) -> str:
+def with_stores(
+    vocab: Vocabulary, longest: int | None = None, view: str = "ask.transactions"
+) -> str:
     """The view, with the store that each name means where they differ. A list of values, because
     which names belong together is worked out from all of them, not from each one. If the list has
     more characters than `longest`, no name is joined, and the caller must be right without it."""
@@ -1112,7 +1115,7 @@ def with_stores(vocab: Vocabulary, longest: int | None = None) -> str:
     if not pairs or (longest is not None and sum(map(len, pairs)) > longest):
         pairs = ["(NULL::text, NULL::text)"]
     return (
-        f"ask.transactions LEFT JOIN (VALUES {', '.join(pairs)}) AS s(written, store)"
+        f"{view} LEFT JOIN (VALUES {', '.join(pairs)}) AS s(written, store)"
         f" ON s.written = {STORE_SQL}"
     )
 
@@ -1152,17 +1155,18 @@ def build_sql(reading: FinanceReading, vocab: Vocabulary) -> tuple[str | None, l
 
     if kind == "total":
         return query(f"SUM({value}) AS total", rows), []
+    # A split purchase is several rows with one id (ADR 0060), and still one purchase.
     if kind == "count":
-        return query("COUNT(*) AS n", items), []
+        return query("COUNT(DISTINCT id) AS n", items), []
     if kind == "average_item":
-        return query(f"ROUND(AVG({value}), 2) AS average", items), []
+        return query(f"ROUND(SUM({value}) / COUNT(DISTINCT id), 2) AS average", items), []
     if kind == "average_period":
         assert reading.months
         return query(f"ROUND(SUM({value}) / {len(reading.months)}, 2) AS average", rows), []
     if kind in ("largest_item", "smallest_item"):
         order = "DESC" if kind == "largest_item" else "ASC"
-        tail = f" ORDER BY {value} {order} LIMIT 1"
-        return query(f"description, {value} AS amount", items, tail), []
+        tail = f" GROUP BY id, description ORDER BY amount {order} LIMIT 1"
+        return query(f"description, SUM({value}) AS amount", items, tail), []
     if kind in BY_PERIOD:
         column = reading.group_by or "month"
         if kind == "per_period":
@@ -1231,7 +1235,9 @@ def _counted(reading: FinanceReading, vocab: Vocabulary) -> tuple[str, list[str]
         rows = [*where, "category = 'Income'"]
         items = rows
     if reading.min_amount is not None:
-        over = f"{size if measure == 'spend' else value} > {reading.min_amount}"
+        # Of a split purchase, the amount asked about is the whole purchase's.
+        one = f"COALESCE(part_of, {size})" if measure == "spend" else value
+        over = f"{one} > {reading.min_amount}"
         rows, items = [*rows, over], [*items, over]
     if kind in RANKED and reading.group_by == "category":
         rows = [*rows, "category IS NOT NULL"]
@@ -1247,7 +1253,7 @@ def build_rows_sql(reading: FinanceReading, vocab: Vocabulary) -> str | None:
     one_by_one = ("count", "average_item", "largest_item", "smallest_item")
     conditions = items if reading.kind in one_by_one else [*rows, f"{value} <> 0"]
     return (
-        f"SELECT posted_on, description, category, account, id, {value} AS amount"
+        f"SELECT posted_on, {SHOWN_NAME}, category, account, id, {value} AS amount"
         f" FROM ask.transactions WHERE {' AND '.join(conditions)}"
         " ORDER BY posted_on DESC, description, amount"
     )

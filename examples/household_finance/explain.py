@@ -28,6 +28,7 @@ from household_finance.reading import (
     FinanceReading,
     with_stores,
 )
+from household_finance.splits import SHOWN_NAME
 from redoubt.reading import Reading, ReadingField
 from redoubt.surface import (
     Answers,
@@ -221,7 +222,7 @@ class ExplainScreen:
             ReadingField("months", month_name(self.month), "fixed"),
         )
         rows = (
-            f"SELECT posted_on, description, suggested_category, account, id, spend AS amount"
+            f"SELECT posted_on, {SHOWN_NAME}, suggested_category, account, id, spend AS amount"
             f" {where} AND spend <> 0 ORDER BY posted_on DESC, description, amount"
         )
         reading = Reading(fields, f"SELECT SUM(spend) AS total {where}")

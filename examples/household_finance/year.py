@@ -23,6 +23,7 @@ from household_finance.home import (
 from household_finance.kinds import INCOME
 from household_finance.left_out import LEAVE_OUT
 from household_finance.reading import FinanceReader, FinanceReading, months_back
+from household_finance.splits import SHOWN_NAME
 from household_finance.trend import LEAST, Change, change, compared
 from redoubt.reading import Reading, ReadingField
 from redoubt.surface import (
@@ -106,7 +107,7 @@ class YearScreen:
             " GROUP BY 1, 2 ORDER BY 1, 2"
         )
         rows = (
-            "SELECT posted_on, description, suggested_category, account, id, spend AS amount"
+            f"SELECT posted_on, {SHOWN_NAME}, suggested_category, account, id, spend AS amount"
             f" {where}"
             " ORDER BY posted_on DESC, description, amount"
         )

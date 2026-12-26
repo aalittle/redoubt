@@ -12,6 +12,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from hashlib import sha256
 
+from household_finance.flags import CHARGES
 from household_finance.home import CANT_TELL, money
 from household_finance.left_out import LEAVE_OUT
 from household_finance.reading import FinanceReader, FinanceReading, months_back, with_stores
@@ -77,7 +78,7 @@ class RegularScreen:
         self.months = months_back(today, MONTHS)
         year, month = self.months[0].split("-")
         self.start = date(int(year), int(month), 1)
-        self._source = with_stores(reader.vocab, NAMES)
+        self._source = with_stores(reader.vocab, NAMES, CHARGES)
 
     # --- the questions ---
 
@@ -155,7 +156,10 @@ class RegularScreen:
             cents = [int(price * 100) for price in prices]
             name += "".join(f"_{one}" for one in cents)
             these = ", ".join(str(Decimal(one) / 100) for one in cents)
-            rows = f"SELECT * FROM ({rows}) AS r WHERE amount IN ({these}) ORDER BY posted_on DESC"
+            rows = (  # by what the bank charged: a payment that is split is several rows
+                f"SELECT * FROM ({rows}) AS r WHERE id IN (SELECT id FROM {CHARGES}"
+                f" WHERE spend IN ({these})) ORDER BY posted_on DESC"
+            )
             label += f" of {' or '.join(money(price) for price in prices)}"
         return Question(name, label, self.reader.stated(reading), rows, LEAVE_OUT)
 
@@ -350,7 +354,7 @@ class RegularScreen:
             limits.insert(
                 0, f"Stores with more than {MANY} payments could not be looked at just now."
             )
-        if self._source != with_stores(self.reader.vocab):
+        if self._source != with_stores(self.reader.vocab, view=CHARGES):
             limits.insert(
                 0,
                 "There are too many store names to put together here, so a payment whose name the"
