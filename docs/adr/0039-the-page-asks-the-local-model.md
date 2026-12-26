@@ -1,6 +1,6 @@
 # ADR 0039: The page asks the local model, a few stores at a time
 
-Status: proposed
+Status: proposed. [ADR 0047](0047-one-signature-for-what-was-read.md) keeps the rule that no bulk approval takes a guess, and lets one signature hold guesses that a person checked.
 
 ## Context
 
