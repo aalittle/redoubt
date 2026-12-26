@@ -163,3 +163,23 @@ def test_the_letter_gives_an_owner_the_buttons_on_its_rows_and_paragraphs() -> N
     assert rows and all("owner={around.owner}" in one for one in rows)
     assert "around.owner && block.ways.length > 0 && <Ways" in letter
     assert "<Taught " in letter
+
+
+def test_every_old_address_and_paper_is_reached_from_the_letter() -> None:
+    """The menu is gone, so a paper that the letter doesn't list can't be opened at all."""
+    letter = (WEB / "src" / "Letter.tsx").read_text()
+    page = (WEB / "src" / "app" / "page.tsx").read_text()
+    papers = letter[letter.index("const papers = [") : letter.index("const paper = ")]
+    for name in ("REVIEW", "TAUGHT", "NOTES", "LIMITS", "FILES", "STEPS"):
+        assert f"name: {name}," in papers, name
+    assert "...pack.screens" in papers
+    assert "<nav" not in page
+    moved = re.search(r"MOVED: Record<string, string> = \{(.*?)\}", page)
+    assert moved is not None
+    assert re.findall(r"(\w+):", moved[1]) == ["Ask", "Review", "Memory", "Agent"]
+
+
+def test_an_open_review_looks_again_when_something_is_asked_for() -> None:
+    letter = (WEB / "src" / "Letter.tsx").read_text()
+    assert "news={changes + askedFor}" in letter and "setAskedFor((n) => n + 1)" in letter
+    assert "[load, news]" in (WEB / "src" / "Review.tsx").read_text()

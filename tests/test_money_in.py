@@ -14,6 +14,7 @@ from household_finance.categorize import propose
 from household_finance.generator.household import DEFAULT_SEED
 from household_finance.generator.writer import build_files
 from household_finance.kinds import KINDS
+from household_finance.letter import LetterScreen
 from household_finance.money_in import MoneyRow, to_ask
 from household_finance.screens import MoneyInForm
 from household_finance.spend import build_pack
@@ -98,7 +99,8 @@ def test_a_name_that_was_answered_before_keeps_its_answer(
 def screens(settings: DbSettings) -> Sequence[Any]:
     surface = build_pack(settings, today=lambda: TODAY).surface
     assert surface is not None
-    return surface.screens
+    assert isinstance(surface.letter, LetterScreen)
+    return [surface.letter.home, *surface.screens]
 
 
 def opened(screen: Any, root: Path) -> dict[str, Any]:

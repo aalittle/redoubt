@@ -10,6 +10,7 @@ import pytest
 from household_finance.home import BY_MONTH, HomeScreen
 from household_finance.kinds import SetPurchaseTotals, describe_set_purchase_totals
 from household_finance.left_out import LEFT_OUT
+from household_finance.letter import LetterScreen
 from household_finance.screens import PurchaseTotalsForm
 from household_finance.spend import build_pack
 from household_finance.year import YearScreen
@@ -37,6 +38,12 @@ def surface(settings: DbSettings) -> PackSurface:
     return found
 
 
+def home_of(settings: DbSettings) -> HomeScreen:
+    letter = surface(settings).letter
+    assert isinstance(letter, LetterScreen)
+    return letter.home
+
+
 def shown(world: World, screen: Screen) -> dict[str, dict[str, Any]]:
     found = open_screen(screen, "household_finance", world.traces, caller=CALLER)
     assert found["error"] is None and not any(q["error"] for q in found["questions"])
@@ -54,8 +61,8 @@ def test_home_year_and_ask_agree_and_it_can_be_undone(
 ) -> None:
     def december() -> list[tuple[str, str]]:
         """(the total, what is said beside it) on Home, on Year and in an answer."""
-        home, year = surface(built_settings).screens[:2]
-        assert isinstance(home, HomeScreen) and isinstance(year, YearScreen)
+        home, year = home_of(built_settings), surface(built_settings).screens[0]
+        assert isinstance(year, YearScreen)
         tile = shown(world, home)["December so far"]
         month = shown(world, year)["Each month"]["points"][-1]
         analyst = build_pack(built_settings, today=lambda: TODAY).agents[0]
@@ -74,7 +81,7 @@ def test_home_year_and_ask_agree_and_it_can_be_undone(
     assert december() == [("$148.75", ""), ("$148.75", ""), ("$148.75", "")]
 
     # The button on a row sends the row's id, with what its question says.
-    home = surface(built_settings).screens[0]
+    home = home_of(built_settings)
     behind = rows(world, home, BY_MONTH)
     at, action = behind["table"]["columns"].index(behind["action"]["column"]), behind["action"]
     (row,) = [r for r in behind["table"]["rows"] if SHOP in r]
@@ -87,7 +94,7 @@ def test_home_year_and_ask_agree_and_it_can_be_undone(
 
     said = "1 purchase you left out, $99.00 in all"
     assert december() == [("$49.75", said), ("$49.75", ""), ("$49.75", said)]
-    home = surface(built_settings).screens[0]
+    home = home_of(built_settings)
     assert shown(world, home)["Left out by you"]["value"] == "$99.00"
 
     back = rows(world, home, LEFT_OUT)
@@ -107,7 +114,7 @@ def test_leaving_out_its_category_too_does_not_say_it_twice(
     world.apply("set_category", {"items": [{"txn": txn, "was": None, "category": "Gifts"}]})
     world.apply("set_purchase_totals", {"txn": txn, "in_totals": False})
     world.apply("set_category_totals", {"category": "Gifts", "in_totals": False})
-    home = surface(built_settings).screens[0]
+    home = home_of(built_settings)
     assert "Without" not in shown(world, home)["December so far"]["note"]
 
 

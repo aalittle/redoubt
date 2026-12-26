@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   get,
   post,
-  postQuietly,
   type Block,
   type Outcome,
   type Pack,
@@ -32,7 +31,7 @@ type Around = {
   pack: Pack;
   owner: boolean;
   asked: ReadonlySet<string>; // changes that now wait in Review
-  onAsked: (key: string) => void;
+  onAsked: (key: string, proposal: string) => void;
   onChanged: () => void;
   onAnswered: () => void; // something the page asked, so what is drawn next is all different
   onReview: () => void;
@@ -42,29 +41,28 @@ type Around = {
 /** A pack's screen. The page knows how to draw a figure, and not what any of them is about. */
 export function Figures({
   name,
-  first,
   pack,
   owner,
   looks,
   changes,
+  asked,
+  onAsked,
   onChanged,
   onReview,
   onSteps,
 }: {
   name: string;
-  first: boolean; // the screen the page opens with, which says what changed since the last visit
   pack: Pack;
   owner: boolean;
   looks: number;
   changes: number;
+  asked: ReadonlySet<string>;
+  onAsked: (key: string, proposal: string) => void;
   onChanged: () => void;
   onReview: () => void;
   onSteps: (open: Target) => void;
 }) {
   const [shown, setShown] = useState<ScreenShown | null>(null);
-  const [asked, setAsked] = useState<ReadonlySet<string>>(new Set()); // changes that now wait in Review
-  const onAsked = (key: string) => setAsked((before) => new Set(before).add(key));
-  const [news, setNews] = useState<Since | "lost" | null>(null);
   const loaded = useRef({ at: 0, changes: -1 });
   const newest = useRef(0);
   const { busy, note, act } = useAction();
@@ -79,20 +77,12 @@ export function Figures({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [name],
   );
-  const visit = useCallback(async () => {
-    try {
-      setNews(await postQuietly<Since>("/api/visit"));
-    } catch {
-      setNews("lost");
-    }
-  }, []);
   useEffect(() => {
     const { at, changes: then } = loaded.current;
     if (then === changes && Date.now() - at < OLD) return;
     loaded.current = { at: Date.now(), changes };
     void load();
-    if (first) void visit();
-  }, [load, visit, first, looks, changes]);
+  }, [load, looks, changes]);
 
   // The button that was pressed is gone by then, so the keyboard goes to what took its place.
   const top = useRef<HTMLDivElement>(null);
@@ -120,7 +110,6 @@ export function Figures({
             <Heading about="figures">{view.headline}</Heading>
           </div>
           <p className="lead">{view.summary}</p>
-          {news && <Changed news={news} />}
           <Blocks shown={shown} view={view} pick={null} around={around} />
         </>
       )}
@@ -246,7 +235,7 @@ export function Blocks({
 }
 
 /** What changed since this member last looked. On their first visit there is nothing to say. */
-function Changed({ news }: { news: Since | "lost" }) {
+export function Changed({ news }: { news: Since | "lost" }) {
   if (news === "lost") return <p className="quiet">What changed since you last looked can't be read right now.</p>;
   if (news.since === null) return null;
   if (news.items.length === 0) {
@@ -767,7 +756,7 @@ function Looks({
   block: Of<"notices">;
   owner: boolean;
   asked: ReadonlySet<string>;
-  onAsked: (key: string) => void;
+  onAsked: (key: string, proposal: string) => void;
   onPress: (id: string) => void;
   onReview: () => void;
 }) {
@@ -799,8 +788,8 @@ function Looks({
                     disabled={busy}
                     onClick={() =>
                       void act(async () => {
-                        await post(`/api/forms/${item.form}`, { values: item.values });
-                        onAsked(key);
+                        const { proposal } = await post<{ proposal: string }>(`/api/forms/${item.form}`, { values: item.values });
+                        onAsked(key, proposal);
                         return "Nothing has changed yet. Approve it in Review.";
                       })
                     }
@@ -958,7 +947,7 @@ export function Rows({
   question: ScreenQuestion;
   owner: boolean;
   asked: ReadonlySet<string>;
-  onAsked: (key: string) => void;
+  onAsked: (key: string, proposal: string) => void;
   onClose: () => void;
   onReview: () => void;
   onSteps: () => void;
@@ -983,8 +972,8 @@ export function Rows({
   const keyOf = (row: unknown[]) => JSON.stringify([action?.form, wanted(row)]);
   const ask = (row: unknown[]) =>
     void act(async () => {
-      await post(`/api/forms/${action?.form}`, { values: wanted(row) });
-      onAsked(keyOf(row));
+      const { proposal } = await post<{ proposal: string }>(`/api/forms/${action?.form}`, { values: wanted(row) });
+      onAsked(keyOf(row), proposal);
       return "Nothing has changed yet. Approve it in Review.";
     });
   return (

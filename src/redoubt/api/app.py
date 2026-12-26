@@ -473,9 +473,7 @@ def create_app(services: Services) -> Guard:
                 },
                 "starting": surface.starting is not None,
                 "screens": [{"name": s.name, "title": s.title} for s in surface.screens],
-                "letter": None
-                if surface.letter is None
-                else {"name": surface.letter.name, "enclosed": list(surface.enclosed)},
+                "letter": None if surface.letter is None else {"name": surface.letter.name},
                 "asking": None if surface.asking is None else surface.asking.name,
                 "wording": asdict(surface.wording),
                 "no_model": services.no_model(),

@@ -873,10 +873,9 @@ class Wording:
 
 @dataclass(frozen=True)
 class PackSurface:
-    # A page of sentences that says what matters now, and which of the screens come with it, by
-    # name. Those are closed until the person opens one. See docs/adr/0048-a-page-of-sentences.md.
+    # A page of sentences that says what matters now. It opens the app, and `screens` come with it,
+    # closed until the person opens one. See docs/adr/0048-a-page-of-sentences.md.
     letter: Screen | None = None
-    enclosed: Sequence[str] = ()
     # Beside the letter: a question to change word by word. Its screen draws a `Sentence`.
     asking: Screen | None = None
     queue: ReviewQueue | None = None
@@ -892,8 +891,6 @@ class PackSurface:
         names = [screen.name for screen in self.every_screen()]
         if len(set(names)) != len(names):
             raise ValueError("two screens of a pack have the same name")
-        if unknown := set(self.enclosed) - {screen.name for screen in self.screens}:
-            raise ValueError(f"the letter encloses screens the pack doesn't have: {unknown}")
 
     def every_screen(self) -> Sequence[Screen]:
         beside = (self.letter, self.asking)

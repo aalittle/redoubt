@@ -11,6 +11,7 @@ from household_finance.flags import EXPECTED, MONTHLY, TWICE
 from household_finance.generator.household import DEFAULT_SEED, build_clean
 from household_finance.home import BY_DAY, BY_MONTH, THIS_MONTH, UNFILED, HomeScreen, marks
 from household_finance.left_out import LEFT_OUT
+from household_finance.letter import LetterScreen
 from household_finance.money_question import MONEY_IN
 from household_finance.reading import FinanceReader, SetAside, Vocabulary
 from household_finance.spend import build_pack
@@ -316,10 +317,8 @@ def screen(built_settings: DbSettings) -> HomeScreen:
     with built_settings.connect(APP_ROLE) as conn:
         load_demo(conn, build_clean(DEFAULT_SEED, TODAY))
     surface = build_pack(built_settings, today=lambda: TODAY).surface
-    assert surface is not None
-    found = surface.screens[0]
-    assert isinstance(found, HomeScreen)
-    return found
+    assert surface is not None and isinstance(surface.letter, LetterScreen)
+    return surface.letter.home
 
 
 def test_every_number_adds_up_from_the_rows_behind_it(screen: HomeScreen, tmp_path: Path) -> None:

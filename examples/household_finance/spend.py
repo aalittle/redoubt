@@ -280,10 +280,9 @@ def build_pack(
         proposal_kinds=tuple(KINDS.values()),
         surface=replace(
             SURFACE,
-            screens=(home, year, regular),
+            screens=(year, regular),
             letter=LetterScreen(home, rows),
             asking=AskingScreen(home, year, regular, rows),
-            enclosed=("year", "regular"),
         ),
         agents=[
             spend_analyst(today(), reader),

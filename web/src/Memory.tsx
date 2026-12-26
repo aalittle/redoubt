@@ -99,8 +99,8 @@ export function Memory({ onChanged }: { onChanged: () => void }) {
   );
 }
 
-/** Each note, with a way to erase it. Used here and by the Agent screen. */
-export function Notes({
+/** Each note, with a way to erase it. */
+function Notes({
   notes,
   types,
   busy,
