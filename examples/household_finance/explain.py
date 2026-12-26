@@ -97,7 +97,7 @@ class Part:
 
 
 class ExplainScreen:
-    """The closer look at one month, opened from the Year screen."""
+    """The closer look at one month, opened from the Trends screen."""
 
     name = "explain"
 
@@ -106,7 +106,7 @@ class ExplainScreen:
         reader: FinanceReader,
         rows: Callable[[str], ToolResult],
         month: str,
-        months: Sequence[str],  # the Year screen's, oldest first, without the one not over yet
+        months: Sequence[str],  # the Trends screen's, oldest first, without the one not over yet
         categories: Sequence[str],
     ) -> None:
         self.reader = reader
@@ -114,7 +114,7 @@ class ExplainScreen:
         self.month = month
         self.months = list(months)
         self.categories = categories
-        self.title = f"Year: {month_name(month)}"
+        self.title = f"Trends: {month_name(month)}"
         self.uneven = [UNEVEN] if UNEVEN in reader.vocab.categories else []
         self._full = full_months_sql(self.months, self.uneven)
 

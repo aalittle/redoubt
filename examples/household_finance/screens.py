@@ -141,6 +141,7 @@ class CategoryQueue:
                 suggested=row[5],
                 source=SAID_BY.get(row[6], row[6] or ""),
                 confidence=row[7],
+                guess=row[6] in ("model", "classifier"),
             )
             for row in rows
         ]

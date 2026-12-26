@@ -253,6 +253,7 @@ class Outcome:
     status: Literal["done", "already", "refused", "failed"]
     message: str
     changes: int = 0
+    unsure: bool = False  # the connection went, so it may have been saved after all
 
 
 @dataclass(frozen=True)
@@ -734,7 +735,9 @@ def _record_failure(
         detail = "outcome unknown: the database connection was lost"
         trace.emit(ErrorEvent, where=where, message=detail, recoverable=False)
         return Outcome(
-            "failed", "the database connection was lost; check whether the proposal is still listed"
+            "failed",
+            "the database connection was lost; check whether the proposal is still listed",
+            unsure=True,
         )
     # OperationalError covers deadlocks, lock timeouts and cancelled queries: trouble with the
     # server at that moment, not with the change.

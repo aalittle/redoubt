@@ -120,9 +120,9 @@ Run `uv run redoubt db setup` once after getting this version.
 
 **Where December is heading** draws this month's running total beside a usual month, with a band between the lowest and highest past months. The dashed lines show where it could finish: this month so far, plus the least and the most that a past month added after the same day. The sentence says how often a range worked out this way came true. Drag the slider to look back at an earlier day. The line stops at the last day with a purchase, so import your newest files first. It needs 3 full months, and the finish needs 6.
 
-## Year
+## Trends
 
-**Year** shows the last 12 full months and this one: a bar for each month, and a small line for each category on its own scale. A sentence appears under a line only when the last six months differ from the six before by far more than the usual ups and downs. Most years it says that nothing did. **See the rows** works as on Home.
+**Trends** shows the last 12 full months and this one: a bar for each month, and a small line for each category on its own scale. A sentence appears under a line only when the last six months differ from the six before by far more than the usual ups and downs. Most years it says that nothing did. **See the rows** works as on Home.
 
 **Explain a month** answers why a month was higher or lower. Pick one and press **Explain it**. It lists the categories that made the difference from a usual month, the largest first, with the stores and the largest purchase in each. The lines add up to the whole difference. **See the rows** opens the purchases of one line. It says what differed and not why, and it needs 3 full months. Travel counts here, unlike in the bars above it, and the figure without it is shown too.
 
@@ -170,6 +170,9 @@ Other questions are listed in the order they were asked, including ones an owner
 
 | What you see | What to do |
 |---|---|
+| "Redoubt has stopped on this computer" | Start `uv run redoubt web` again, then press the button. What was on the page is still there |
+| "I don't know if that was saved" | Press **Look again** before you repeat anything. The page then shows what was saved |
+| "There is no model to ask on this computer" | Totals and questions still work. `scripts/prepare.sh` downloads the model |
 | "could not connect to the database" | `docker compose up -d`. If it is running, check the passwords in `.env` and run `uv run redoubt db setup` |
 | "the database connection was lost, so this may or may not have been saved" | Look for the change on the page before you do it again |
 | "The screens are not built yet" | `uv run python web/build.py` |

@@ -478,7 +478,7 @@ LEFT_OUT_AFTER = re.compile(
 ONLY_PLURAL = frozenset({"bills", "cards", "charges", "costs", "fees", "kids", "payments", "trips"})
 
 
-def _word_forms(word: str) -> set[str]:
+def word_forms(word: str) -> set[str]:
     """A word with its likely singular and plural. A form that isn't English does no harm: nobody
     types it."""
     forms = {word}
@@ -507,7 +507,7 @@ def _category_pattern(name: str, *, exact: bool) -> str:
         word = m.group(0)
         forms = {word}
         if not exact and at == len(words) - 1 and not (at == 0 and word in ONLY_PLURAL):
-            forms = _word_forms(word)
+            forms = word_forms(word)
         piece = "(?:" + "|".join(re.escape(f) for f in sorted(forms, key=len, reverse=True)) + ")"
         if word in ("&", "and"):
             piece = "(?:&|and)"
@@ -551,8 +551,8 @@ def _spans(vocab: Vocabulary, text: str) -> list[tuple[int, int, str, str]]:
     for account in vocab.accounts:
         look(rf"(?<![a-z]){re.escape(account.lower())}(?![a-z])", 0, "accounts", account)
     for category in vocab.categories:
-        look(_category_pattern(_plain(category), exact=True), 1, "categories", category)
-        look(_category_pattern(_plain(category), exact=False), 2, "categories", category)
+        look(_category_pattern(plain(category), exact=True), 1, "categories", category)
+        look(_category_pattern(plain(category), exact=False), 2, "categories", category)
         for word in CATEGORY_WORDS.get(category, ()):
             look(rf"(?<![a-z]){re.escape(word)}(?![a-z])", 3, "categories", category)
     for key in vocab.merchants:
@@ -571,7 +571,7 @@ def _spans(vocab: Vocabulary, text: str) -> list[tuple[int, int, str, str]]:
     return sorted(taken)
 
 
-def _plain(text: str) -> str:
+def plain(text: str) -> str:
     """Lower case, with a phone keyboard's curly apostrophe made straight."""
     return text.lower().replace("\u2019", "'")
 
@@ -862,7 +862,7 @@ def _group_by(q: str, kind: str) -> str | None:
 
 def read_question(question: str, vocab: Vocabulary, today: date) -> FinanceReading:
     """The reading of the question alone, before any correction."""
-    q = _plain(question).replace("qxz", " ")  # never mistake typed text for a placeholder
+    q = plain(question).replace("qxz", " ")  # never mistake typed text for a placeholder
     reading = FinanceReading()
     sources: dict[str, Source] = {}
 

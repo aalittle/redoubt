@@ -1,4 +1,4 @@
-"""The Year screen: each month's total, and a line for each category.
+"""The Trends screen: each month's total, and a line for each category.
 
 It says that something changed only when `trend.py` finds more than chance. Purchases with no
 category yet could be what makes a line rise or fall, so each change must also hold when they are
@@ -6,6 +6,7 @@ counted against it.
 """
 
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
@@ -50,9 +51,22 @@ STEPS = [Decimal(size) * 10**power for power in range(9) for size in (1, 5)]  # 
 Monthly = Mapping[str | None, Decimal]
 
 
+@dataclass(frozen=True)
+class YearFound:
+    """What the year's answers come to. The Trends screen and the letter's findings both use it."""
+
+    by_month: Monthly
+    shown: list[str]
+    full: list[str]
+    halves: Sequence[str]  # the months a change is looked for in, or none if there are too few
+    lines: Sequence[Line]
+    changed: Sequence[str]
+    unknown: Sequence[str]
+
+
 class YearScreen:
     name = "year"
-    title = "Year"
+    title = "Trends"
 
     def __init__(
         self,
@@ -126,18 +140,28 @@ class YearScreen:
             return None
         return ExplainScreen(self.reader, self._rows, pick, self.months[:-1], self.categories)
 
+    def found(self, answers: Answers) -> YearFound | None:
+        """None if the months could not be added up, or there are none."""
+        by_month = totals(answers[BY_MONTH])
+        if not by_month:
+            return None
+        started = min(month for month in by_month if month is not None)
+        shown = [month for month in self.months[1:] if month >= started]
+        full = [month for month in self.months[1:-1] if month > started]
+        halves = compared(full)
+        lines, changed, unknown = self._lines(answers, shown, halves)
+        return YearFound(by_month, shown, full, halves, lines, changed, unknown)
+
     def draw(self, answers: Answers) -> ScreenView:
         by_month = totals(answers[BY_MONTH])
         if by_month is None:
             why = "The months could not be added up."
             return ScreenView(f"{CANT_TELL} how the year went", why, (), self._limits())
-        if not by_month:
+        found = self.found(answers)
+        if found is None:
             nothing = "Import a bank file, and this fills in."
             return ScreenView("Nothing to show yet", nothing, ())
-        started = min(month for month in by_month if month is not None)
-        shown = [month for month in self.months[1:] if month >= started]
-        full = [month for month in self.months[1:-1] if month > started]
-        halves = compared(full)
+        shown, full, halves = found.shown, found.full, found.halves
 
         blocks: list[Block] = []
         headline = "There is no full month yet"
@@ -153,16 +177,16 @@ class YearScreen:
         note = f"{month_name(shown[-1])} is not over yet"
         if halves and (said := _said(change(_values(by_month, halves)), halves)):
             note = f"{said} {note}"
-        blocks.append(Series("Each month", self._points(by_month, shown), BY_MONTH, note))
+        blocks.append(Series("Each month", self.points(by_month, shown), BY_MONTH, note))
         if len(full) >= ENOUGH:
             blocks.append(_explain(full))
 
-        lines, changed, unknown = self._lines(answers, shown, halves)
-        if lines:
-            blocks.append(Lines("Each category", lines, "Each line has its own scale"))
+        if found.lines:
+            blocks.append(Lines("Each category", found.lines, "Each line has its own scale"))
         if (sliders := self._what_if(answers, full)) is not None:
             blocks.append(sliders)
-        return ScreenView(headline, _summary(halves, changed, unknown), blocks, self._limits())
+        summary = _summary(halves, found.changed, found.unknown)
+        return ScreenView(headline, summary, blocks, self._limits())
 
     def _what_if(self, answers: Answers, full: Sequence[str]) -> Sliders | None:
         """Sliders over each category's average month (ADR 0037). Arithmetic on past months, and
@@ -198,7 +222,7 @@ class YearScreen:
             " This is arithmetic on what was filed, and not advice. Nothing is saved.",
         )
 
-    def _points(self, found: Monthly, shown: Sequence[str]) -> list[Point]:
+    def points(self, found: Monthly, shown: Sequence[str]) -> list[Point]:
         this = self.months[-1]
         amounts = [(month, found.get(month, Decimal(0))) for month in shown]
         return [Point(month_name(m), total, money(total), m == this) for m, total in amounts]
@@ -229,7 +253,7 @@ class YearScreen:
                         changed.append(category)
                     else:
                         unknown.append(category)
-            points = self._points(by_month, shown)
+            points = self.points(by_month, shown)
             size = sum((point.size for point in points), Decimal(0))
             found.append((size, Line(category, points, category_question(category), said)))
         found.sort(key=lambda pair: (-pair[0], pair[1].label))

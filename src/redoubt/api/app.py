@@ -59,11 +59,12 @@ from redoubt.members import Member, list_members
 from redoubt.memory import MAX_TEXT, Entry, MemberMemory, MemorySetup, MemoryUnavailable
 from redoubt.providers.base import ModelProvider
 from redoubt.reading import Reader
-from redoubt.screens import open_rows, open_screen
+from redoubt.screens import hear, open_rows, open_screen
 from redoubt.sessions import SessionError
 from redoubt.signing import derive_key
 from redoubt.surface import (
     FileQuestion,
+    Hears,
     PackSurface,
     Picks,
     QueueChoice,
@@ -107,6 +108,8 @@ class Services:
     # The model on this Mac, which loads when it is first asked, and the pack it is asked for.
     local: ModelProvider | None = None
     pack: Callable[[], PackSpec] | None = None
+    # Why that model can't be asked, or None if nothing is known to be wrong with it.
+    no_model: Callable[[], str | None] = lambda: None
 
 
 def _storable(text: str) -> str:
@@ -164,6 +167,10 @@ class ImportBody(_Body):
     values: dict[Text, Text]
     data: str  # base64
     sure: bool = False  # the person has seen how their answers read this file
+
+
+class Typed(_Body):
+    text: Text = Field(min_length=1, max_length=500)
 
 
 class AskBody(_Body):
@@ -309,8 +316,16 @@ def _readable(path: Path) -> bool:
         return False
 
 
-def _error(status: int, message: str) -> JSONResponse:
-    return JSONResponse({"error": strip_controls(message)}, status_code=status)
+# What the page says at the top until it is over, and not only beside what was pressed. "database":
+# nothing was done. "unsure": it may have been saved.
+Trouble = Literal["database", "unsure"]
+
+
+def _error(status: int, message: str, trouble: Trouble | None = None) -> JSONResponse:
+    body = {"error": strip_controls(message)}
+    if trouble is not None:
+        body["trouble"] = trouble
+    return JSONResponse(body, status_code=status)
 
 
 def create_app(services: Services) -> Guard:
@@ -439,7 +454,9 @@ def create_app(services: Services) -> Guard:
                 "letter": None
                 if surface.letter is None
                 else {"name": surface.letter.name, "enclosed": list(surface.enclosed)},
+                "asking": None if surface.asking is None else surface.asking.name,
                 "wording": asdict(surface.wording),
+                "no_model": services.no_model(),
             }
         return strip_controls_value(result)
 
@@ -476,6 +493,17 @@ def create_app(services: Services) -> Guard:
         if shown is None:
             raise HTTPException(404, "no such question on this screen")
         return strip_controls_value(shown)
+
+    @app.post("/api/screens/{name}/typed")
+    def typed(  # pyright: ignore[reportUnusedFunction]
+        name: str, body: Typed, request: Request
+    ) -> dict[str, Any]:
+        """Which sentence the typed words fill in. No model runs, and nothing is answered yet."""
+        found, pack, caller = screen_for(name, None, request)
+        if not isinstance(found, Hears):
+            raise HTTPException(404, "nothing can be typed on this screen")
+        reply = hear(found, pack, body.text, services.trace_root, caller=caller)
+        return strip_controls_value(reply)
 
     @app.post("/api/visit")
     def visit(request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
@@ -838,7 +866,9 @@ def create_app(services: Services) -> Guard:
     @app.exception_handler(_NoDatabase)
     def no_database(request: Request, _: _NoDatabase) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
         log.failed(endpoint(request), "could not connect to the database")
-        return _error(503, "could not connect to the database. Is `docker compose up -d` running?")
+        return _error(
+            503, "could not connect to the database. Is `docker compose up -d` running?", "database"
+        )
 
     @app.exception_handler(psycopg.OperationalError)
     def database_failed(request: Request, error: psycopg.OperationalError) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
@@ -846,9 +876,10 @@ def create_app(services: Services) -> Guard:
             log.failed(endpoint(request), describe(error))
             return _error(503, "the database could not finish that. Try again.")
         # Lost partway. If it went during the commit, the change was saved. Don't guess.
-        why = LOST if request.method == "GET" else LOST_WHILE_SAVING
+        read = request.method == "GET"
+        why = LOST if read else LOST_WHILE_SAVING
         log.failed(endpoint(request), why)
-        return _error(503, f"{why}. Check before you try again.")
+        return _error(503, f"{why}. Check before you try again.", "database" if read else "unsure")
 
     @app.exception_handler(Exception)
     def unexpected(request: Request, error: Exception) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
@@ -893,6 +924,8 @@ def _outcome(outcome: Outcome, **extra: Any) -> JSONResponse:
     body = {"status": outcome.status, "message": message, "changes": outcome.changes, **extra}
     if status != 200:
         body["error"] = message
+        if outcome.unsure:
+            body["trouble"] = "unsure"
     return JSONResponse(body, status_code=status)
 
 

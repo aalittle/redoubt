@@ -268,7 +268,7 @@ class HomeScreen:
         found = self.day_by_day(by_day, full)
         if found is None:
             return None
-        blocks.append(self._buildup(label, found))
+        blocks.append(self.buildup(label, found))
         day = len(found.so_far)
         gap = found.so_far[-1] - found.usual[day - 1]
         by_then = f"By {now} {day}, a usual month had come to {money(found.usual[day - 1])}."
@@ -280,7 +280,8 @@ class HomeScreen:
         dated = {day: total for day, total in by_day.items() if day is not None}
         return pace(self.months[-1], dated, full)
 
-    def _buildup(self, label: str, found: Pace) -> Buildup:
+    def buildup(self, label: str, found: Pace) -> Buildup:
+        """The chart, on Home and in the letter."""
         now = f"{self.today:%B}"
 
         def points(running: Sequence[Decimal]) -> list[Point]:

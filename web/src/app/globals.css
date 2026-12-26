@@ -113,6 +113,13 @@ nav button + button::after { content: ""; order: -1; width: 28px; height: 6px; m
 .who { display: flex; align-items: center; gap: 8px; }
 .who label { display: flex; align-items: center; gap: 8px; }
 .who label span { color: var(--quiet); font-size: 15px; }
+.trouble { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px 24px; margin: 16px clamp(16px, 4vw, 48px); padding: 20px 24px; border: 3px solid var(--ink); border-left-width: 14px; border-radius: 14px; background: var(--paper); color: var(--ink); }
+.trouble > div { flex: 1 1 420px; min-width: 0; }
+.trouble h2 { display: flex; align-items: center; gap: 8px; font-size: 22px; }
+.trouble p { margin-top: 6px; }
+.note.over { margin: 16px clamp(16px, 4vw, 48px); }
+.no-model { padding: 14px 18px; border: 2px solid var(--line); border-radius: 8px; font: 16px/1.5 "Figtree Variable", system-ui, sans-serif; }
+.no-model p + p { margin-top: 6px; }
 .plain, main > .note:not(.empty) { margin: 24px clamp(16px, 4vw, 48px); }
 
 /* The three promises. Every state has its own shape: ring with a tick, disc with a number, square
@@ -317,7 +324,7 @@ td { font-weight: 600; }
 .mark { position: absolute; left: 0; right: 0; border-top: 1px solid var(--line); color: var(--quiet); font-size: 14px; line-height: 20px; }
 .at { position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px; border: 5px solid var(--ink); border-radius: 50%; background: var(--paper); }
 /* The high end sits above its line and the low end below, so the two never cover each other. */
-.ending { position: absolute; left: 100%; margin-left: 8px; font-weight: 800; line-height: 22px; font-variant-numeric: tabular-nums; transform: translateY(-100%); }
+.ending { position: absolute; left: 100%; margin-left: 8px; font-weight: 800; line-height: 22px; font-variant-numeric: tabular-nums; white-space: nowrap; transform: translateY(-100%); }
 .ending.low { transform: none; }
 .room input, .what-if input { display: block; width: 100%; min-height: 44px; padding: 0; border: 0; background: none; accent-color: var(--ink); }
 .lines { padding: 0; list-style: none; }
@@ -337,7 +344,7 @@ h4, h5 { margin: 0; }
 .bars .amount { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
 .bar { display: flex; height: 16px; border-radius: 8px; background: var(--shade); overflow: hidden; }
 .bar > span { display: block; height: 100%; border-radius: 8px; background: var(--ink); }
-.bar > .maybe { border: 3px solid var(--ink); border-left: 0; border-radius: 0 8px 8px 0; background: none; }
+.bar > .maybe { border: 3px dashed var(--ink); border-left: 0; border-radius: 0 8px 8px 0; background: none; }
 .unfinished .bar > span { border: 3px solid var(--ink); background: none; }
 .behind { max-width: none; margin: 0; border: 3px solid var(--ink); }
 .behind > * + * { margin-top: 14px; }
@@ -445,7 +452,35 @@ button.part .what { text-decoration: underline; text-decoration-color: var(--qui
 }
 .opened .behind { padding: 0; border: 0; border-radius: 0; background: none; }
 .opened .behind th { background: var(--shade); }
+.part .bar { display: flex; }
+.part .bar > .maybe { box-sizing: border-box; border: 2px dashed var(--link); border-left: 0; background: none; }
+.pencil > section > ul > li { display: grid; gap: 8px; padding: 12px 0; border-top: 1px solid var(--line); }
+.pencil .label { display: block; overflow-wrap: anywhere; }
+.pencil .standing { display: block; width: fit-content; max-width: 100%; margin: 6px 0; padding: 2px 10px; border: 2px solid var(--link); border-radius: 6px; font-weight: 700; }
+.pencil .guess .standing { border-style: dashed; font-style: italic; }
+.pencil .row { margin: 0; }
+.pencil .next { padding: 8px 14px; border: 1px solid var(--quiet); border-radius: 8px; }
+.pencil details > summary { min-height: 32px; align-content: center; cursor: pointer; }
+/* A chart between sentences. */
+.chart { overflow-wrap: break-word; padding: 20px 0; border: solid var(--line); border-width: 1px 0; font: 16px/1.5 "Figtree Variable", system-ui, sans-serif; }
+.chart h2, .chart h3 { margin-bottom: 10px; font-size: 22px; letter-spacing: 0; }
+.chart .small-lines, .opened .small-lines { grid-template-columns: minmax(0, 1fr); }
+.chart .key { padding: 0; }
+.chart .opened { margin-top: 16px; }
+.numbers summary { min-height: 44px; align-content: center; cursor: pointer; font-weight: 600; }
+.numbers table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.numbers th, .numbers td { padding: 4px 18px 4px 0; border-bottom: 1px solid var(--line); font-weight: 400; text-align: left; }
+.numbers td { text-align: right; white-space: nowrap; }
 .ways { display: flex; flex-wrap: wrap; gap: 0 20px; }
+.asks { padding: clamp(20px, 3.4vw, 36px) clamp(20px, 5vw, 60px); }
+.sentence { margin: 14px 0 18px; font: 22px/2.3 "Source Serif 4 Variable", Georgia, serif; }
+.sentence select { max-width: min(100%, 20em); field-sizing: content; padding: 0 10px; border: 0; border-bottom: 3px solid var(--link); border-radius: 0; background: var(--shade); color: var(--link); font: 700 20px "Source Serif 4 Variable", Georgia, serif; text-overflow: ellipsis; }
+.typed { align-items: end; margin-top: 18px; }
+.typed label { flex: 1 1 280px; }
+.typed input { width: 100%; }
+.asks .stopped, .asks .figures { margin-top: 18px; }
+.asks .figures { padding: 0; }
+.answer-line { font-size: 24px; }
 .papers { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .papers h2 { margin-right: 6px; font-size: 18px; letter-spacing: 0; }
 .papers button { min-height: 46px; padding: 0 18px; border-width: 2px; border-radius: 8px; font-weight: 700; font-size: 16px; }
