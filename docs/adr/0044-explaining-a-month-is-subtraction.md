@@ -1,6 +1,6 @@
 # ADR 0044: Explaining a month is subtraction, and says what differed
 
-Status: proposed (#169)
+Status: proposed (#169). Amended by [ADR 0047](0047-one-signature-for-what-was-read.md): a month that isn't over may be explained when both sides stop on the same day.
 
 ## Context
 

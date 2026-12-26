@@ -1,6 +1,6 @@
 # ADR 0029: A store's other purchases suggest its category
 
-Status: proposed (#144)
+Status: proposed (#144). Amended by [ADR 0047](0047-one-signature-for-what-was-read.md): in the letter, a signature accepts these stores without a press for each.
 
 ## Context
 
