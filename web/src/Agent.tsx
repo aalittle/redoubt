@@ -1,48 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
 import { get, type AgentShown } from "./api";
-import { Notes, type Note, type NoteType } from "./Memory";
 import { Heading, Message, plural, useAction, when } from "./shared";
-import { TaughtList } from "./Taught";
 
-/** How the agent has done, what it was taught, and what it may do. The same page for any pack. */
-export function Agent({
-  owner,
-  short = false,
-  onChanged,
-  onReview,
-}: {
-  owner: boolean;
-  short?: boolean; // without what the letter has on papers of their own
-  onChanged: () => void;
-  onReview: () => void;
-}) {
+/** How the agent has done, and what it may do. The same page for any pack. */
+export function Agent() {
   const [shown, setShown] = useState<AgentShown | null>(null);
-  const [notes, setNotes] = useState<{ entries: Note[]; types: NoteType[] } | null>(null);
   const { busy, note, act } = useAction();
 
-  const load = useCallback(async () => {
-    const [agent, memory] = await Promise.all([
-      get<AgentShown>("/api/agent"),
-      get<{ entries: Note[]; types: NoteType[] }>("/api/memory"),
-    ]);
-    setShown(agent);
-    setNotes(memory);
-  }, []);
+  const load = useCallback(async () => setShown(await get<AgentShown>("/api/agent")), []);
   useEffect(() => {
     void act(load);
-    // Once: after that, each change here reloads.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load]);
-
-  const change = (work: () => Promise<string>) =>
-    act(async () => {
-      try {
-        return await work();
-      } finally {
-        await load();
-        onChanged();
-      }
-    });
 
   if (!shown) {
     return (
@@ -86,22 +55,6 @@ export function Agent({
           </ol>
         </section>
       ))}
-
-      {!short && (
-        <>
-          <section>
-            <Heading about="taught">What you taught it</Heading>
-            <TaughtList taught={shown.taught} owner={owner} busy={busy} change={(work) => void change(work)} onReview={onReview} />
-          </section>
-
-          <section>
-            <Heading about="memory">What it remembers about you ({notes?.entries.length ?? "…"})</Heading>
-            {notes && (
-              <Notes notes={notes.entries} types={notes.types} busy={busy} change={(work) => void change(work)} />
-            )}
-          </section>
-        </>
-      )}
 
       <section>
         <Heading about="agent_limits">What it may do</Heading>

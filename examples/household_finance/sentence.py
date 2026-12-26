@@ -324,7 +324,7 @@ class _Answer:
             limits.append("A purchase with no category yet is not in this, whatever it was for.")
         elif self.about.without:
             left = ", ".join(self.about.without)
-            limits.append(f"{left} is left out, as on Home. Choose 'everything' to count it.")
+            limits.append(f"{left} is left out, as in the letter. Choose 'everything' to count it.")
         if out := [
             name for name in self.reader.vocab.left_out or () if name not in self.about.categories
         ]:

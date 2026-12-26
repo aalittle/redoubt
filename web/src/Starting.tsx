@@ -69,7 +69,7 @@ export function Starting({
             : "Review is where you sort them."}
         </p>
         <button className="main" onClick={onDone}>
-          See your figures
+          Read your letter
         </button>
       </section>
     );

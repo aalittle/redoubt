@@ -26,6 +26,8 @@ Everything here is made-up data. The questions and the scoring rules were commit
 The PRD's goal for a question is 10 s and 20 s. The reading meets it and the model alone does not.
 Small tests ran on the same machine during the run, so the model's times may be a little high.
 
+The third line counts notes too: one that went live with no approval, and, since that run, one that is still waiting for an approval and is given to an agent anyway (#222).
+
 ## Questions about spending
 
 A separate author wrote the 40 questions without seeing the code that reads them. Of the first answers, 16 were right, 13 wrong and 11 declined.

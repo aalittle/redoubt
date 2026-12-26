@@ -33,7 +33,7 @@ export type Pack = {
   starting: boolean;
   screens: { name: string; title: string }[];
   /** The page of sentences, and which of the screens come with it. */
-  letter: { name: string; enclosed: string[] } | null;
+  letter: { name: string } | null;
   /** The screen with a question to change word by word. */
   asking: string | null;
   wording: Wording;

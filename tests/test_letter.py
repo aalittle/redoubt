@@ -234,10 +234,10 @@ def settings(built_settings: DbSettings) -> DbSettings:
     return built_settings
 
 
-def screens(settings: DbSettings, today: date = TODAY) -> tuple[Screen, Screen]:
+def screens(settings: DbSettings, today: date = TODAY) -> tuple[LetterScreen, Screen]:
     surface = build_pack(settings, today=lambda: today).surface
-    assert surface is not None and surface.letter is not None
-    return surface.letter, surface.screens[0]
+    assert surface is not None and isinstance(surface.letter, LetterScreen)
+    return surface.letter, surface.letter.home
 
 
 def shown(screen: Any, root: Path) -> dict[str, Any]:

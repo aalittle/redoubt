@@ -132,13 +132,10 @@ def test_a_number_in_a_sentence_must_name_a_question_that_was_asked() -> None:
         told(Paragraph([Fact("9 L", "water")], start="2 beds are dry."))
 
 
-def test_a_letter_encloses_only_screens_the_pack_has() -> None:
+def test_a_letter_comes_with_every_screen_the_pack_has() -> None:
     letter, garden = GardenLetter(), GardenScreen()
-    surface = PackSurface(screens=(garden,), letter=letter, enclosed=("garden",))
-    assert surface.every_screen() == (letter, garden)
+    assert PackSurface(screens=(garden,), letter=letter).every_screen() == (letter, garden)
     assert PackSurface(screens=(garden,)).every_screen() == (garden,)
-    with pytest.raises(ValueError, match="doesn't have"):
-        PackSurface(screens=(garden,), letter=letter, enclosed=("kitchen",))
     with pytest.raises(ValueError, match="same name"):
         PackSurface(screens=(garden,), letter=garden)
 

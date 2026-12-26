@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { get, post, type Guesses, type Outcome, type Pack, type Proposal, type Queue } from "./api";
 import { decide, done, GroupRow, reject, save } from "./GroupRow";
 import { grouped, sureOf, version } from "./groups";
-import { asText, Fields, filled, Heading, Message, NoModel, plural, sentence, useAction, when } from "./shared";
+import { asText, Heading, Message, NoModel, plural, sentence, useAction, when } from "./shared";
 import type { Target } from "./Talk";
 
 const PAGE = 50;
@@ -27,13 +27,17 @@ const named = (proposal: Proposal, at: number, all: number) => {
 export function Review({
   pack,
   owner,
+  news,
   onChanged,
   onSteps,
+  onTeach,
 }: {
   pack: Pack;
   owner: boolean;
+  news: number; // grows each time something may wait here that didn't before
   onChanged: () => void;
   onSteps: (open: Target) => void;
+  onTeach: () => void; // to the forms, which are on a paper of their own
 }) {
   const [proposals, setProposals] = useState<Proposal[]>([]);
   const [queue, setQueue] = useState<Queue>(NO_QUEUE);
@@ -58,9 +62,9 @@ export function Review({
 
   useEffect(() => {
     void act(load);
-    // Once: after that, each change reloads.
+    // Again when something else on the page asked for a change, or made one.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [load]);
+  }, [load, news]);
 
   /** Do something, then show the stored state again, whether or not it worked. */
   const change = (work: () => Promise<string>) =>
@@ -195,11 +199,11 @@ export function Review({
             </div>
           </article>
         ))}
-        {owner && <div className="forms">
-          {pack.forms.filter((form) => form.fields.length > 0).map((form) => (
-            <AddForm key={form.name} form={form} disabled={busy} change={change} />
-          ))}
-        </div>}
+        {owner && (
+          <button className="link" onClick={onTeach}>
+            Propose a change yourself
+          </button>
+        )}
       </section>
 
       {pack.queue && (
@@ -276,35 +280,5 @@ export function Review({
         </section>
       )}
     </>
-  );
-}
-
-export function AddForm({
-  form,
-  disabled,
-  change,
-}: {
-  form: Pack["forms"][number];
-  disabled: boolean;
-  change: (work: () => Promise<string>) => void;
-}) {
-  const [values, setValues] = useState<Record<string, string>>({});
-  return (
-    <details className="card">
-      <summary>{form.title}</summary>
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          change(async () => {
-            await post(`/api/forms/${form.name}`, { values: filled(form.fields, values) });
-            setValues({});
-            return "Proposed. It is waiting for approval.";
-          });
-        }}
-      >
-        <Fields fields={form.fields} values={values} onChange={setValues} />
-        <button disabled={disabled}>Propose</button>
-      </form>
-    </details>
   );
 }
