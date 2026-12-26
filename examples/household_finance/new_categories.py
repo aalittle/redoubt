@@ -18,7 +18,7 @@ import psycopg
 from psycopg.rows import TupleRow
 from pydantic import ValidationError
 
-from household_finance.batches import ModelResult
+from household_finance.batches import ModelResult, Watch
 from household_finance.categorize import CategorizeError, model_tools, propose
 from household_finance.kinds import (
     CARD_PAYMENTS,
@@ -39,6 +39,7 @@ from redoubt.ask import one_line, trace_dir
 from redoubt.members import Member
 from redoubt.providers.base import ModelProvider
 from redoubt.review import labelled
+from redoubt.sessions import Surface
 
 Connection = psycopg.Connection[TupleRow]
 # The model picks from these and can't add to them. A name it made up would be bank text's way
@@ -103,6 +104,9 @@ def suggest_categories(
     pack: PackSpec,
     provider: ModelProvider,
     master_key: bytes,
+    *,
+    surface: Surface = "cli",
+    watch: Watch = lambda _asked, _all: True,
 ) -> Suggested:
     already = waiting(conn)
     if already is not None:
@@ -145,7 +149,7 @@ def suggest_categories(
             "categories": [{"name": name, "stores": stores[name]} for name in needed],
         }
         why = "the local model matched the stores you imported to a list of common categories"
-        source = "category suggest"
+        source = "category suggest" if surface == "cli" else "starting categories"
         proposal = propose(conn, member, root, SUGGESTED, payload, why, source, len(needed))
         first = _all_waiting(conn)[0][0]
         if first != proposal:  # two of these ran at once. Each looks after saving, so one sees it.
@@ -164,11 +168,23 @@ def suggest_categories(
         what="ask the local model which categories are needed",
         save=save,
         finish=finish,
+        surface=surface,
+        watch=watch,
     )
     return Suggested(job, proposal, fit_existing)
 
 
 def renamed(
+    conn: Connection, payload: AddSuggestedCategories, names: Mapping[str, str]
+) -> dict[str, Any]:
+    """`relabelled`, for someone who asked for a change and must hear that there was none."""
+    result = relabelled(conn, payload, names)
+    if result == payload.model_dump(mode="json"):
+        raise CategorizeError("nothing was changed")
+    return result
+
+
+def relabelled(
     conn: Connection, payload: AddSuggestedCategories, names: Mapping[str, str]
 ) -> dict[str, Any]:
     """The payload with new names: `names` maps each category's name to the one to use. Two with
@@ -191,10 +207,7 @@ def renamed(
                 f"you already have a category named {name!r}: drop this one, and"
                 " `redoubt categorize --model` can suggest yours for its stores"
             )
-    result = {"job": str(payload.job), "categories": list(merged.values())}
-    if result == payload.model_dump(mode="json"):
-        raise CategorizeError("nothing was changed")
-    return result
+    return {"job": str(payload.job), "categories": list(merged.values())}
 
 
 def revise(

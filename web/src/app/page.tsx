@@ -10,6 +10,7 @@ import { Memory } from "../Memory";
 import { usePlace } from "../places";
 import { Review } from "../Review";
 import { Info, Message, useAction } from "../shared";
+import { Starting } from "../Starting";
 import { Strip } from "../Strip";
 import { Talk, type Target, type Wanted } from "../Talk";
 import { Banner, useTrouble } from "../Banner";
@@ -252,6 +253,15 @@ export default function Page() {
         )}
         {pack?.importer && screen === "Import" && (
           <Import importer={pack.importer} first={first ?? false} owner={owner || (first ?? false)} onChanged={reload} />
+        )}
+        {pack?.starting && member && screen === "Import" && (
+          <Starting
+            owner={owner}
+            changes={changes}
+            thing={pack.wording.group}
+            onChanged={reload}
+            onDone={() => go({ screen: start, part: null })}
+          />
         )}
       </main>
     </div>

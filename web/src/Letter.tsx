@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Agent } from "./Agent";
 import { get, type Block, type Fact, type ListedRow, type Pack, type ScreenShown } from "./api";
-import { address, Figures, NoFigures, OLD, OneQuestion, Rows, share } from "./Figures";
+import { address, Figures, Growing, NoFigures, OLD, OneQuestion, Rows, share, Small } from "./Figures";
 import { Memory } from "./Memory";
 import { Info, Message, NoModel, useAction } from "./shared";
 import type { Target } from "./Talk";
@@ -228,6 +228,9 @@ function Part({ block, shown, around }: { block: Block; shown: ScreenShown; arou
       </div>
     );
   }
+  if (block.type === "buildup" || block.type === "lines") {
+    return <Drawn block={block} shown={shown} around={around} />;
+  }
   if (block.type !== "paragraph") return null;
   const said = (
     <>
@@ -268,6 +271,41 @@ function Part({ block, shown, around }: { block: Block; shown: ScreenShown; arou
         <Behind key={open} fact={fact} shown={shown} around={around} onClose={close} />
       )}
     </>
+  );
+}
+
+/** A chart in the letter. What is behind it opens under it, as under a sentence. */
+function Drawn({
+  block,
+  shown,
+  around,
+}: {
+  block: Extract<Block, { type: "buildup" | "lines" }>;
+  shown: ScreenShown;
+  around: Around;
+}) {
+  const [question, setQuestion] = useState<string | null>(null);
+  const pressed = useRef<HTMLElement | null>(null);
+  const press = (id: string) => {
+    pressed.current = document.activeElement as HTMLElement | null;
+    setQuestion(id);
+  };
+  return (
+    <div className="chart">
+      {block.type === "buildup" ? <Growing block={block} onPress={press} /> : <Small block={block} onPress={press} />}
+      {question !== null && (
+        <Behind
+          key={question}
+          fact={{ text: block.label, question, pick: null, rows: true }}
+          shown={shown}
+          around={around}
+          onClose={() => {
+            setQuestion(null);
+            pressed.current?.focus();
+          }}
+        />
+      )}
+    </div>
   );
 }
 
@@ -379,6 +417,8 @@ function Behind({
                   onPick={(pick) => void look(pick)}
                   onRows={setRows}
                 />
+              ) : block.type === "lines" ? (
+                <Small key={index} block={block} onPress={setRows} />
               ) : null,
             )}
           </>

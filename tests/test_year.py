@@ -1,4 +1,4 @@
-"""The Year screen, and when it may say that something changed."""
+"""The Trends screen, and when it may say that something changed."""
 
 import json
 from collections import defaultdict
