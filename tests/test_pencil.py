@@ -1,4 +1,4 @@
-"""What the letter shows in pencil. Runs the page's own code, web/src/pencil.ts, as
+"""What the letter shows in pencil. Runs the page's own code, web/src/penciled.ts, as
 test_review_groups.py does for the queue."""
 
 import json
@@ -8,7 +8,7 @@ from typing import Any
 
 from test_review_groups import MODEL, NODE, RULE, item
 
-SOURCE = Path(__file__).resolve().parents[1] / "web" / "src" / "pencil.ts"
+SOURCE = Path(__file__).resolve().parents[1] / "web" / "src" / "penciled.ts"
 RUN = """
 const page = await import(process.argv[1]);
 const { queue, settled } = JSON.parse(process.argv[2]);

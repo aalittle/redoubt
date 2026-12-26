@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Agent } from "./Agent";
+import { Sentence } from "./Sentence";
 import { get, type Block, type Fact, type ListedRow, type Pack, type ScreenShown } from "./api";
-import { address, Figures, NoFigures, OLD, OneQuestion, Rows, share } from "./Figures";
+import { address, Figures, Growing, NoFigures, OLD, OneQuestion, Rows, share, Small } from "./Figures";
 import { Memory } from "./Memory";
-import { Info, Message, useAction } from "./shared";
+import { Info, Message, NoModel, useAction } from "./shared";
 import { Pencil } from "./Pencil";
 import type { Target } from "./Talk";
 
@@ -32,9 +33,12 @@ export function Letter({
   changes,
   open,
   onOpen,
+  asked,
+  onAsk,
   onChanged,
   onReview,
   onSteps,
+  mended,
 }: {
   pack: Pack;
   reader: string;
@@ -43,9 +47,12 @@ export function Letter({
   changes: number;
   open: string | null; // the paper that is open, by name
   onOpen: (paper: string | null) => void;
+  asked: string | null; // the sentence that is answered beside the letter
+  onAsk: (sentence: string | null) => void;
   onChanged: () => void;
   onReview: () => void;
   onSteps: (open: Target) => void;
+  mended: number; // times everything was read again after trouble
 }) {
   const name = pack.letter?.name ?? "";
   const [shown, setShown] = useState<ScreenShown | null>(null);
@@ -103,6 +110,7 @@ export function Letter({
             <>
               <p className="quiet dated">{view.headline}</p>
               <p>{reader},</p>
+              {owner && pack.no_model !== null && <NoModel why={pack.no_model} />}
               {view.blocks.map((block, index) => (
                 <Part
                   // What was settled in the queue outlives new figures. The rest starts again.
@@ -124,6 +132,19 @@ export function Letter({
           )}
         </div>
       </article>
+      {pack.asking !== null && (
+        <Sentence
+          name={pack.asking}
+          pack={pack}
+          owner={owner}
+          changes={changes}
+          asked={asked}
+          onAsk={onAsk}
+          onChanged={onChanged}
+          onReview={onReview}
+          onSteps={onSteps}
+        />
+      )}
       <section className="enclosed" aria-labelledby="enclosed">
         <div className="papers">
           <h2 id="enclosed">Enclosed</h2>
@@ -140,9 +161,9 @@ export function Letter({
         {paper && (
           <Paper key={paper.name} title={paper.title}>
             {paper.name === NOTES ? (
-              <Memory onChanged={onChanged} />
+              <Memory key={mended} onChanged={onChanged} />
             ) : paper.name === LIMITS ? (
-              <Agent owner={owner} onChanged={onChanged} onReview={onReview} />
+              <Agent key={mended} owner={owner} onChanged={onChanged} onReview={onReview} />
             ) : (
               <Figures
                 name={paper.name}
@@ -198,6 +219,7 @@ function Part({ block, shown, around }: { block: Block; shown: ScreenShown; arou
       const { pack, owner, onChanged, onReview } = around;
       return <Pencil pack={pack} owner={owner} asOf={shown.run_id} onChanged={onChanged} onReview={onReview} />;
     }
+    if (!around.owner) return null; // only an owner can decide there
     return (
       <p>
         <button className="link" onClick={around.onReview}>
@@ -231,6 +253,9 @@ function Part({ block, shown, around }: { block: Block; shown: ScreenShown; arou
         )}
       </div>
     );
+  }
+  if (block.type === "buildup" || block.type === "lines") {
+    return <Drawn block={block} shown={shown} around={around} />;
   }
   if (block.type !== "paragraph") return null;
   const said = (
@@ -272,6 +297,41 @@ function Part({ block, shown, around }: { block: Block; shown: ScreenShown; arou
         <Behind key={open} fact={fact} shown={shown} around={around} onClose={close} />
       )}
     </>
+  );
+}
+
+/** A chart in the letter. What is behind it opens under it, as under a sentence. */
+function Drawn({
+  block,
+  shown,
+  around,
+}: {
+  block: Extract<Block, { type: "buildup" | "lines" }>;
+  shown: ScreenShown;
+  around: Around;
+}) {
+  const [question, setQuestion] = useState<string | null>(null);
+  const pressed = useRef<HTMLElement | null>(null);
+  const press = (id: string) => {
+    pressed.current = document.activeElement as HTMLElement | null;
+    setQuestion(id);
+  };
+  return (
+    <div className="chart">
+      {block.type === "buildup" ? <Growing block={block} onPress={press} /> : <Small block={block} onPress={press} />}
+      {question !== null && (
+        <Behind
+          key={question}
+          fact={{ text: block.label, question, pick: null, rows: true }}
+          shown={shown}
+          around={around}
+          onClose={() => {
+            setQuestion(null);
+            pressed.current?.focus();
+          }}
+        />
+      )}
+    </div>
   );
 }
 
@@ -383,6 +443,8 @@ function Behind({
                   onPick={(pick) => void look(pick)}
                   onRows={setRows}
                 />
+              ) : block.type === "lines" ? (
+                <Small key={index} block={block} onPress={setRows} />
               ) : null,
             )}
           </>

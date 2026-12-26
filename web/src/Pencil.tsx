@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { get, type Pack, type Queue } from "./api";
 import { NextRule, save, useNextTime } from "./GroupRow";
 import { version, type Also } from "./groups";
-import { inPencil, penciled, standing, toSave, type Kind, type Penciled, type Settled } from "./pencil";
+import { inPencil, penciled, standing, toSave, type Kind, type Penciled, type Settled } from "./penciled";
 import { Heading, Message, Options, plural, useAction } from "./shared";
 
 const FIRST = 8; // of a kind, until asked for the rest
@@ -112,9 +112,11 @@ export function Pencil({
           </section>
         );
       })}
-      <button className="link" onClick={onReview}>
-        Decide row by row in Review
-      </button>
+      {owner && (
+        <button className="link" onClick={onReview}>
+          Decide row by row in Review
+        </button>
+      )}
     </div>
   );
 }

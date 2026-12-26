@@ -664,6 +664,17 @@ def test_a_letter_opens_like_a_screen_and_so_does_what_it_names(
     assert closer["view"]["headline"].startswith("The garden: North")
 
 
+def test_typed_words_fill_in_the_sentence_over_the_web(owner: Browser) -> None:
+    assert owner.http.get("/api/pack").json()["asking"] == "asking"
+    typed = owner.post("/api/screens/asking/typed", {"text": "What was my income in November?"})
+    assert typed.status_code == 200 and typed.json()["pick"].startswith("came_in.")
+    found = owner.http.get("/api/screens/asking", params={"pick": typed.json()["pick"]}).json()
+    assert found["error"] is None and found["view"]["headline"].startswith("Income")
+    assert owner.http.get("/api/screens/asking?pick=a.b.c.d").status_code == 404
+    assert owner.post("/api/screens/letter/typed", {"text": "hello"}).status_code == 404
+    assert owner.post("/api/screens/asking/typed", {"text": "x" * 501}).status_code == 422
+
+
 def test_the_page_learns_of_the_letter_and_what_is_enclosed(owner: Browser) -> None:
     pack = owner.http.get("/api/pack").json()
     assert pack["letter"] == {"name": "letter", "enclosed": ["year", "regular"]}
@@ -678,7 +689,7 @@ def test_a_screen_with_no_choice_refuses_one(owner: Browser) -> None:
 def test_home_shows_the_household_and_the_rows_behind_a_number(owner: Browser) -> None:
     assert owner.http.get("/api/pack").json()["screens"] == [
         {"name": "home", "title": "Home"},
-        {"name": "year", "title": "Year"},
+        {"name": "year", "title": "Trends"},
         {"name": "regular", "title": "Regular payments"},
     ]
     shown = owner.http.get("/api/screens/home").json()
@@ -2338,14 +2349,6 @@ def test_suggested_categories_are_changed_and_approved_in_the_browser(
     assert owner.post(f"/api/proposals/{left['id']}/approve").status_code == 200
     items = owner.http.get("/api/queue").json()["items"]
     assert sum(i["suggested"] == "Food" for i in items) == 2
-
-
-def test_an_import_says_where_categories_come_from(world: World) -> None:
-    browser = Browser(world.app)
-    assert "redoubt category suggest" in str(browser.post("/api/import", IMPORT).json()["lines"])
-    browser.reload()
-    browser.post(f"/api/proposals/{add_category(world, browser)}/approve")
-    assert "category suggest" not in str(browser.post("/api/import", IMPORT).json()["lines"])
 
 
 def test_a_viewer_can_not_change_the_suggested_list(world: World, owner: Browser) -> None:

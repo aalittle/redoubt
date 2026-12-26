@@ -19,7 +19,7 @@ from uuid import UUID, uuid4
 import redoubt
 from redoubt.ask import Caller, run_traced
 from redoubt.reading import ReadingUnavailable
-from redoubt.surface import Finds, Question, Screen, screen_json
+from redoubt.surface import Finds, Heard, Hears, Question, Screen, screen_json
 from redoubt.tools import ToolResult
 from redoubt.trace import (
     ErrorEvent,
@@ -39,12 +39,19 @@ class _Run:
     id: UUID
     trace: TraceWriter
     problem: str | None = "nothing was shown"
+    declined: bool = False
     queries: int = 0
 
 
 @contextmanager
 def _traced(
-    screen: Screen, pack: str, what: str, root: Path, now: datetime, caller: Caller
+    screen: Screen,
+    pack: str,
+    what: str,
+    root: Path,
+    now: datetime,
+    caller: Caller,
+    reason: str = "fixed questions",
 ) -> Generator[_Run]:
     """A trace with a start and an end. Whatever goes wrong inside is recorded, and `problem` then
     says so in words that quote no data."""
@@ -65,7 +72,7 @@ def _traced(
             eval_mode=False,
             kind="screen",
         )
-        trace.emit(RouteEvent, route="rules", provider="screen", reason="fixed questions")
+        trace.emit(RouteEvent, route="rules", provider="screen", reason=reason)
         try:
             yield run
         except ReadingUnavailable as error:
@@ -76,7 +83,9 @@ def _traced(
             trace.emit(ErrorEvent, where="screen", message=repr(error), recoverable=False)
         trace.emit(
             RunEnd,
-            stop_reason="answered" if run.problem is None else "error",
+            stop_reason="error"
+            if run.problem is not None
+            else ("declined" if run.declined else "answered"),
             error=run.problem,
             answer=None,
             steps=0,
@@ -166,6 +175,41 @@ def open_rows(
         else {"columns": list(table.columns), "rows": [list(row) for row in table.rows]},
         "truncated": result is not None and result.truncated,
         "action": None if question is None or question.action is None else asdict(question.action),
+    }
+
+
+def hear(
+    screen: Hears,
+    pack: str,
+    text: str,
+    root: Path,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    *,
+    caller: Caller,
+) -> dict[str, Any]:
+    """The sentence that typed words fill in. It is not answered here: the page opens it like any
+    other, which is a run of its own."""
+    heard = Heard(None)
+    reason = "typed words fill in a sentence"
+    with _traced(screen, pack, text, root, now(), caller, reason) as run:
+        heard = screen.hear(text)
+        run.trace.emit(
+            ReadingEvent,
+            fields={"sentence": heard.said or "none"},
+            sources={"sentence": "question"},
+            corrections={},
+            sql=None,
+            missing=[heard.note] if heard.declined else [],
+            call_id="sentence",
+        )
+        run.declined = heard.declined
+        run.problem = None
+    return {
+        "run_id": str(run.id),
+        "error": run.problem,
+        "pick": heard.pick,
+        "note": heard.note,
+        "declined": heard.declined,
     }
 
 

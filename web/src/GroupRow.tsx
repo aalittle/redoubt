@@ -99,6 +99,7 @@ export function GroupRow({
   setOff,
   options,
   sections,
+  owner,
   disabled,
   onSave,
   onReject,
@@ -110,6 +111,7 @@ export function GroupRow({
   setOff: (off: ReadonlySet<string>) => void;
   options: string[];
   sections: OptionSection[];
+  owner: boolean; // anyone else sees the rows, and nothing to press
   disabled: boolean;
   onSave: (items: QueueItem[], choice: string, also: Also) => void;
   onReject: (ids: string[]) => void;
@@ -137,17 +139,19 @@ export function GroupRow({
             {about(group)}
           </span>
         </summary>
-        <p className="quiet">Untick a row that is not this {same}, or needs another choice. Every button here, and the one that approves by confidence, leaves unticked rows alone.</p>
+        {owner && <p className="quiet">Untick a row that is not this {same}, or needs another choice. Every button here, and the one that approves by confidence, leaves unticked rows alone.</p>}
         <ul className="details">
           {group.items.map((item) => (
             <li key={item.id}>
               <label className="tick">
-                <input
-                  type="checkbox"
-                  checked={!off.has(item.id)}
-                  disabled={disabled}
-                  onChange={(e) => tick(item.id, e.target.checked)}
-                />
+                {owner && (
+                  <input
+                    type="checkbox"
+                    checked={!off.has(item.id)}
+                    disabled={disabled}
+                    onChange={(e) => tick(item.id, e.target.checked)}
+                  />
+                )}
                 <span>
                   <span className="label">{item.label}</span>
                   <span className="quiet">
@@ -160,7 +164,7 @@ export function GroupRow({
           ))}
         </ul>
       </details>
-      <div className="row">
+      {owner && <div className="row">
         <select
           aria-label={`Choice for ${group.name}`}
           value={choice}
@@ -182,8 +186,8 @@ export function GroupRow({
             Reject {plural(suggested.length, "suggestion")}
           </button>
         )}
-      </div>
-      {found && <NextRule found={found} add={add} disabled={disabled} onAdd={setAdd} />}
+      </div>}
+      {owner && found && <NextRule found={found} add={add} disabled={disabled} onAdd={setAdd} />}
     </li>
   );
 }

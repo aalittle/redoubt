@@ -123,9 +123,9 @@ export function Import({
     <section className="band amber">
       <Heading about="import">{importer.title}</Heading>
       {first && <p>Nothing is stored yet. Your first file creates the household, with you as its owner.</p>}
-      <p>An import writes its rows at once. It doesn’t wait in Review, because you chose the file.</p>
-      {!owner && <p>You are a viewer. Only an owner can import.</p>}
-      <div className="two">
+      {owner && <p>An import writes its rows at once. It doesn’t wait in Review, because you chose the file.</p>}
+      {!owner && <p>You are a viewer. Only an owner can import. You can still ask questions, and keep notes of your own.</p>}
+      {owner && <div className="two">
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -143,7 +143,7 @@ export function Import({
           setValues(next);
           startAgain();
         }} />
-        <button className="main" disabled={busy || !file || !owner}>
+        <button className="main" disabled={busy || !file}>
           {busy ? "Importing…" : "Import"}
         </button>
         {question && <Message note={note} />}
@@ -171,7 +171,7 @@ export function Import({
         </ul>
       </div>
       )}
-      </div>
+      </div>}
     </section>
   );
 }

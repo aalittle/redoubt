@@ -30,6 +30,20 @@ export function Heading({ about, children }: { about: string; children: ReactNod
   );
 }
 
+/** The model on this computer can't be asked. What code adds up does not need it. */
+export function NoModel({ why }: { why: string }) {
+  return (
+    <aside className="no-model">
+      <p>
+        <strong>There is no model to ask on this computer.</strong> The reason: {why}. Every total is still right,
+        because code adds it up, and questions still work. You get no suggestions from a model, so you choose
+        yourself.
+      </p>
+      <p>To get one, run “scripts/prepare.sh” in a terminal.</p>
+    </aside>
+  );
+}
+
 export type Note = { text: string; bad: boolean } | null;
 
 export function Message({ note }: { note: Note }) {

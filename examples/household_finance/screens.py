@@ -27,6 +27,7 @@ from household_finance.generator.profiles import format_cents
 from household_finance.importer import (
     ACCOUNT_KINDS,
     MAX_FILE_BYTES,
+    NO_CATEGORIES,
     PROFILES,
     SYNTHETIC_MARKER_PREFIX,
     CsvProfile,
@@ -54,6 +55,7 @@ from household_finance.news import FinanceNews
 from household_finance.payment_kinds import NO_KIND, PAYMENT_KINDS, SET_KIND, draft_kind
 from household_finance.record import HOW, FinanceRecord, stored_rules
 from household_finance.sections import known, sections
+from household_finance.starting_groups import FirstCategories, StartingForm
 from household_finance.store_matches import (
     MATCH,
     UNMATCH,
@@ -579,7 +581,8 @@ class CsvImporter:
             *(f"Replaced at another amount: {line}" for line in summary.amounts_changed),
             *(f"Still pending, but not in this file: {line}" for line in summary.dropped_pending),
             f"Data origin: {summary.origin}",
-            *(f"Note: {note}" for note in notes + summary.notes),
+            # The page offers a list right below, so it doesn't send anyone to the terminal.
+            *(f"Note: {note}" for note in notes + summary.notes if note != NO_CATEGORIES),
         ]
 
 
@@ -598,7 +601,9 @@ SURFACE = PackSurface(
         ExpectedForm(),
         PurchaseTotalsForm(),
         MoneyInForm(),
+        StartingForm(),
     ),
+    starting=FirstCategories(),
     importer=CsvImporter(),
     record=FinanceRecord(),
     news=FinanceNews(),

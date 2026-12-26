@@ -8,7 +8,7 @@ what the data is about come from the pack too (`Wording`). See ADR 0028.
 Everything here is text, numbers and choices. Nothing a pack returns is treated as HTML.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -193,6 +193,54 @@ class Form(Protocol):
         ...
 
     def draft(self, conn: Connection, values: Mapping[str, str]) -> Draft: ...
+
+
+@dataclass(frozen=True)
+class StartingGroup:
+    name: str
+    holds: str = ""  # what would be in it, in the pack's words
+
+
+@dataclass(frozen=True)
+class StartingGroups:
+    """A first list to change and save. `list` says which one it is, and comes back with it."""
+
+    list: str
+    intro: str
+    groups: Sequence[StartingGroup]
+    notes: Sequence[str] = ()
+    suggested: bool = False  # made from this person's own data by the local model
+
+
+class Starting(Protocol):
+    """The first list of groups that a new person sorts their data into."""
+
+    @property
+    def title(self) -> str: ...
+    @property
+    def form(self) -> str:
+        """The form that takes what the person made of the list. The page approves its proposal at
+        once, because pressing Save on a list they can see is the approval."""
+        ...
+
+    def view(self, conn: Connection) -> StartingGroups | None:
+        """The list to show now. None when they have groups already, or nothing to put in one."""
+        ...
+
+    def suggest(
+        self,
+        conn: Connection,
+        member: Member,
+        trace_root: Path,
+        pack: "PackSpec",
+        provider: ModelProvider,
+        master_key: bytes,
+        watch: Callable[[int, int], bool],
+    ) -> str:
+        """Ask the local model for a list, which `view` then gives. `watch` is told how many were
+        asked about, of how many, and answers False to stop. Returns what the person should know,
+        or nothing. Raises SurfaceError if it can't."""
+        ...
 
 
 @dataclass(frozen=True)
@@ -472,6 +520,7 @@ class Differences:
 class Option:
     pick: str  # sent back when it is chosen
     label: str
+    under: str = ""  # a heading for it and those after it, in a long list
 
 
 @dataclass(frozen=True)
@@ -507,6 +556,35 @@ class Paragraph:
     title: bool = False  # the one the page opens with
 
 
+@dataclass(frozen=True)
+class Word:
+    """One place in a sentence, filled from a list. With no options it is not shown, and `chosen` is
+    still sent back."""
+
+    name: str  # what the list is, for someone who hears the page
+    before: str  # the plain words in front of it
+    options: Sequence[Option]
+    chosen: str  # the `pick` of one of its options
+
+
+@dataclass(frozen=True)
+class Sentence:
+    """A question whose words are lists. The page joins the chosen words with a full stop, and that
+    is the `pick` of the screen that answers it (`Picks`). So there is no text to misread."""
+
+    words: Sequence[Word]
+    end: str = "?"
+
+    def __post_init__(self) -> None:
+        picks = [word.chosen for word in self.words]
+        picks += [option.pick for word in self.words for option in word.options]
+        if any("." in pick for pick in picks):
+            raise ValueError("a word of a sentence has a full stop in what is sent back")
+        for word in self.words:
+            if word.options and word.chosen not in {option.pick for option in word.options}:
+                raise ValueError(f"the word chosen for {word.name!r} is not in its list")
+
+
 Block = (
     Figure
     | Series
@@ -520,6 +598,7 @@ Block = (
     | Choice
     | QueueLink
     | Paragraph
+    | Sentence
 )
 BLOCK_NAMES: dict[type[Any], str] = {
     Figure: "figure",
@@ -534,6 +613,7 @@ BLOCK_NAMES: dict[type[Any], str] = {
     Choice: "choice",
     QueueLink: "queue_link",
     Paragraph: "paragraph",
+    Sentence: "sentence",
 }
 
 
@@ -597,6 +677,27 @@ class Finds(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class Heard:
+    """What a typed question came to, as a sentence of lists."""
+
+    pick: str | None  # the sentence it filled in, or None if none comes close
+    said: str = ""  # that sentence in words, for the trace
+    note: str = ""  # what was assumed, or why it was declined
+    # The sentence is only the nearest thing: what was typed is not answered, and `note` says why.
+    declined: bool = False
+
+
+@runtime_checkable
+class Hears(Screen, Protocol):
+    """A screen with a `Sentence` that typed words can fill in."""
+
+    def hear(self, text: str) -> Heard:
+        """No model may run here. Words that the sentence has no place for are never dropped: then
+        it is declined. Raises ReadingUnavailable when the pack's own data can't be read."""
+        ...
+
+
 def screen_json(view: ScreenView, asked: Sequence[Question]) -> dict[str, Any]:
     """What the browser gets. Refuses a figure whose question was not asked: a number with no
     question behind it can't be checked, so it must not be shown."""
@@ -619,7 +720,9 @@ def screen_json(view: ScreenView, asked: Sequence[Question]) -> dict[str, Any]:
             if any(char.isdigit() for text in plain for char in text):
                 raise SurfaceError(f"a sentence holds a number that names no question: {block}")
         else:
-            named = set[str]() if isinstance(block, QueueLink | Choice) else {block.question}
+            named = (
+                set[str]() if isinstance(block, QueueLink | Choice | Sentence) else {block.question}
+            )
         if not named <= known:
             raise SurfaceError(f"the screen shows a figure for a question it did not ask: {block}")
         blocks.append({"type": BLOCK_NAMES[type(block)], **asdict(block, dict_factory=_numbers)})
@@ -719,9 +822,12 @@ class PackSurface:
     # name. Those are closed until the person opens one. See docs/adr/0048-a-page-of-sentences.md.
     letter: Screen | None = None
     enclosed: Sequence[str] = ()
+    # Beside the letter: a question to change word by word. Its screen draws a `Sentence`.
+    asking: Screen | None = None
     queue: ReviewQueue | None = None
     forms: Sequence[Form] = ()
     importer: FileImporter | None = None
+    starting: Starting | None = None
     screens: Sequence[Screen] = ()
     record: TrackRecord | None = None
     news: News | None = None
@@ -735,4 +841,5 @@ class PackSurface:
             raise ValueError(f"the letter encloses screens the pack doesn't have: {unknown}")
 
     def every_screen(self) -> Sequence[Screen]:
-        return self.screens if self.letter is None else (self.letter, *self.screens)
+        beside = (self.letter, self.asking)
+        return (*(screen for screen in beside if screen is not None), *self.screens)
