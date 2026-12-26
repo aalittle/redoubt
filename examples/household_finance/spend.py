@@ -30,6 +30,7 @@ from redoubt.agents import AgentSpec, PackSpec, RoutingPolicy
 from redoubt.db.settings import DbSettings, load_settings
 from redoubt.memory import suggest_tool
 from redoubt.query_isolation import (
+    MAX_READING_CHARS,
     QueryError,
     QueryResult,
     QueryTimedOut,
@@ -263,9 +264,14 @@ def build_pack(
     def run_sql(sql: str) -> QueryResult:
         return run_generated_sql(ReadLogin(settings, READ_ROLE), READ_ROLE, sql)
 
+    def run_ours(sql: str) -> QueryResult:
+        """For SQL built from a reading. The model's own never comes this way."""
+        login = ReadLogin(settings, READ_ROLE)
+        return run_generated_sql(login, READ_ROLE, sql, max_chars=MAX_READING_CHARS)
+
     vocab = Vocabulary.from_names(descriptions, categories, accounts, left_out, set_aside, same)
-    reader = FinanceReader(vocab, today(), make_reading_runner(run_sql), unavailable)
-    rows = make_rows_runner(run_sql)
+    reader = FinanceReader(vocab, today(), make_reading_runner(run_ours), unavailable)
+    rows = make_rows_runner(run_ours)
     home = MonthFigures(reader, today())
     year = YearScreen(reader, today(), rows)
     regular = RegularScreen(reader, today(), rows)
@@ -297,7 +303,8 @@ def build_pack(
 
 def make_reading_runner(run_sql: Callable[[str], QueryResult]) -> Callable[[str], ToolResult]:
     """Run a reading's SQL the same way as the model's: as the read role, through query
-    isolation, with the same limits. A failure is a ToolError, as for any read tool."""
+    isolation, with the same limits but for its length. A failure is a ToolError, as for any read
+    tool."""
 
     def run(sql: str) -> ToolResult:
         try:
