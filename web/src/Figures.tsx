@@ -505,11 +505,43 @@ function Closer({ block, asOf, around }: { block: Of<"choice">; asOf: string; ar
   );
 }
 
+/** A chart's own numbers, for a person who can't see it or wants them exactly. */
+function Numbers({ of, heads, rows }: { of: string; heads?: string[]; rows: string[][] }) {
+  return (
+    <details className="numbers">
+      <summary aria-label={`The numbers: ${of}`}>The numbers</summary>
+      <table>
+        {heads && (
+          <thead>
+            <tr>
+              {heads.map((head) => (
+                <th key={head} scope="col">
+                  {head}
+                </th>
+              ))}
+            </tr>
+          </thead>
+        )}
+        <tbody>
+          {rows.map(([first, ...others]) => (
+            <tr key={first}>
+              <th scope="row">{first}</th>
+              {others.map((value, at) => (
+                <td key={at}>{value}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </details>
+  );
+}
+
 const WIDE = 300; // of a line's own drawing, which is then stretched to fit
 const HIGH = 56;
 
 /** A small line for each thing. Each has its own scale, from zero, so only its shape is compared. */
-function Small({ block, onPress }: { block: Of<"lines">; onPress: (id: string) => void }) {
+export function Small({ block, onPress }: { block: Of<"lines">; onPress: (id: string) => void }) {
   return (
     <section>
       <h3>{block.label}</h3>
@@ -556,6 +588,10 @@ function Small({ block, onPress }: { block: Of<"lines">; onPress: (id: string) =
                 </span>
               </div>
               {line.note && <p className="note">{line.note}</p>}
+              <Numbers
+                of={line.label}
+                rows={line.points.map((point) => [point.label, point.value + (point.unfinished ? " so far" : "")])}
+              />
             </li>
           );
         })}
@@ -568,7 +604,7 @@ const TALL = 1000; // of the drawing, which is then stretched to fit
 
 /** One total step by step, beside how earlier ones grew. The slider only looks back: it changes the
  * sentence and the marker, and asks nothing. */
-function Growing({ block, onPress }: { block: Of<"buildup">; onPress: (id: string) => void }) {
+export function Growing({ block, onPress }: { block: Of<"buildup">; onPress: (id: string) => void }) {
   const last = block.so_far.length - 1;
   const [back, setBack] = useState(0); // steps before the last one, so new figures don't move it
   const at = Math.max(0, last - back);
@@ -649,6 +685,14 @@ function Growing({ block, onPress }: { block: Of<"buildup">; onPress: (id: strin
       </div>
       <p>{said}</p>
       {block.note && <p className="quiet">{block.note}</p>}
+      <Numbers
+        of={block.label}
+        heads={["Day", block.names.so_far, block.names.usual]}
+        rows={[
+          ...block.usual.map((usual, step) => [usual.label, block.so_far[step]?.value ?? "none yet", usual.value]),
+          ...block.ends.map((end) => [`${block.names.ends}, ${end.label}`, end.value, ""]),
+        ]}
+      />
       <button className="go" onClick={() => onPress(block.question)}>
         See the rows
       </button>

@@ -678,7 +678,7 @@ def test_a_screen_with_no_choice_refuses_one(owner: Browser) -> None:
 def test_home_shows_the_household_and_the_rows_behind_a_number(owner: Browser) -> None:
     assert owner.http.get("/api/pack").json()["screens"] == [
         {"name": "home", "title": "Home"},
-        {"name": "year", "title": "Year"},
+        {"name": "year", "title": "Trends"},
         {"name": "regular", "title": "Regular payments"},
     ]
     shown = owner.http.get("/api/screens/home").json()

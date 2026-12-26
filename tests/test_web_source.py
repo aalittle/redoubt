@@ -148,3 +148,10 @@ def test_the_page_uses_the_links_between_traces() -> None:
     assert "onSteps({ id: proposal.id" in review
     assert "onRun({ id: item.id, change:" in strip
     assert "[id, tries, fresh]" in trace  # a decided change is read again
+
+
+def test_each_chart_of_a_letter_has_its_numbers_in_a_table() -> None:
+    figures = (ROOT / "web/src/Figures.tsx").read_text()
+    for chart in ("Small", "Growing"):
+        body = figures.split(f"export function {chart}(")[1].split("\n}\n")[0]
+        assert "<Numbers" in body, chart
