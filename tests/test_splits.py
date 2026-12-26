@@ -8,7 +8,6 @@ import pytest
 from household_finance.categorize import propose
 from household_finance.home import BY_MONTH
 from household_finance.kinds import SetCategoryTotals, describe_set_category_totals
-from household_finance.letter import LetterScreen
 from household_finance.reading import FinanceReader, FinanceReading, build_sql
 from household_finance.screens import PurchaseTotalsForm, SplitForm, UnsplitForm
 from household_finance.spend import READ_ROLE, build_pack
@@ -24,7 +23,7 @@ from household_finance.splits import (
 )
 from test_categorize import World
 from test_categorize import world as old_world  # noqa: F401 -- a fixture is used by name
-from test_left_out import CALLER, TODAY, rows, surface
+from test_left_out import CALLER, TODAY, letter_of, rows, said
 
 from redoubt.approvals import ProposalError
 from redoubt.ask import run_reading
@@ -127,10 +126,9 @@ def test_every_total_counts_the_parts_and_one_purchase_stays_one(
     (gifts,) = answer(world, built_settings, "How much did I spend on Gifts in December 2026?")
     assert gifts == ["49.50"]
 
-    letter = surface(built_settings).letter
-    assert isinstance(letter, LetterScreen)
-    home = letter.home
-    behind = rows(world, home, BY_MONTH)["table"]
+    letter = letter_of(built_settings)
+    assert said(world, letter, BY_MONTH) == "$148.75"
+    behind = rows(world, letter, BY_MONTH)["table"]
     named = [row for row in behind["rows"] if any(SHOP in str(cell) for cell in row)]
     assert len(named) == 3
     assert all(any("(part of 99.00)" in str(cell) for cell in row) for row in named)
@@ -221,14 +219,14 @@ def test_the_form_proposes_and_says_what_is_wrong(world: World) -> None:
     draft = form.draft(world.conn, values)
     assert draft.payload["parts"] == [{"category": "Gifts", "cents": 1250}]
     assert UnsplitForm().fields(world.conn) == []  # nothing to take back
-    for wrong, said in [
+    for wrong, why in [
         ({"amount": "lots"}, "not an amount"),
         ({"amount": "99"}, "must come to less than"),
         ({"category": "Nope"}, "choose a category"),
         ({"category": "Household"}, "already"),
         ({"purchase": "another"}, "not in the list"),
     ]:
-        with pytest.raises(SurfaceError, match=said):
+        with pytest.raises(SurfaceError, match=why):
             form.draft(world.conn, {**values, **wrong})
     with pytest.raises(SurfaceError, match="not split any more"):
         UnsplitForm().draft(world.conn, {"purchase": label})
@@ -267,14 +265,14 @@ def test_the_commands(
     assert "20.00  Gifts" in listed and "73.75  Household, what is left" in listed
     approve_it(run("undo", txn))
     assert "No purchase is split" in run("list")
-    for wrong, said in [
+    for wrong, why in [
         (("add", txn, "Gifts"), "CATEGORY AMOUNT"),
         (("add", txn, "Gifts", "1", "Gifts", "2"), "listed twice"),
         (("add", txn, "Gifts", "x"), "not an amount"),
         (("add", txn, "Gifts", "99"), "must come to less than"),
         (("undo", txn), "is not split"),
     ]:
-        assert said in run(*wrong, code=1)
+        assert why in run(*wrong, code=1)
 
 
 def test_a_viewer_may_not(world: World) -> None:
