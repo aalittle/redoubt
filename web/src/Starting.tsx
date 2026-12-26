@@ -87,11 +87,11 @@ export function Starting({
             : `The model has read ${work.asked} of ${plural(work.of, thing)}.`}
         </p>
         <progress value={work.asked} max={work.of || 1} aria-label="How far the model is" />
-        <div className="row">
-          <button disabled={!owner} onClick={() => void act(async () => void (await post("/api/starting/stop")))}>
+        {owner && <div className="row">
+          <button onClick={() => void act(async () => void (await post("/api/starting/stop")))}>
             Stop, and use what it has
           </button>
-        </div>
+        </div>}
       </section>
     );
   }
@@ -144,9 +144,9 @@ export function Starting({
       <Heading about="starting">{shown.title}</Heading>
       {work.message && <p>{work.message}</p>}
       <p>{view.intro}</p>
-      {!view.suggested && shown.model && (
+      {owner && !view.suggested && shown.model && (
         <div className="row">
-          <button disabled={busy || !owner} onClick={() => void act(suggest)}>
+          <button disabled={busy} onClick={() => void act(suggest)}>
             {work.state === "done" ? "Ask the model again" : "Ask the model for a list"}
           </button>
         </div>
@@ -158,7 +158,9 @@ export function Starting({
           return (
             <li key={key(group.name)} tabIndex={-1} className={edit.dropped ? "dropped" : ""}>
               <div>
-                {edit.dropped || edit.into !== "" ? (
+                {!owner ? (
+                  <strong>{edit.name}</strong>
+                ) : edit.dropped || edit.into !== "" ? (
                   <strong>
                     {edit.dropped ? `${edit.name}, dropped` : `${edit.name}, joined with ${of(edit.into).name}`}
                   </strong>
@@ -173,7 +175,7 @@ export function Starting({
                 )}
                 {group.holds && <p className="quiet">{group.holds}</p>}
               </div>
-              <div className="row">
+              {owner && <div className="row">
                 {edit.dropped || edit.into !== "" ? (
                   <button
                     className="small"
@@ -217,7 +219,7 @@ export function Starting({
                     </button>
                   </>
                 )}
-              </div>
+              </div>}
             </li>
           );
         })}
@@ -230,9 +232,9 @@ export function Starting({
       {!owner && <p>You are a viewer. Only an owner can save this.</p>}
       <p role="status">{wrong}</p>
       <Message note={note} />
-      <button className="main" disabled={busy || !owner || wrong !== ""} onClick={() => void save()}>
+      {owner && <button className="main" disabled={busy || wrong !== ""} onClick={() => void save()}>
         Save {kept.length}
-      </button>
+      </button>}
     </section>
   );
 }
