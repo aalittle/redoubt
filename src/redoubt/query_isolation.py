@@ -50,6 +50,9 @@ TIMEOUT_SECONDS = 5.0
 # Longer than any SQL the model should write. Also keeps _strip_trailing_semicolons, which runs
 # before the timer starts, quick: some inputs take it time proportional to the length squared.
 MAX_SQL_CHARS = 20_000
+# For SQL that a pack's code wrote from a reading, which may carry a long list of names (ADR 0062).
+# Its strings are all closed, so the scan takes time in proportion to the length.
+MAX_READING_CHARS = 2_000_000
 
 # How long a caller waits to log in. Separate from the timer, which covers only the query.
 LOGIN_WAIT_SECONDS = 10.0
@@ -155,11 +158,14 @@ class ReadLogin:
             time.sleep(0.05)
 
 
-def run_generated_sql(login: ReadLogin, read_role: str, generated_sql: str) -> QueryResult:
-    """Run one model-written query as `read_role`. Raises QueryError if there is no result."""
+def run_generated_sql(
+    login: ReadLogin, read_role: str, generated_sql: str, max_chars: int = MAX_SQL_CHARS
+) -> QueryResult:
+    """Run one query as `read_role`. Raises QueryError if there is no result. `max_chars` is only
+    for SQL that no model wrote: see MAX_READING_CHARS."""
     if read_role in _NEVER_READ_ROLES:
         raise WrongRoleError(f"{read_role} is not a read role")
-    statement = _clean_statement(generated_sql)
+    statement = _clean_statement(generated_sql, max_chars)
     conn = login.connect()
     timer = _CancelTimer(conn)
     try:
@@ -181,15 +187,15 @@ def run_generated_sql(login: ReadLogin, read_role: str, generated_sql: str) -> Q
     raise translated from None
 
 
-def _clean_statement(generated_sql: str) -> bytes:
+def _clean_statement(generated_sql: str, max_chars: int) -> bytes:
     """The bytes to wrap, or a rejection for text that must not reach libpq."""
     # libpq takes the query as a C string, so it stops at a NUL byte. The statement that reached
     # the server would be missing everything after it, including our closing parenthesis and
     # limit. Rejected here because nothing later would see it.
     if "\x00" in generated_sql:
         raise QueryRejected("the query contains a NUL character", blocked="query")
-    if len(generated_sql) > MAX_SQL_CHARS:
-        raise QueryRejected(f"the query is longer than {MAX_SQL_CHARS} characters", blocked="limit")
+    if len(generated_sql) > max_chars:
+        raise QueryRejected(f"the query is longer than {max_chars} characters", blocked="limit")
     # XPath that is grammar and not a function, so there is no grant to take away.
     # Like the XPath functions, it can ignore a cancel and hold one of the role's two connections.
     # A keyword can't be escaped or split, so looking for the letters finds every use. It also
