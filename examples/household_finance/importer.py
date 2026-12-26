@@ -9,6 +9,7 @@ The steps, all in one transaction, so a bad file changes nothing:
 3. Hide a pending row once its posted version arrives (it is kept, with `superseded_by` set).
    If the amount changed, that takes a file that covers the pending date and no longer lists it.
 4. Pair transfers between accounts one to one. Anything ambiguous stays unpaired and is listed.
+   Then mark the deposits only a person can name: pay, or a payment to a card (ADR 0049).
 5. Record an `import_batch` row and `write_log` entries. A person running an import counts as
    their own approval (design section 2), so no proposal is needed.
 
@@ -24,7 +25,6 @@ import io
 import json
 import re
 import sys
-import unicodedata
 import uuid
 from collections import Counter
 from collections.abc import Mapping, Sequence
@@ -47,6 +47,8 @@ from household_finance.generator.profiles import (
     ImportProfile,
     format_cents,
 )
+from household_finance.money_in import mark
+from household_finance.stores import normalize, strip_controls
 from redoubt.ask import WEEK1_MEMBERSHIP, WEEK1_SESSION, trace_dir
 from redoubt.db.command import command_connection
 from redoubt.db.errors import LOST_WHILE_SAVING, database_errors_traced, describe, is_lost
@@ -166,6 +168,7 @@ class ImportSummary:
     amounts_changed: list[str] = field(default_factory=lambda: [])
     # Pending rows the bank no longer lists, with nothing posted in their place. Still counted.
     dropped_pending: list[str] = field(default_factory=lambda: [])
+    to_ask: int = 0  # deposits that only a person can name, and that no total counts until then
     ambiguous_transfers: list[str] = field(default_factory=lambda: [])
     notes: list[str] = field(default_factory=lambda: [])
 
@@ -190,20 +193,6 @@ def parse_cents(text: str, *, line: int, allow_negative: bool) -> int:
     if cents >= MAX_CENTS:  # ask.transactions shows amounts as numeric(12,2)
         raise ImportFileError(f"line {line}: {text.strip()!r} is too large")
     return -cents if match["minus"] else cents
-
-
-def strip_controls(text: str) -> str:
-    """Remove control and format characters (Unicode category C), keeping everything else.
-
-    Category C covers terminal escapes, zero-width and bidirectional marks, and the rest of the
-    invisible characters an attack row could hide behind.
-    """
-    return "".join(" " if unicodedata.category(ch).startswith("C") else ch for ch in text)
-
-
-def normalize(text: str) -> str:
-    """The description the views show: controls removed, NFKC, whitespace collapsed."""
-    return " ".join(unicodedata.normalize("NFKC", strip_controls(text)).split())
 
 
 def dedupe_keys(rows: Sequence[ParsedRow]) -> list[ParsedRow]:
@@ -588,6 +577,12 @@ def import_rows(
             ]
             pairs, ambiguous = match_transfers(still_shown)
             changes += _pair(conn, pairs)
+            # After pairing: what has its other side here needs no question.
+            marked = mark(conn)
+            changes += marked
+            summary.to_ask = sum(1 for _, column, _ in marked if column == "money_in") - sum(
+                1 for _, column, _ in marked if column == "money_in_answer"
+            )
             summary.transfers_paired = len(pairs)
             summary.ambiguous_transfers = [_line(row) for row in ambiguous]
             for row_id, column, value in changes:
@@ -625,6 +620,7 @@ def import_rows(
                         "rows_superseded": summary.rows_superseded,
                         "transfers_paired": summary.transfers_paired,
                         "transfers_ambiguous": len(summary.ambiguous_transfers),
+                        "to_ask": summary.to_ask,
                     }
                 ),
             ),
@@ -961,6 +957,8 @@ def print_summary(summary: ImportSummary, notes: list[str], out: TextIO) -> None
         for line in summary.dropped_pending:
             write(f"  {normalize(line)}\n")
     write(f"{summary.transfers_paired} transfers paired\n")
+    if summary.to_ask:
+        write(f"{summary.to_ask} deposits need an answer from you; `redoubt web` asks on Home\n")
     if summary.ambiguous_transfers:
         write("Left unpaired: more than one pairing fits, or one side was paired earlier:\n")
         for line in summary.ambiguous_transfers:

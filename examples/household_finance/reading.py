@@ -162,8 +162,8 @@ COMMON_WORDS = frozenset(
 
 @dataclass(frozen=True)
 class SetAside:
-    """One row a person left out of every total. Read with the names, so that an answer can say
-    which of them it would have counted."""
+    """One row that no total counts: a person left it out, or hasn't said yet what it is. Read with
+    the names, so that an answer can say which of them it would have counted."""
 
     month: str
     description: str
@@ -171,6 +171,7 @@ class SetAside:
     account: str
     status: str
     amount: Decimal  # as the bank has it: money out is negative
+    waiting: bool = False  # money in that waits for a person's answer (ADR 0049)
 
 
 @dataclass(frozen=True)
@@ -1274,17 +1275,16 @@ def _store_names(stores: list[str], empty: str, vocab: Vocabulary) -> str:
 
 
 def set_aside(reading: FinanceReading, vocab: Vocabulary) -> list[SetAside]:
-    """The rows a person left out that this reading would have counted: the conditions of
-    `_counted`, on the few rows there are."""
-    if reading.measure == "income":
-        return []
+    """The rows no total counts that this reading would have counted: the conditions of `_counted`,
+    on the few rows there are. A deposit that waits for an answer may be income."""
     stores = {written: store for store, group in vocab.merchants.items() for written in group}
     never = {"Income", *(vocab.left_out or ())} - set(reading.categories)
 
     def counts(row: SetAside) -> bool:
         store = stores.get(row.description, "")
         return (
-            row.category not in never
+            (row.waiting or reading.measure != "income")
+            and row.category not in never
             and (not reading.categories or row.category in reading.categories)
             and (not reading.merchants or store in reading.merchants)
             and (not reading.accounts or row.account in reading.accounts)
@@ -1301,10 +1301,18 @@ def set_aside(reading: FinanceReading, vocab: Vocabulary) -> list[SetAside]:
 
 def set_aside_text(rows: Sequence[SetAside]) -> str:
     """Such as `2 purchases you left out, $1,200.00 in all`. Empty if there are none."""
-    if not rows:
-        return ""
-    many = f"{len(rows)} purchase{'' if len(rows) == 1 else 's'} you left out"
-    return f"{many}, ${abs(sum((row.amount for row in rows), Decimal(0))):,.2f} in all"
+    out = [row.amount for row in rows if not row.waiting]
+    waiting = [row.amount for row in rows if row.waiting]
+    said = [
+        f"{len(amounts)} {word}{'' if len(amounts) == 1 else 's'} {why},"
+        f" ${abs(sum(amounts, Decimal(0))):,.2f} in all"
+        for amounts, word, why in (
+            (out, "purchase", "you left out"),
+            (waiting, "deposit", "you haven't named yet"),
+        )
+        if amounts
+    ]
+    return " and ".join(said)
 
 
 def _measure_text(reading: FinanceReading, vocab: Vocabulary) -> str:

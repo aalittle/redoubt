@@ -11,6 +11,7 @@ from household_finance.flags import EXPECTED, MONTHLY, TWICE
 from household_finance.generator.household import DEFAULT_SEED, build_clean
 from household_finance.home import BY_DAY, BY_MONTH, THIS_MONTH, UNFILED, HomeScreen, marks
 from household_finance.left_out import LEFT_OUT
+from household_finance.money_question import MONEY_IN
 from household_finance.reading import FinanceReader, SetAside, Vocabulary
 from household_finance.spend import build_pack
 
@@ -56,7 +57,13 @@ NONE_LEFT = rows()  # no purchase is without a category
 NO_DAYS = rows()  # the days are not what most of these are about
 
 
-NO_FLAGS = {TWICE: rows(), MONTHLY: rows(), EXPECTED: rows(), LEFT_OUT: rows(("0", "0"))}
+NO_FLAGS = {
+    TWICE: rows(),
+    MONTHLY: rows(),
+    EXPECTED: rows(),
+    LEFT_OUT: rows(("0", "0")),
+    MONEY_IN: rows(),
+}
 
 
 def drawn(

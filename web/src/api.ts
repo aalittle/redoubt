@@ -81,6 +81,15 @@ export type Block =
       note: string;
     }
   | {
+      type: "asking";
+      label: string;
+      detail: string[];
+      question: string;
+      form: string;
+      answers: { label: string; values: Record<string, string> }[];
+      note: string;
+    }
+  | {
       type: "differences";
       label: string;
       items: { label: string; size: number; value: string; question: string; details: string[] }[];

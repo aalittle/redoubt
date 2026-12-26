@@ -315,6 +315,8 @@ create table txn (
   dedupe_key      text not null,               -- includes an occurrence index, see below
   superseded_by   uuid references txn(id),     -- a pending row replaced by its posted version
   in_totals       boolean not null default true,   -- false: this one is left out of totals (ADR 0034)
+  money_in        text check (money_in in ('pay','card_payment')),            -- what to ask (ADR 0049)
+  money_in_answer text check (money_in_answer in ('yes','refund','unsure')),  -- null: not answered
   unique (account_id, dedupe_key)
 );
 
@@ -393,13 +395,16 @@ create view ask.transactions as
          case when t.transfer_pair_id is not null or c.name is not distinct from 'Income'
                 or c.in_totals is false                  -- a category left out of totals (ADR 0016)
                 or not t.in_totals                       -- or this one purchase (ADR 0034)
-                or (a.kind = 'savings' and t.amount_cents > 0) then 0   -- interest is not a refund
+                or (a.kind = 'savings' and t.amount_cents > 0)  -- interest is not a refund
+                or (t.category_id is null and t.money_in is not null     -- nobody has said that it
+                    and t.money_in_answer is distinct from 'refund') then 0      -- is a refund
               else (-t.amount_cents / 100.0)::numeric(12,2) end as spend,  -- purchases +, refunds -
          case when t.category_id is null then     -- what waits for a person; never the category (#143)
            (select case when count(distinct s.category_id) = 1 then min(sc.name) end
               from category_suggestion s join category sc on sc.id = s.category_id
              where s.txn_id = t.id and s.status = 'pending') end as suggested_category,
-         not t.in_totals as left_out
+         not t.in_totals as left_out,
+         money_in, money_in_answer               -- while there is no category and no pair (ADR 0049)
   from txn t
   join account a on a.id = t.account_id
   left join category c on c.id = t.category_id
@@ -967,6 +972,8 @@ The harness listens on localhost, but any website you visit runs code in the sam
 A screen can offer a **closer look** at one thing from a list. It draws a `Choice` block, and `?pick=` on either address opens the screen that the pack's `picked` returns for that option, with questions, rows and a trace of its own. Nothing is asked about an option until someone presses the button. `pick` comes from the browser, so the pack only compares it with the options it knows, and anything else is a 404. The page draws the closer look inside the screen it belongs to, moves the keyboard to it, and asks again when the figures around it change. A `Differences` block lists what made one amount differ from another, all in one direction. Each part has its own rows and says what it was made of.
 
 **Home** (`examples/household_finance/home.py`, `web/src/Figures.tsx`) is the finance pack's first screen, and opens the page. It asks for spending in each of the last 14 months, the same by day, and this month's spending by category. The month that isn't over is never compared with one that is, only with where past months were on the same day. A usual month is the average of up to 12 full months. The first month there is doesn't count, because an import may begin part way through it, and with fewer than three there is no usual month. `Travel`, where a household has it, is left out of the monthly figures and named each time. The page draws the blocks and knows nothing about them. A category's line is a range while something could still join it. The low end is what is filed. The high end adds every purchase with no category that is suggested for it, or that has no suggestion. A purchase suggested for another category doesn't count. This says what is possible and not what is likely: there are no probabilities, and an unfiled refund could still take a line below its low end, which the page says. The question behind it is written in `home.py` and not read from words, because nobody asks it that way. The chart of the month so far is a `Buildup` block: this month's running total, the average of the past months, the lowest and highest of them, and where the month could finish (`pace.py`, [ADR 0032](adr/0032-where-a-month-could-finish.md)). Its question adds up the rows behind the monthly figures by date, so the line ends at the month's own figure. A year of days is more rows than the reader's runner gives, so Home runs its questions with the one for rows. The slider only looks back at days already on the page. Charges worth a second look come first, in a `Notices` block (`flags.py`, `unusual.py`, [ADR 0033](adr/0033-two-checks-for-odd-charges.md)): an amount charged twice within 3 days at one store, and a steady monthly charge that went up. **This is expected** sends the pack's `expect_charge` form, which makes a proposal, and the Agent screen lists what was approved so that it can be taken back. A row behind a number can offer one change (`Question.action`): here it leaves that purchase out of every total ([ADR 0034](adr/0034-leave-one-purchase-out.md)). Each total then says how many it is without, and a tile leads to all of them and the way back. Under the figures are the three stores worth settling first: the ones with the most money, in or out, waiting for a category. The pack sets that order (`QueueView.first`) and how many to show (`QueueLink.show`). A decision there is the one Review makes (`web/src/GroupRow.tsx`): the same requests, approval, write log and trace. The figures are then asked again.
+
+**What money in is** (`examples/household_finance/money_in.py`, `money_question.py`, [ADR 0049](adr/0049-ask-what-money-in-is.md)). A deposit can be pay, a payment to a card, or a refund, and only the person knows. After pairing, an import marks the ones to ask about in `txn.money_in`. `ask.transactions.spend` is 0 for them until they are answered, so no total can go negative because of pay. Home draws one `Asking` block in place of the total for each name nobody has answered yet. An `Asking` block is a question with every answer it can have. The page has the pack's form propose the answer and approves it in the same press. "I'm not sure" brings the total back, without that money, and keeps the question under the figures. `set_aside_text` says in every answer how many such deposits it did not count.
 
 **Since you last looked** ([ADR 0035](adr/0035-since-you-last-looked.md)) is above Home's figures. `POST /api/visit` notes that the member is looking (`src/redoubt/visits.py`) and returns what the pack's `News` says has happened since they last did (`examples/household_finance/news.py`, from the import batches and the write log). Looking again within 30 minutes is the same visit. If it fails, the figures still show.
 

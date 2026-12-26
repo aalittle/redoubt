@@ -30,12 +30,14 @@ from household_finance.kinds import (
     SUGGESTED,
     MatchKind,
     category_ids,
+    changes_of,
     describe_add_rule,
     shop_names,
     shop_of,
     why_not_left_out,
 )
 from household_finance.model_categories import ask_a_few
+from household_finance.money_in import QUESTIONS, SAY_MONEY_IN, SayMoneyIn, open_money
 from household_finance.new_categories import renamed, waiting
 from household_finance.news import FinanceNews
 from household_finance.payment_kinds import NO_KIND, PAYMENT_KINDS, SET_KIND, draft_kind
@@ -452,6 +454,30 @@ class PurchaseTotalsForm:
         return Draft("set_purchase_totals", {"txn": str(txn), "in_totals": count}, 1)
 
 
+class MoneyInForm:
+    """Filled in by one of the answers under a question on Home, so there is nothing to type. The
+    page sends what the question showed, and an answer to figures that have changed is refused."""
+
+    name = "money_in"
+    title = "Say what some money in is"
+
+    def fields(self, conn: Connection) -> Sequence[FormField]:
+        return []
+
+    def draft(self, conn: Connection, values: Mapping[str, str]) -> Draft:
+        kind, answer = values.get("kind", ""), values.get("answer", "")
+        if kind not in QUESTIONS or answer not in ("yes", "refund", "unsure"):
+            raise SurfaceError("that is not one of the answers; look at the page again")
+        found = open_money(conn, values.get("store", ""), kind)
+        shown = (values.get("count"), values.get("cents"))
+        if not found.transactions or shown != (str(len(found.transactions)), str(found.cents)):
+            raise SurfaceError("this has changed since the page was shown; look at it again")
+        payload = SayMoneyIn.model_validate(
+            {"kind": kind, "answer": answer, "transactions": found.transactions}
+        )
+        return Draft(SAY_MONEY_IN, payload.model_dump(mode="json"), changes_of(conn, payload))
+
+
 class CsvImporter:
     title = "Import a bank CSV"
 
@@ -500,6 +526,11 @@ class CsvImporter:
             f" {summary.duplicates} already imported",
             f"{summary.rows_superseded} pending rows replaced by their posted version",
             f"{summary.transfers_paired} transfers paired",
+            *(
+                [f"{summary.to_ask} deposits need an answer from you. Home asks about them"]
+                if summary.to_ask
+                else []
+            ),
             *(f"Left unpaired: {line}" for line in summary.ambiguous_transfers),
             *(f"Replaced at another amount: {line}" for line in summary.amounts_changed),
             *(f"Still pending, but not in this file: {line}" for line in summary.dropped_pending),
@@ -522,6 +553,7 @@ SURFACE = PackSurface(
         PaymentKindForm(),
         ExpectedForm(),
         PurchaseTotalsForm(),
+        MoneyInForm(),
     ),
     importer=CsvImporter(),
     record=FinanceRecord(),

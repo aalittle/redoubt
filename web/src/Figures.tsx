@@ -4,6 +4,7 @@ import {
   post,
   postQuietly,
   type Block,
+  type Outcome,
   type Pack,
   type Queue,
   type ScreenQuestion,
@@ -33,6 +34,7 @@ type Around = {
   asked: ReadonlySet<string>; // changes that now wait in Review
   onAsked: (key: string) => void;
   onChanged: () => void;
+  onAnswered: () => void; // something the page asked, so what is drawn next is all different
   onReview: () => void;
   onSteps: (open: Target) => void;
 };
@@ -92,8 +94,21 @@ export function Figures({
     if (first) void visit();
   }, [load, visit, first, looks, changes]);
 
+  // The button that was pressed is gone by then, so the keyboard goes to what took its place.
+  const top = useRef<HTMLDivElement>(null);
+  const answered = useRef(false);
+  useEffect(() => {
+    if (!answered.current) return;
+    answered.current = false;
+    top.current?.focus();
+  }, [shown]);
+  const onAnswered = () => {
+    answered.current = true;
+    onChanged();
+  };
+
   const view = shown?.view ?? null;
-  const around = { name, pack, owner, asked, onAsked, onChanged, onReview, onSteps };
+  const around = { name, pack, owner, asked, onAsked, onChanged, onAnswered, onReview, onSteps };
   return (
     <div className="figures">
       <Message note={note} />
@@ -101,7 +116,9 @@ export function Figures({
       {shown?.error && <NoFigures error={shown.error} />}
       {shown && view && (
         <>
-          <Heading about="figures">{view.headline}</Heading>
+          <div ref={top} tabIndex={-1}>
+            <Heading about="figures">{view.headline}</Heading>
+          </div>
           <p className="lead">{view.summary}</p>
           {news && <Changed news={news} />}
           <Blocks shown={shown} view={view} pick={null} around={around} />
@@ -131,7 +148,7 @@ function Blocks({
   pick: string | null;
   around: Around;
 }) {
-  const { pack, owner, asked, onAsked, onChanged, onReview, onSteps } = around;
+  const { pack, owner, asked, onAsked, onChanged, onAnswered, onReview, onSteps } = around;
   const [open, setOpen] = useState<string | null>(null); // the question whose rows are shown
   const pressed = useRef<HTMLElement | null>(null); // where the keyboard goes when the rows close
   const Title = pick === null ? "h3" : "h5";
@@ -191,6 +208,14 @@ function Blocks({
             onAsked={onAsked}
             onPress={press}
             onReview={onReview}
+          />
+        ) : block.type === "asking" ? (
+          <OneQuestion
+            key={block.question}
+            block={block}
+            owner={owner}
+            onPress={press}
+            onAnswered={onAnswered}
           />
         ) : block.type === "differences" ? (
           <Apart key={index} block={block} title={Title} onPress={press} />
@@ -746,6 +771,48 @@ function Looks({
       </ul>
       <p className="quiet">{block.note}</p>
       {!owner && <p className="quiet">Only an owner can settle these.</p>}
+    </section>
+  );
+}
+
+/** Something only the person knows. The answers say all that they do, so pressing one approves it. */
+function OneQuestion({
+  block,
+  owner,
+  onPress,
+  onAnswered,
+}: {
+  block: Of<"asking">;
+  owner: boolean;
+  onPress: (id: string) => void;
+  onAnswered: () => void;
+}) {
+  const { busy, note, act } = useAction();
+  const answer = (values: Record<string, string>) =>
+    void act(async () => {
+      const { proposal } = await post<{ proposal: string }>(`/api/forms/${block.form}`, { values });
+      await post<Outcome>(`/api/proposals/${proposal}/approve`); // a refusal throws, with its reason
+      onAnswered();
+    });
+  return (
+    <section>
+      <Heading about="asking">{block.label}</Heading>
+      <Message note={note} />
+      {block.detail.map((line) => (
+        <p key={line}>{line}</p>
+      ))}
+      <div className="row">
+        {block.answers.map((one) => (
+          <button key={one.label} disabled={busy || !owner} onClick={() => answer(one.values)}>
+            {one.label}
+          </button>
+        ))}
+        <button className="small" onClick={() => onPress(block.question)}>
+          See the rows
+        </button>
+      </div>
+      <p className="quiet">{block.note}</p>
+      {!owner && <p className="quiet">Only an owner can answer.</p>}
     </section>
   );
 }

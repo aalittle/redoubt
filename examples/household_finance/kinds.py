@@ -17,6 +17,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validat
 
 from household_finance.generator.profiles import format_cents
 from household_finance.importer import normalize
+from household_finance.money_in import CARD_PAYMENT, SAY_MONEY_IN, SayMoneyIn
 from household_finance.payment_kinds import (
     SET_KIND,
     SetPaymentKind,
@@ -597,6 +598,64 @@ def apply_set_category(
     return changes
 
 
+def filed_under(kind: str) -> str:
+    """The category for a yes. Both are in no spending total."""
+    return CARD_PAYMENTS if kind == CARD_PAYMENT else INCOME
+
+
+def changes_of(conn: Connection, payload: SayMoneyIn) -> int:
+    """How many rows an approval changes: the money, and the category if a yes has to ready it."""
+    name = filed_under(payload.kind)
+    row = conn.execute("select in_totals from category where name = %s", (name,)).fetchone()
+    readied = payload.answer == "yes" and (row is None or (name != INCOME and bool(row[0])))
+    return len(payload.transactions) + readied
+
+
+def _ready_for(conn: Connection, name: str) -> list[Change]:
+    """The category, made if there is none. Card payments must be left out of totals, or a yes would
+    lower spending by all of them."""
+    row = conn.execute(
+        "select id, in_totals from category where name = %s for update", (name,)
+    ).fetchone()
+    if row is None:
+        made = conn.execute(
+            "insert into category (name, in_totals) values (%s, %s) returning id",
+            (name, name == INCOME),
+        ).fetchone()
+        assert made is not None
+        return [Change("category", str(made[0]), None, {"name": name})]
+    if name == INCOME or not row[1]:
+        return []
+    conn.execute("update category set in_totals = false where id = %s", (row[0],))
+    return [Change("category", str(row[0]), {"in_totals": True}, {"in_totals": False})]
+
+
+def apply_say_money_in(
+    conn: Connection, context: ApplyContext, payload: SayMoneyIn
+) -> Sequence[Change]:
+    changes: list[Change] = []
+    for txn in sorted(payload.transactions):
+        row = conn.execute(
+            "select money_in, money_in_answer, category_id is null and superseded_by is null"
+            " and transfer_pair_id is null from txn where id = %s for no key update",
+            (txn,),
+        ).fetchone()
+        if row is None or not row[2] or row[0] != payload.kind or row[1] in ("yes", "refund"):
+            raise ApplyError("some of this money has been settled since; look at the page again")
+        conn.execute("update txn set money_in_answer = %s where id = %s", (payload.answer, txn))
+        if payload.answer != "yes":  # a yes is told by the category below
+            before, after = {"money_in_answer": row[1]}, {"money_in_answer": payload.answer}
+            changes.append(Change("txn", str(txn), before, after))
+    if payload.answer != "yes":
+        return changes
+    name = filed_under(payload.kind)
+    items = [Assignment(txn=txn, category=name, was=None) for txn in payload.transactions]
+    return [
+        *_ready_for(conn, name),
+        *apply_set_category(conn, context, SetCategory(items=items)),
+    ]
+
+
 # --- describing, for the approval card ---
 
 
@@ -790,6 +849,32 @@ def describe_set_category(conn: Connection, payload: SetCategory) -> list[tuple[
     ]
 
 
+def describe_say_money_in(conn: Connection, payload: SayMoneyIn) -> list[tuple[str, str]]:
+    rows = conn.execute(
+        "select norm_description, count(*), sum(amount_cents) from txn where id = any(%s)"
+        " group by 1 order by 1",
+        (payload.transactions,),
+    ).fetchall()
+    total = sum(int(row[2]) for row in rows)
+    name = filed_under(payload.kind)
+    effect = {
+        "yes": f"filed under {name}, which is in no spending total",
+        "refund": f"counts as money back, so spending goes down by {format_cents(total)}",
+        "unsure": "stays open, and in no total",
+    }[payload.answer]
+    lines = [(f"{row[1]} x, {format_cents(int(row[2]))}", str(row[0])) for row in rows]
+    lines.append(("Effect", effect))
+    if payload.answer == "yes" and name == CARD_PAYMENTS:
+        found = conn.execute("select in_totals from category where name = %s", (name,)).fetchone()
+        if found is None:
+            lines.append(("New category", f"{name}, left out of every total"))
+        elif found[0]:
+            lines.append(("Also", f"everything under {name} leaves every total"))
+    elif payload.answer == "yes" and name not in category_ids(conn):
+        lines.append(("New category", name))
+    return lines
+
+
 MEMORY_TYPES = (
     MemoryType("preference", shareable=True, retention_days=365),  # "Show amounts without cents."
     MemoryType("alias", shareable=True),  # "'Trader J' means Trader Joe's."
@@ -851,6 +936,9 @@ KINDS: dict[str, ProposalKind[Any]] = {
             "household",
             apply_set_payment_kind,
             describe_set_payment_kind,
+        ),
+        ProposalKind(
+            SAY_MONEY_IN, SayMoneyIn, "household", apply_say_money_in, describe_say_money_in
         ),
         _SET_CATEGORY,
         together(FILE_WITH_RULE, (_SET_CATEGORY, _ADD_RULE)),

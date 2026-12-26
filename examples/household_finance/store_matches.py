@@ -15,8 +15,7 @@ from psycopg.rows import TupleRow
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from household_finance.generator.profiles import format_cents
-from household_finance.importer import normalize
-from household_finance.stores import Same, Stores, group_stores, store_name
+from household_finance.stores import Same, Stores, group_stores, normalize, store_name
 from redoubt.approvals import ApplyContext, ApplyError, Change
 
 Connection = psycopg.Connection[TupleRow]

@@ -67,3 +67,4 @@ Start with the PRD, then the architecture, then the technical design.
 | [0045](adr/0045-regular-payments-by-rules.md) | Regular payments are found by rules on dates and amounts (proposed) |
 | [0046](adr/0046-the-model-says-what-a-payment-is-for.md) | The model says what a regular payment is for, and code finds the overlap (proposed) |
 | [0047](adr/0047-one-signature-for-what-was-read.md) | One signature covers what the person settled, and never an unchecked guess (proposed) |
+| [0049](adr/0049-ask-what-money-in-is.md) | Ask what money in is, and count none of it before the answer (proposed) |
