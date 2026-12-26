@@ -30,9 +30,11 @@ OTHERWISE = re.compile(  # words that make it another question than one sum minu
     r"|transactions|charges|each|every|per|biggest|largest|smallest|highest|lowest|which months?"
     r"|what months?|months did|a (?:month|week|day|year))\b"
 )
-SHARE = re.compile(r"\b(?:percent|percentage|proportion|portion|fraction)\b|\bshare of\b|%")
+SHARE = re.compile(
+    r"\b(?:percent|percentage|proportion|portion|fraction)\b|\b(?:share|slice) of\b|%"
+)
 WHOLE = re.compile(
-    r"(?:\b(?:percent|percentage|proportion|portion|fraction|share|makes? up)|%)"
+    r"(?:\b(?:percent|percentage|proportion|portion|fraction|share|slice|makes? up)|%)"
     r"\s+(?:out )?of\s+(.*?)"
     r"(?:\b(?:was|were|is|are|went|goes|go|came|comes|did|do|does|have|has)\b|[?.;]|$)"
 )
@@ -48,7 +50,8 @@ EARNED = re.compile(
 INCOME = re.compile(r"\b(?:income|earnings|paycheques?|paychecks?|salary|pay|take-home|wages)\b")
 SPENT = re.compile(r"\b(?:spen[dt]|spending|expenses|costs?)\b")
 LEFT_OVER = re.compile(
-    r"\b(?:left ?over|net (?:income|savings)|(?:did|have|do) (?:i|we) (?:save|saved|keep|kept)"
+    r"\b(?:left ?over|left of (?:my|our|the) (?:pay|income|salary|paycheques?|paychecks?|earnings)"
+    r"|net (?:income|savings)|(?:did|have|do) (?:i|we) (?:save|saved|keep|kept)"
     r"|(?:was|were|is|have|had|did i have|did we have) (?:there )?(?:\w+ )?left"
     r"(?= (?:over|after|at the end|in|from|last|this|for)\b|\s*[?.]|\s*$)"
     r"|come out ahead|break even)\b"
@@ -65,8 +68,8 @@ YEAR_AGO = re.compile(
 KNOWN = frozenset(
     """
     percent percentage proportion portion fraction
-    out expensive everything bring brought pay wages difference
-    compare compared comparing vs versus than
+    money whats hows weve ive extra slice out expensive everything bring brought pay wages
+    difference compare compared comparing vs versus than
     bigger smaller higher lower cheaper income earn earned earnings paycheque paycheques paycheck
     paychecks salary take-home expenses spend spent spending household ahead save saved keep kept
     net savings leftover get up down increase increased decrease decreased rise rose drop

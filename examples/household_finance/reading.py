@@ -20,6 +20,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal, InvalidOperation
+from difflib import get_close_matches
 from typing import Literal, get_args
 
 from household_finance.days import (
@@ -293,6 +294,12 @@ UNREAD_PERIODS = re.compile(
 )
 
 
+THE_MONTH_MAY = re.compile(
+    r"\b(?:in|for|during|of|this|last|since|through|until|to|from|and|than) may\b"
+)
+LONG_MONTHS = [name for name in MONTHS if len(name) > 4]
+
+
 def _months_between(start: tuple[int, int], end: tuple[int, int]) -> list[str]:
     y, m = start
     out: list[str] = []
@@ -325,6 +332,10 @@ def _year_of(month: int, text: str, today: date) -> int:
 def read_period(question: str, today: date) -> tuple[list[str] | None, str, str | None]:
     """(months, the words that named them, a reason the period could not be read)."""
     q = question.lower()
+    # "Janurary to June" must not become June.
+    for word in re.findall(r"[a-z]{5,}", q):
+        if word not in MONTHS and get_close_matches(word, LONG_MONTHS, 1, 0.85):
+            return None, "", f"could not read '{word}' as a month"
     last_full = _back(today, 1)
     year_match = re.search(r"\b(20\d\d)\b", q)
 
@@ -400,7 +411,7 @@ def read_period(question: str, today: date) -> tuple[list[str] | None, str, str 
     mentions = [
         (MONTHS[w], y)
         for w, y in re.findall(rf"\b({MONTH_WORD})(?:\s+(20\d\d))?\b", q)
-        if w != "may" or y or re.search(r"\bin may\b", q)
+        if w != "may" or y or THE_MONTH_MAY.search(q)
     ]
     if len({month for month, _ in mentions}) > 1:
         found = sorted(
@@ -413,7 +424,7 @@ def read_period(question: str, today: date) -> tuple[list[str] | None, str, str 
     if m := re.search(rf"\b(?:this past |last |in )?({MONTH_WORD})(?:\s+(20\d\d))?\b", q):
         # 'may' is also a verb: only read it as a month next to 'in' or a year.
         word = m.group(1)
-        if word != "may" or m.group(2) or re.search(r"\bin may\b", q):
+        if word != "may" or m.group(2) or THE_MONTH_MAY.search(q):
             month = MONTHS[word]
             year = int(m.group(2)) if m.group(2) else _year_of(month, q, today)
             return [f"{year:04d}-{month:02d}"], m.group(0), None
@@ -798,12 +809,12 @@ BETWEEN_AMOUNTS = re.compile(
 # over $49.99.
 AMOUNTS: tuple[tuple[re.Pattern[str], str, Decimal], ...] = (
     (
-        re.compile(rf"\$\s*{_NUMBER} (?:or|and) (?:more|up|over|above|higher)\b"),
+        re.compile(rf"\$\s*{_NUMBER} (?:or|and) (?:more|up|over|above|higher)\b(?!\s*\$)"),
         "min_amount",
         Decimal("-0.01"),
     ),
     (
-        re.compile(rf"\$\s*{_NUMBER} (?:or|and) (?:less|under|below|lower)\b"),
+        re.compile(rf"\$\s*{_NUMBER} (?:or|and) (?:less|under|below|lower)\b(?!\s*\$)"),
         "max_amount",
         Decimal("0.01"),
     ),
@@ -864,7 +875,9 @@ INCOME_WORDS = re.compile(
 # Words that mean the reading can't express the question. Cleared only by a correction: then the
 # person has seen the reading and said it is what they meant.
 BLOCKERS = re.compile(
-    r"\b(transfers?|transferred|move|moved|difference|day of the week|weekday|weekdays|"
+    r"\b(next (?:month|year|week|quarter)|should|when (?:did|was|were|do|is)|"
+    r"which items|what items|"
+    r"transfers?|transferred|move|moved|difference|day of the week|weekday|weekdays|"
     r"no category|uncategori[sz]ed|percent|percentage|net savings|net income|saved|"
     r"compared?|vs|versus|or more|each time|every time|most often|weekends?|left my|came in|"
     r"went out|how many months|which months|what months|months did|day of week|"
@@ -886,6 +899,8 @@ ALL_SPENDING = re.compile(
     r"everything|all of it|all in|transactions|charges|single purchase)\b"
 )
 
+# Any amount after "than" was read before this.
+TWO_THINGS = re.compile(r"(?<!other )(?<!rather )(?<!less )(?<!more )\bthan\b")
 # Words that settle the kind of answer. Checked in order; first match wins. From the spike.
 KIND_RULES: list[tuple[str, str]] = [
     (
@@ -908,7 +923,7 @@ KIND_RULES: list[tuple[str, str]] = [
         r"\bmonthly average\b|\baverage monthly\b",
         "average_period",
     ),
-    (r"\baverage\b|\btypical\b|\busual\b", "average_item"),
+    (r"\baverage\b|\bavg\b|\btypical\b|\busual\b", "average_item"),
     (
         r"\b(?:for )?each (?:month|quarter)\b|\bby (?:month|quarter)\b|\bmonth by month\b|"
         r"\bper (?:month|quarter)\b|\bmonthly totals\b",
@@ -938,6 +953,8 @@ KIND_RULES: list[tuple[str, str]] = [
 
 
 def kind_from_words(q: str) -> str | None:
+    if TWO_THINGS.search(q):
+        return "compare"
     for pattern, kind in KIND_RULES:
         if re.search(pattern, q):
             return kind

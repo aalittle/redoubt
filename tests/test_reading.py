@@ -122,8 +122,8 @@ def test_including_pending_is_both_and_still_pending_is_pending() -> None:
     assert shown(read("How many Starbucks charges are still pending?"))["status"] == "pending only"
 
 
-def test_a_comparison_is_declined_with_the_reading_still_shown() -> None:
-    reading = read("Did I spend more on dining than on groceries in October?")
+def test_a_comparison_it_cant_read_is_declined_with_the_reading_still_shown() -> None:
+    reading = read("Did I spend more on dining than on groceries on average in October?")
     assert reading.sql is None
     assert any("comparison" in why for why in reading.missing)
     assert shown(reading)["categories"] == "Dining, Groceries"
@@ -273,7 +273,7 @@ def test_the_reading_prints_before_the_answer_and_its_sql_is_what_ran(tmp_path: 
 
 def test_a_decline_runs_no_sql_exits_2_and_is_traced(tmp_path: Path) -> None:
     run = FakeRun()
-    code, out, _, path = ask("Did I spend more on dining than groceries?", tmp_path, run)
+    code, out, _, path = ask("Did I spend more on dining than usual?", tmp_path, run)
     assert code == 2
     assert run.sqls == []
     assert "Not answered. The reading is not complete:" in out
@@ -772,7 +772,7 @@ def test_names_in_ordinary_wording(
     ("question", "extra", "why"),
     [
         # A name of one word never hides words the reading can't express.
-        ("What was my net income in 2026?", [], "'net income'"),
+        ("What was my net income from Visa in 2026?", [], "of all income and spending"),
         ("How much did I transfer to savings in 2026?", [], "'transfer'"),
         ("How much salary did I get in 2026?", ["Salary"], "income has no spending category"),
         ("How much on groceries over the holidays?", ["Holidays"], "'holidays'"),

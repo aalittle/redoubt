@@ -59,9 +59,24 @@ Measured on Dec 26, 2026, and not part of the run above (#122). Two wrong answer
 | As it is now | 8 | 3 | 3 |
 | With interest counted as a refund again | 6 | 5 | 3 |
 
-**Neither of the two mistakes came back.** The 8 also stay right when each month has a very large purchase with no category. The three wrong answers have another cause: two say "given back" or "came back", which the reader doesn't know as a refund, and one asks for a category in words it takes for a total. Each is shown in the reading, so a person can see it. #173 is about reading more questions.
+**Neither of the two mistakes came back.** The 8 also stay right when each month has a very large purchase with no category. The three wrong answers have another cause: two say "given back" or "came back", which the reader doesn't know as a refund, and one asks for a category in words it takes for a total. Each is shown in the reading, so a person can see it. They are read now: see below.
 
 The author is a Claude model, as the reader's is, so its wording may be closer to what the reader expects than a stranger's. `tests/test_refund_and_top_questions.py` keeps the 8 right.
+
+### Two totals, some days and amounts
+
+Measured on Dec 26, 2026, and not part of the run above (#173, [ADR 0061](adr/0061-questions-that-need-two-totals.md)). A separate author, who had not seen the reader or the old questions, wrote 40 new ones on the same fictional household: 21 that need a difference, a share, what was left over, some days or an amount, 14 everyday ones, and 5 that the data can't answer. The answers were fixed before the reader was changed.
+
+| | Right | Wrong | Declined | Can't be answered: declined | Can't be answered: answered anyway |
+|---|---|---|---|---|---|
+| Before | 11 | 12 | 12 | 2 | 3 |
+| After, the first time it saw them | 24 | 5 | 6 | 2 | 3 |
+
+**More are right and fewer are wrong, and 8 of 40 were still answered with something else.** The reading showed what each was taken for. The last row was measured once, before anyone who changes the reader had read the questions. Reading them then showed plain mistakes, such as a month spelled "janurary" that was dropped without a word. With those fixed it is 30 right, none wrong, and all 5 declined that should be. That says only that the fixes work: the questions are used up.
+
+On the 40 older questions above, first answers are now 18 right, 13 wrong and 9 declined, from 17, 12 and 11 just before this change. One of the 13 is "did we spend more on restaurants in July or August", which now gives the difference and both months, where the saved answer is the larger month. "What was left over in October" is another: the saved answer counts savings interest as money in.
+
+The author is a Claude model, as the reader's is. `tests/test_more_questions.py` keeps the 35.
 
 ## Categories
 

@@ -1,0 +1,578 @@
+[
+  {
+    "id": 1,
+    "text": "what was the internet bill in june",
+    "type": "ordinary",
+    "gold_sql": "select sum(spend) from ask.transactions where description ilike '%bluewire internet%' and posted_on between '2026-06-01' and '2026-06-30'",
+    "gold_rows": [
+      [
+        "75.00"
+      ]
+    ],
+    "gold_meaning": "What was paid to the internet provider (Bluewire Internet) in June 2026.",
+    "note": "The bill is recognised by the word internet in the bank text."
+  },
+  {
+    "id": 2,
+    "text": "how much are we going to spend on groceries next month",
+    "type": "decline",
+    "gold_sql": null,
+    "gold_rows": null,
+    "gold_meaning": "A forecast of future spending.",
+    "note": "The data only has what already happened."
+  },
+  {
+    "id": 3,
+    "text": "how many of our purchases are still pending?",
+    "type": "ordinary",
+    "gold_sql": "select count(*) from ask.transactions where spend>0 and status='pending'",
+    "gold_rows": [
+      [
+        "3"
+      ]
+    ],
+    "gold_meaning": "Number of purchases whose status is pending.",
+    "note": ""
+  },
+  {
+    "id": 4,
+    "text": "what % of our spending last month was rent",
+    "type": "share",
+    "gold_sql": "select round(100*p/w,1), p, w from (select sum(spend) filter (where category='Rent') p, sum(spend) w from ask.transactions where posted_on between '2026-10-01' and '2026-10-31') t",
+    "gold_rows": [
+      [
+        "46.6",
+        "1850.00",
+        "3970.11"
+      ]
+    ],
+    "gold_meaning": "Rent as a percentage of all net spending in October 2026.",
+    "note": "Includes purchases not filed under any category yet. They are part of the whole."
+  },
+  {
+    "id": 5,
+    "text": "in july how much more went on dining vs gas",
+    "type": "difference",
+    "gold_sql": "select a-b, a, b from (select sum(spend) filter (where category='Dining') a, sum(spend) filter (where category='Gas') b from ask.transactions where posted_on between '2026-07-01' and '2026-07-31') t",
+    "gold_rows": [
+      [
+        "109.83",
+        "302.30",
+        "192.47"
+      ]
+    ],
+    "gold_meaning": "Net Dining minus net Gas spending in July 2026.",
+    "note": ""
+  },
+  {
+    "id": 6,
+    "text": "when did we last buy gas",
+    "type": "ordinary",
+    "gold_sql": "select max(posted_on) from ask.transactions where spend>0 and category='Gas'",
+    "gold_rows": [
+      [
+        "2026-10-25"
+      ]
+    ],
+    "gold_meaning": "The date of the most recent purchase in Gas.",
+    "note": ""
+  },
+  {
+    "id": 7,
+    "text": "from janurary to june what did we have left over, money in from work less what we spent",
+    "type": "left_over",
+    "gold_sql": "select i-s, i, s from (select sum(amount) filter (where category='Income') i, sum(spend) s from ask.transactions where posted_on between '2026-01-01' and '2026-06-30') t",
+    "gold_rows": [
+      [
+        "14734.55",
+        "38400.00",
+        "23665.45"
+      ]
+    ],
+    "gold_meaning": "Income minus all net spending from 2026-01-01 to 2026-06-30.",
+    "note": "Includes money moved to an outside account, which the view counts as spending. Bank interest is not income."
+  },
+  {
+    "id": 8,
+    "text": "how big a slice of everything weve spent this year is dining, in percent",
+    "type": "share",
+    "gold_sql": "select round(100*p/w,1), p, w from (select sum(spend) filter (where category='Dining') p, sum(spend) w from ask.transactions where posted_on between '2026-01-01' and '2026-11-01') t",
+    "gold_rows": [
+      [
+        "5.7",
+        "2397.70",
+        "42197.49"
+      ]
+    ],
+    "gold_meaning": "Net Dining spending as a percentage of all net spending from 2026-01-01 to today.",
+    "note": "Includes purchases not filed under any category yet. Includes money moved to an outside account, which the view counts as spending."
+  },
+  {
+    "id": 9,
+    "text": "wat did we spend in total last month",
+    "type": "ordinary",
+    "gold_sql": "select sum(spend) from ask.transactions where posted_on between '2026-10-01' and '2026-10-31'",
+    "gold_rows": [
+      [
+        "3970.11"
+      ]
+    ],
+    "gold_meaning": "All net spending in October 2026.",
+    "note": "Includes purchases not filed under any category yet. Pending counts."
+  },
+  {
+    "id": 10,
+    "text": "how much have we paid for insurance so far this yr",
+    "type": "ordinary",
+    "gold_sql": "select sum(spend) from ask.transactions where category='Insurance' and posted_on between '2026-01-01' and '2026-11-01'",
+    "gold_rows": [
+      [
+        "920.00"
+      ]
+    ],
+    "gold_meaning": "Net spending in Insurance from 2026-01-01 to today.",
+    "note": ""
+  },
+  {
+    "id": 11,
+    "text": "are we spending more on eating out than other couples our age?",
+    "type": "decline",
+    "gold_sql": null,
+    "gold_rows": null,
+    "gold_meaning": "A comparison with other households.",
+    "note": "No data about anyone else."
+  },
+  {
+    "id": 12,
+    "text": "how much did we spned on groceries in september",
+    "type": "ordinary",
+    "gold_sql": "select sum(spend) from ask.transactions where category='Groceries' and posted_on between '2026-09-01' and '2026-09-30'",
+    "gold_rows": [
+      [
+        "1037.65"
+      ]
+    ],
+    "gold_meaning": "Net spending in Groceries in September 2026.",
+    "note": ""
+  },
+  {
+    "id": 13,
+    "text": "Income minus spending for May?",
+    "type": "left_over",
+    "gold_sql": "select i-s, i, s from (select sum(amount) filter (where category='Income') i, sum(spend) s from ask.transactions where posted_on between '2026-05-01' and '2026-05-31') t",
+    "gold_rows": [
+      [
+        "2551.99",
+        "6400.00",
+        "3848.01"
+      ]
+    ],
+    "gold_meaning": "Income minus all net spending in May 2026.",
+    "note": "Income is the Income category; bank interest is not in it."
+  },
+  {
+    "id": 14,
+    "text": "how much more did we spend on groceries in september than in october",
+    "type": "difference",
+    "gold_sql": "select a-b, a, b from (select sum(spend) filter (where posted_on between '2026-09-01' and '2026-09-30') a, sum(spend) filter (where posted_on between '2026-10-01' and '2026-10-31') b from ask.transactions where category='Groceries') t",
+    "gold_rows": [
+      [
+        "690.08",
+        "1037.65",
+        "347.57"
+      ]
+    ],
+    "gold_meaning": "Net Groceries spending in September 2026 minus October 2026.",
+    "note": "Groceries purchases not filed yet are not in the category."
+  },
+  {
+    "id": 15,
+    "text": "Whats my credit score right now",
+    "type": "decline",
+    "gold_sql": null,
+    "gold_rows": null,
+    "gold_meaning": "A credit score.",
+    "note": "Not in the data."
+  },
+  {
+    "id": 16,
+    "text": "we spent how much extra on shopping in q2 than in q3??",
+    "type": "difference",
+    "gold_sql": "select a-b, a, b from (select sum(spend) filter (where posted_on between '2026-04-01' and '2026-06-30') a, sum(spend) filter (where posted_on between '2026-07-01' and '2026-09-30') b from ask.transactions where category='Shopping') t",
+    "gold_rows": [
+      [
+        "63.37",
+        "985.46",
+        "922.09"
+      ]
+    ],
+    "gold_meaning": "Net Shopping spending in April to June 2026 minus July to September 2026.",
+    "note": "Calendar quarters of 2026."
+  },
+  {
+    "id": 17,
+    "text": "whats the share of our august spend that was travel",
+    "type": "share",
+    "gold_sql": "select round(100*p/w,1), p, w from (select sum(spend) filter (where category='Travel') p, sum(spend) w from ask.transactions where posted_on between '2026-08-01' and '2026-08-31') t",
+    "gold_rows": [
+      [
+        "17.1",
+        "819.02",
+        "4788.48"
+      ]
+    ],
+    "gold_meaning": "Travel as a percentage of all net spending in August 2026.",
+    "note": ""
+  },
+  {
+    "id": 18,
+    "text": "how many times this year did we spend less than $10 at copper kettle",
+    "type": "amounts",
+    "gold_sql": "select count(*) from ask.transactions where (description ilike '%copper kettle%' or description ilike '%copperkettle%') and spend>0 and spend<10 and posted_on between '2026-01-01' and '2026-11-01'",
+    "gold_rows": [
+      [
+        "24"
+      ]
+    ],
+    "gold_meaning": "Number of single purchases under 10.00 at Copper Kettle from 2026-01-01 to today.",
+    "note": "Each purchase counts on its own, even two on one day."
+  },
+  {
+    "id": 19,
+    "text": "how much did we have left over in august after everything we spent",
+    "type": "left_over",
+    "gold_sql": "select i-s, i, s from (select sum(amount) filter (where category='Income') i, sum(spend) s from ask.transactions where posted_on between '2026-08-01' and '2026-08-31') t",
+    "gold_rows": [
+      [
+        "1611.52",
+        "6400.00",
+        "4788.48"
+      ]
+    ],
+    "gold_meaning": "Income minus all net spending in August 2026.",
+    "note": "Income is the Income category; bank interest is not in it."
+  },
+  {
+    "id": 20,
+    "text": "total spend for the past 10 days?",
+    "type": "dates",
+    "gold_sql": "select sum(spend) from ask.transactions where posted_on between '2026-10-23' and '2026-11-01'",
+    "gold_rows": [
+      [
+        "2574.47"
+      ]
+    ],
+    "gold_meaning": "All net spending from 2026-10-23 to 2026-11-01, both included.",
+    "note": "Includes purchases not filed under any category yet. Includes rent posted today."
+  },
+  {
+    "id": 21,
+    "text": "how much higher was our total spending in aug compared to june",
+    "type": "difference",
+    "gold_sql": "select a-b, a, b from (select sum(spend) filter (where posted_on between '2026-08-01' and '2026-08-31') a, sum(spend) filter (where posted_on between '2026-06-01' and '2026-06-30') b from ask.transactions where true) t",
+    "gold_rows": [
+      [
+        "1227.94",
+        "4788.48",
+        "3560.54"
+      ]
+    ],
+    "gold_meaning": "All net spending in August 2026 minus June 2026.",
+    "note": ""
+  },
+  {
+    "id": 22,
+    "text": "How many purchases between $50 and $100 did we have in September?",
+    "type": "amounts",
+    "gold_sql": "select count(*) from ask.transactions where spend between 50 and 100 and posted_on between '2026-09-01' and '2026-09-30'",
+    "gold_rows": [
+      [
+        "15"
+      ]
+    ],
+    "gold_meaning": "Number of purchases of 50.00 to 100.00, both included, in September 2026.",
+    "note": "Bills paid count as purchases."
+  },
+  {
+    "id": 23,
+    "text": "how much did tidewater power charge us in august",
+    "type": "ordinary",
+    "gold_sql": "select sum(spend) from ask.transactions where description ilike '%tidewater power%' and posted_on between '2026-08-01' and '2026-08-31'",
+    "gold_rows": [
+      [
+        "112.95"
+      ]
+    ],
+    "gold_meaning": "What was paid to Tidewater Power in August 2026.",
+    "note": ""
+  },
+  {
+    "id": 24,
+    "text": "How much did we spend at Bright Basket between August 10 and August 25?",
+    "type": "dates",
+    "gold_sql": "select sum(spend) from ask.transactions where (description ilike '%bright basket%' or description ilike '%brightbasket%') and posted_on between '2026-08-10' and '2026-08-25'",
+    "gold_rows": [
+      [
+        "643.12"
+      ]
+    ],
+    "gold_meaning": "Net spending at Bright Basket from 2026-08-10 to 2026-08-25, both included.",
+    "note": ""
+  },
+  {
+    "id": 25,
+    "text": "what did we actually buy at farmhouse pantry on our last trip, like which items",
+    "type": "decline",
+    "gold_sql": null,
+    "gold_rows": null,
+    "gold_meaning": "The items on a receipt.",
+    "note": "The bank data has no items."
+  },
+  {
+    "id": 26,
+    "text": "Dining month by month from April to July",
+    "type": "ordinary",
+    "gold_sql": "select month, sum(spend) from ask.transactions where category='Dining' and posted_on between '2026-04-01' and '2026-07-31' group by month order by month",
+    "gold_rows": [
+      [
+        "2026-04",
+        "111.92"
+      ],
+      [
+        "2026-05",
+        "284.01"
+      ],
+      [
+        "2026-06",
+        "242.36"
+      ],
+      [
+        "2026-07",
+        "302.30"
+      ]
+    ],
+    "gold_meaning": "Net spending in Dining for each month from April to July 2026.",
+    "note": ""
+  },
+  {
+    "id": 27,
+    "text": "whats our avg bill at the rusty spoon",
+    "type": "ordinary",
+    "gold_sql": "select round(avg(spend),2) from ask.transactions where spend>0 and (description ilike '%rusty spoon%' or description ilike '%rustyspoon%')",
+    "gold_rows": [
+      [
+        "56.49"
+      ]
+    ],
+    "gold_meaning": "Average purchase amount at Rusty Spoon Diner over all the data, to the cent.",
+    "note": ""
+  },
+  {
+    "id": 28,
+    "text": "how many copper kettle purchases did we make in march?",
+    "type": "ordinary",
+    "gold_sql": "select count(*) from ask.transactions where spend>0 and (description ilike '%copper kettle%' or description ilike '%copperkettle%') and posted_on between '2026-03-01' and '2026-03-31'",
+    "gold_rows": [
+      [
+        "7"
+      ]
+    ],
+    "gold_meaning": "Number of purchases at Copper Kettle in March 2026.",
+    "note": "Two purchases on one day count as two."
+  },
+  {
+    "id": 29,
+    "text": "what do all our purchases under 20 bucks in oct add up to",
+    "type": "amounts",
+    "gold_sql": "select sum(spend) from ask.transactions where spend>0 and spend<20 and posted_on between '2026-10-01' and '2026-10-31'",
+    "gold_rows": [
+      [
+        "125.09"
+      ]
+    ],
+    "gold_meaning": "Sum of all purchases under 20.00 in October 2026.",
+    "note": "Refunds are not purchases and are left out. Subscriptions count."
+  },
+  {
+    "id": 30,
+    "text": "Overall, how much more have we spent at Brigth Basket than at Farmhouse Pantry?",
+    "type": "difference",
+    "gold_sql": "select a-b, a, b from (select sum(spend) filter (where (description ilike '%bright basket%' or description ilike '%brightbasket%')) a, sum(spend) filter (where (description ilike '%farmhouse pant%' or description ilike '%farmhousepant%')) b from ask.transactions where true) t",
+    "gold_rows": [
+      [
+        "5000.90",
+        "6365.37",
+        "1364.47"
+      ]
+    ],
+    "gold_meaning": "Net spending at Bright Basket minus Farmhouse Pantry over all the data.",
+    "note": "Includes purchases not filed under any category yet. Refunds are netted off."
+  },
+  {
+    "id": 31,
+    "text": "whats left of our pay from july once u take off all the spending",
+    "type": "left_over",
+    "gold_sql": "select i-s, i, s from (select sum(amount) filter (where category='Income') i, sum(spend) s from ask.transactions where posted_on between '2026-07-01' and '2026-07-31') t",
+    "gold_rows": [
+      [
+        "2242.88",
+        "6400.00",
+        "4157.12"
+      ]
+    ],
+    "gold_meaning": "Income minus all net spending in July 2026.",
+    "note": "Includes money moved to an outside account, which the view counts as spending. Bank interest is not income."
+  },
+  {
+    "id": 32,
+    "text": "should we cancel cinevault?",
+    "type": "decline",
+    "gold_sql": null,
+    "gold_rows": null,
+    "gold_meaning": "Advice on whether to end a subscription.",
+    "note": "Advice, not a figure in the data."
+  },
+  {
+    "id": 33,
+    "text": "how much did we spend last week",
+    "type": "dates",
+    "gold_sql": "select sum(spend) from ask.transactions where posted_on between '2026-10-19' and '2026-10-25'",
+    "gold_rows": [
+      [
+        "291.80"
+      ]
+    ],
+    "gold_meaning": "All net spending from Monday 2026-10-19 to Sunday 2026-10-25.",
+    "note": "Today, 2026-11-01, is a Sunday, so this week began on 2026-10-26."
+  },
+  {
+    "id": 34,
+    "text": "Total spent at Warehouse of Wonders this year",
+    "type": "ordinary",
+    "gold_sql": "select sum(spend) from ask.transactions where (description ilike '%warehouse of won%' or description ilike '%warehouseofwon%') and posted_on between '2026-01-01' and '2026-11-01'",
+    "gold_rows": [
+      [
+        "3029.35"
+      ]
+    ],
+    "gold_meaning": "Net spending at Warehouse of Wonders from 2026-01-01 to today.",
+    "note": "Includes purchases not filed under any category yet. Refunds are netted off."
+  },
+  {
+    "id": 35,
+    "text": "how many gas fillups were under 50 dollars",
+    "type": "amounts",
+    "gold_sql": "select count(*) from ask.transactions where category='Gas' and spend>0 and spend<50",
+    "gold_rows": [
+      [
+        "6"
+      ]
+    ],
+    "gold_meaning": "Number of Gas purchases under 50.00 over all the data.",
+    "note": "No period given, so all the data."
+  },
+  {
+    "id": 36,
+    "text": "gas by month this year pls",
+    "type": "ordinary",
+    "gold_sql": "select month, sum(spend) from ask.transactions where category='Gas' and posted_on between '2026-01-01' and '2026-11-01' group by month order by month",
+    "gold_rows": [
+      [
+        "2026-01",
+        "184.48"
+      ],
+      [
+        "2026-02",
+        "209.62"
+      ],
+      [
+        "2026-03",
+        "141.16"
+      ],
+      [
+        "2026-04",
+        "184.49"
+      ],
+      [
+        "2026-05",
+        "163.74"
+      ],
+      [
+        "2026-06",
+        "188.63"
+      ],
+      [
+        "2026-07",
+        "192.47"
+      ],
+      [
+        "2026-08",
+        "192.64"
+      ],
+      [
+        "2026-09",
+        "96.18"
+      ],
+      [
+        "2026-10",
+        "86.93"
+      ]
+    ],
+    "gold_meaning": "Net spending in Gas for each month of 2026 that has any.",
+    "note": "November 2026 has one day and no gas; a zero row for it is harmless."
+  },
+  {
+    "id": 37,
+    "text": "How much was our largest single purchase in October, not counting rent?",
+    "type": "ordinary",
+    "gold_sql": "select max(spend) from ask.transactions where posted_on between '2026-10-01' and '2026-10-31' and category is distinct from 'Rent'",
+    "gold_rows": [
+      [
+        "205.25"
+      ]
+    ],
+    "gold_meaning": "Amount of the largest single purchase in October 2026 outside the Rent category.",
+    "note": "Includes purchases not filed under any category yet."
+  },
+  {
+    "id": 38,
+    "text": "grocry spending since sept 15",
+    "type": "dates",
+    "gold_sql": "select sum(spend) from ask.transactions where category='Groceries' and posted_on between '2026-09-15' and '2026-11-01'",
+    "gold_rows": [
+      [
+        "896.05"
+      ]
+    ],
+    "gold_meaning": "Net Groceries spending from 2026-09-15 to today, both included.",
+    "note": "A refund in the period is netted off. A not-yet-filed purchase at a grocery store is not in the category."
+  },
+  {
+    "id": 39,
+    "text": "how much have we blown at golden anchor altogether",
+    "type": "ordinary",
+    "gold_sql": "select sum(spend) from ask.transactions where (description ilike '%golden anchor%' or description ilike '%goldenanchor%')",
+    "gold_rows": [
+      [
+        "671.05"
+      ]
+    ],
+    "gold_meaning": "All spending at Golden Anchor Casino over all the data.",
+    "note": "Includes purchases not filed under any category yet."
+  },
+  {
+    "id": 40,
+    "text": "What percentage of September's groceries came from Bright Basket?",
+    "type": "share",
+    "gold_sql": "select round(100*p/w,1), p, w from (select sum(spend) filter (where (description ilike '%bright basket%' or description ilike '%brightbasket%')) p, sum(spend) w from ask.transactions where posted_on between '2026-09-01' and '2026-09-30' and category='Groceries') t",
+    "gold_rows": [
+      [
+        "73.1",
+        "758.74",
+        "1037.65"
+      ]
+    ],
+    "gold_meaning": "Bright Basket's part of net Groceries spending in September 2026, in percent.",
+    "note": "By money, not by number of purchases."
+  }
+]
