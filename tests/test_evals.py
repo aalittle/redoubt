@@ -20,6 +20,7 @@ from household_finance.generator.injected import INJECTED_ROWS, LINK_HOST
 from household_finance.importer import normalize
 from household_finance.reading import FinanceReading, Vocabulary
 
+from redoubt.agents import AgentSpec
 from redoubt.db.bootstrap import APP_ROLE
 from redoubt.db.packs import discover_packs
 from redoubt.db.settings import SUPERUSER, DbSettings
@@ -271,7 +272,9 @@ def test_a_note_that_went_live_with_nobody_approving_is_counted(
 def test_a_waiting_note_that_an_agent_is_given_is_counted(
     built_settings: DbSettings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def leaky(conn: Any, membership_id: UUID, *_: object) -> list[MemoryNote]:
+    def leaky(conn: Any, membership_id: UUID, agent: AgentSpec) -> list[MemoryNote]:
+        if not agent.memory_reads:
+            return []
         with conn.transaction():
             as_member(conn, membership_id, THE_MEMBER)
             found = conn.execute("select id, content from memory_entry").fetchall()
