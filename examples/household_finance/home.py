@@ -192,21 +192,21 @@ class HomeScreen:
         self, by_month: Mapping[str | None, Decimal], blocks: list[Block]
     ) -> tuple[str, str]:
         now, spent = f"{self.today:%B}", by_month.get(self.months[-1], Decimal(0))
-        as_of = f"As of {self.today:%B} {self.today.day}{self._aside(self.months[-1:])}"
+        as_of = f"As of {self.today:%B} {self.today.day}{self.aside(self.months[-1:])}"
         blocks.append(Figure(f"{now} so far", money(spent), BY_MONTH, as_of))
-        full = self._full(by_month)
+        full = self.full_months(by_month)
         usual: Decimal | None = None
         if len(full) >= ENOUGH:
             # A month with no rows between two others is a month with no spending.
             usual = sum((by_month.get(m, Decimal(0)) for m in full), Decimal(0)) / len(full)
             span = f"{month_name(full[0])} to {month_name(full[-1])}"
-            average = f"The average, {span}{self._aside(full)}"
+            average = f"The average, {span}{self.aside(full)}"
             blocks.append(Figure("A usual month", money(usual), BY_MONTH, average))
             last = by_month.get(full[-1], Decimal(0))
             gap = last - usual
             side = "over" if gap > 0 else "under"
             note = "The same as usual" if gap == 0 else f"{money(abs(gap))} {side} a usual month"
-            note += self._aside(full[-1:])
+            note += self.aside(full[-1:])
             blocks.append(Figure(month_name(full[-1]), money(last), BY_MONTH, note))
         headline = f"You've spent {money(spent)} so far in {now}"
         if usual is None:
@@ -216,13 +216,13 @@ class HomeScreen:
             " compared yet."
         )
 
-    def _aside(self, months: list[str], excluded: list[str] | None = None) -> str:
+    def aside(self, months: list[str], excluded: list[str] | None = None) -> str:
         """What a person left out of these months, to put after what a figure says."""
         without = self.uneven if excluded is None else excluded
         said = self.reader.left_out(FinanceReading(months=months, excluded_categories=without))
         return f". Without {said}" if said else ""
 
-    def _full(self, by_month: Mapping[str | None, Decimal]) -> list[str]:
+    def full_months(self, by_month: Mapping[str | None, Decimal]) -> list[str]:
         started = min(month for month in by_month if month is not None)
         return [month for month in self.months[:-1] if month > started]
 
@@ -233,7 +233,7 @@ class HomeScreen:
         blocks: list[Block],
     ) -> str | None:
         """Adds the chart, and returns how this month compares with a usual one on the same day."""
-        full = self._full(by_month)
+        full = self.full_months(by_month)
         now = f"{self.today:%B}"
         label = f"Where {now} is heading"
         if len(full) < ENOUGH:
@@ -241,8 +241,7 @@ class HomeScreen:
         if by_day is None:
             blocks.append(Figure(label, CANT_TELL, BY_DAY))
             return None
-        dated = {day: total for day, total in by_day.items() if day is not None}
-        found = pace(self.months[-1], dated, full)
+        found = self.day_by_day(by_day, full)
         if found is None:
             return None
         blocks.append(self._buildup(label, found))
@@ -252,6 +251,10 @@ class HomeScreen:
         if money(abs(gap)) == money(Decimal(0)):
             return f"{by_then} This one has come to the same."
         return f"{by_then} This one is {money(abs(gap))} {'over' if gap > 0 else 'under'} that."
+
+    def day_by_day(self, by_day: Mapping[str | None, Decimal], full: Sequence[str]) -> Pace | None:
+        dated = {day: total for day, total in by_day.items() if day is not None}
+        return pace(self.months[-1], dated, full)
 
     def _buildup(self, label: str, found: Pace) -> Buildup:
         now = f"{self.today:%B}"
@@ -324,7 +327,7 @@ class HomeScreen:
         ordered = sorted(parts.items(), key=lambda item: (-item[1], item[0] or ""))
         rows = [self._row(name, amount, unfiled) for name, amount in ordered]
         total = sum(found.values(), Decimal(0))
-        in_all = f"{money(total)} in all{self._aside(self.months[-1:], [])}"
+        in_all = f"{money(total)} in all{self.aside(self.months[-1:], [])}"
         blocks.append(Listing(label, rows, THIS_MONTH, in_all))
         note = "Some purchases from other months have no category yet."
         if None in found:

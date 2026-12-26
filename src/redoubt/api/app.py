@@ -92,7 +92,8 @@ class Services:
     port: int
     static: Mapping[str, StaticFile]
     memory: MemorySetup = field(default_factory=MemorySetup)
-    # The pack's name and its screens. Built each time one is opened, for the same reason.
+    # The pack's name, its screens and its letter. Built each time one is opened, for the same
+    # reason.
     screens: Callable[[], tuple[str, Sequence[Screen]]] = lambda: ("", ())
     tests: Path | None = None  # where `redoubt evals` saves its results
     # The model on this Mac, which loads when it is first asked, and the pack it is asked for.
@@ -374,6 +375,9 @@ def create_app(services: Services) -> Guard:
                     "fields": [asdict(f) for f in importer.fields(conn)],
                 },
                 "screens": [{"name": s.name, "title": s.title} for s in surface.screens],
+                "letter": None
+                if surface.letter is None
+                else {"name": surface.letter.name, "enclosed": list(surface.enclosed)},
                 "wording": asdict(surface.wording),
             }
         return strip_controls_value(result)

@@ -9,9 +9,11 @@ from redoubt.surface import (
     Choice,
     Difference,
     Differences,
+    Fact,
     Figure,
     Listing,
     Option,
+    Paragraph,
     Point,
     Question,
     QueueLink,
@@ -117,6 +119,25 @@ class PickingScreen(GardenScreen):
     def picked(self, pick: str) -> BedScreen | None:
         names = {"north": "North", "south": "South"}
         return BedScreen(names[pick], self.ran) if pick in names else None
+
+
+class GardenLetter(PickingScreen):
+    """The garden in sentences. Each bed in them can be looked at more closely."""
+
+    name = "garden_letter"
+    title = "Letter"
+
+    def draw(self, answers: Answers) -> ScreenView:
+        water = answers["water"]
+        litres = "none I know of" if water is None or water.table is None else "3.5 L"
+        said = [
+            "This week had ",
+            Fact(litres, "water", rows=True),
+            " of water, and ",
+            Fact("the north bed", "plants", pick="north"),
+            " is dry.",
+        ]
+        return ScreenView("Tuesday", "", [Paragraph(said, start="Good morning.", title=True)])
 
 
 def result(*rows: tuple[str, ...]) -> ToolResult:

@@ -389,3 +389,58 @@ h4, h5 { margin: 0; }
   .panes > .steps { display: block !important; overflow-y: auto; border-left: 3px solid var(--ink); }
   .scroller { flex: 1; overflow-y: auto; }
 }
+
+/* The letter: one page of sentences on a desk. Its colours are its own, in both modes. */
+.desk {
+  --desk: #cfdcec; --on-desk: #33405a; --paper: #fff; --ink: #1d2a44; --quiet: #4a566d; --line: #ccd5e3;
+  --link: #1b3fa0; --shade: #e8eefa; --here: #e8eefa; --focus: #c2281f; --stamp: #c2281f; --drop: rgb(29 42 68 / 0.32);
+  min-height: 100vh; padding-bottom: 64px; background: var(--desk); color: var(--ink);
+}
+@media (prefers-color-scheme: dark) {
+  .desk {
+    --desk: #0d1524; --on-desk: #b9c4d8; --paper: #1a2540; --ink: #eef2fa; --quiet: #b9c4d8; --line: #3b4967;
+    --link: #a9c4ff; --shade: #27355a; --here: #27355a; --focus: #ff8a7a; --stamp: #ff8a7a; --drop: rgb(0 0 0 / 0.5);
+  }
+}
+.desk > header { max-width: 1200px; margin: 0 auto; border: 0; }
+.desk > header h1 circle { fill: var(--stamp); }
+.desk nav { justify-content: flex-end; }
+.desk nav .link::before { content: none; }
+.letter { display: grid; gap: 22px; max-width: 860px; margin: 0 auto; padding: 0 clamp(10px, 3vw, 40px); }
+.sheet { min-width: 0; background: var(--paper); box-shadow: 0 1px 2px var(--drop), 0 18px 40px -18px var(--drop); }
+.edge { height: 12px; background: repeating-linear-gradient(120deg, var(--stamp) 0 22px, var(--paper) 22px 34px, var(--link) 34px 56px, var(--paper) 56px 68px); }
+.words { display: flex; flex-direction: column; gap: 24px; padding: clamp(24px, 4.4vw, 52px) clamp(20px, 5vw, 60px); font: 20px/1.6 "Source Serif 4 Variable", Georgia, serif; overflow-wrap: anywhere; }
+.words h1 { display: block; font-size: clamp(30px, 4vw, 42px); font-weight: 700; line-height: 1.18; letter-spacing: -0.015em; text-wrap: balance; }
+.words p { text-wrap: pretty; }
+.words .dated, .words details, .opened { font: 16px/1.5 "Figtree Variable", system-ui, sans-serif; }
+.words > details > summary { min-height: 44px; align-content: center; cursor: pointer; font-weight: 700; }
+.words details li { margin-top: 6px; }
+.fact { border-bottom: 3px solid var(--link); color: var(--link); font-weight: 700; cursor: pointer; }
+.fact:hover, .fact[aria-expanded="true"] { background: var(--shade); }
+.link { min-height: 44px; padding: 0; border: 0; border-radius: 0; background: none; color: var(--link); font: 700 16px "Figtree Variable", system-ui, sans-serif; text-align: left; text-decoration: underline; text-underline-offset: 4px; }
+.opened { padding: 20px 24px; border-radius: 8px; background: var(--shade); }
+.opened h2 { font-size: 18px; letter-spacing: 0; }
+.opened h2:focus { outline: none; }
+.opened h3 { margin-top: 16px; font-size: 16px; }
+.opened ul { margin: 6px 0 10px; padding: 0; list-style: none; }
+.part { display: grid; grid-template-columns: minmax(0, 1fr) 30% 128px; align-items: center; gap: 4px 14px; width: 100%; min-height: 44px; padding: 8px 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; font-weight: 400; font-variant-numeric: tabular-nums; text-align: left; }
+.part .what { min-width: 0; overflow-wrap: anywhere; }
+.part small { display: block; width: fit-content; }
+button.part .what { text-decoration: underline; text-decoration-color: var(--quiet); text-underline-offset: 4px; }
+.part .bar { height: 12px; border: 0; border-radius: 0; background: var(--paper); }
+.part .bar > span { display: block; height: 100%; background: var(--link); }
+.part strong { text-align: right; }
+@media (max-width: 599px) {
+  .part { grid-template-columns: minmax(0, 1fr) auto; }
+  .part .bar { grid-area: 2 / 1 / auto / -1; height: 8px; }
+}
+.opened .behind { padding: 0; border: 0; border-radius: 0; background: none; }
+.opened .behind th { background: var(--shade); }
+.ways { display: flex; flex-wrap: wrap; gap: 0 20px; }
+.papers { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.papers h2 { margin-right: 6px; font-size: 18px; letter-spacing: 0; }
+.papers button { min-height: 46px; padding: 0 18px; border-width: 2px; border-radius: 8px; font-weight: 700; font-size: 16px; }
+.papers button[aria-expanded="true"] { background: var(--ink); color: var(--paper); }
+.paper { margin-top: 14px; }
+.paper:focus { outline: none; }
+.made { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; margin-top: 14px; color: var(--on-desk); font-size: 15px; }

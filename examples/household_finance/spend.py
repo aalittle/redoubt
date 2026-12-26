@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from household_finance.home import HomeScreen
 from household_finance.kinds import KINDS, MEMORY_TYPES
+from household_finance.letter import LetterScreen
 from household_finance.model_categories import categorizer
 from household_finance.reading import FinanceReader, SetAside, Vocabulary
 from household_finance.regular_screen import RegularScreen
@@ -276,7 +277,12 @@ def build_pack(
             suggest_tool(MEMORY_TYPES, for_agent="spend_analyst"),
         ],
         proposal_kinds=tuple(KINDS.values()),
-        surface=replace(SURFACE, screens=screens),
+        surface=replace(
+            SURFACE,
+            screens=screens,
+            letter=LetterScreen(screens[0], rows),
+            enclosed=("year", "regular"),
+        ),
         agents=[
             spend_analyst(today(), reader),
             note_taker(),

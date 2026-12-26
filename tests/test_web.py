@@ -21,11 +21,10 @@ import psycopg
 import pytest
 from fakes import FakeProvider, answer, calls
 from fastapi.testclient import TestClient
-from garden import GardenScreen, PickingScreen
+from garden import GardenLetter, GardenScreen, PickingScreen
 from household_finance.categorize import _suggest, propose, reject_suggestions  # pyright: ignore[reportPrivateUsage]
 from household_finance.importer import import_rows
 from household_finance.kinds import KINDS
-from household_finance.screens import SURFACE
 from household_finance.spend import build_pack
 from psycopg.rows import TupleRow
 from pydantic import BaseModel, ConfigDict
@@ -137,12 +136,15 @@ class World:
         def screens() -> tuple[str, Sequence[Screen]]:
             surface = build_pack(settings).surface
             assert surface is not None
-            return "household_finance", surface.screens
+            return "household_finance", surface.every_screen()
+
+        surface = build_pack(settings).surface
+        assert surface is not None
 
         self.services = Services(
             settings=settings,
             kinds={**KINDS, "own_note": OWN_NOTE},
-            surface=replace(SURFACE, screens=screens()[1]),
+            surface=surface,
             asker=asker,
             screens=screens,
             trace_root=self.traces,
@@ -649,6 +651,24 @@ def test_a_choice_on_a_screen_opens_its_own_figures_and_rows(world: World, owner
         for pick in ("", "west", "south' OR '1'='1"):
             assert http.get(path, params={"pick": pick}).status_code == 404
     assert screen.ran == ran
+
+
+def test_a_letter_opens_like_a_screen_and_so_does_what_it_names(
+    world: World, owner: Browser
+) -> None:
+    services = replace(world.services, screens=lambda: ("garden_pack", [GardenLetter()]))
+    http = Browser(create_app(services)).http
+    (said,) = http.get("/api/screens/garden_letter").json()["view"]["blocks"]
+    (bed,) = [piece["pick"] for piece in said["said"] if isinstance(piece, dict) and piece["pick"]]
+    closer = http.get(f"/api/screens/garden_letter?pick={bed}").json()
+    assert closer["view"]["headline"].startswith("The garden: North")
+
+
+def test_the_page_learns_of_the_letter_and_what_is_enclosed(owner: Browser) -> None:
+    pack = owner.http.get("/api/pack").json()
+    assert pack["letter"] == {"name": "letter", "enclosed": ["year", "regular"]}
+    assert "letter" not in [screen["name"] for screen in pack["screens"]]
+    assert owner.http.get("/api/screens/letter").json()["error"] is None
 
 
 def test_a_screen_with_no_choice_refuses_one(owner: Browser) -> None:
