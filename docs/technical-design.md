@@ -883,6 +883,8 @@ Approval rules:
 - A stored proposal can't be edited, only given a new status (ADR 0014). It must read back exactly as stored, and change exactly the number of rows the card showed, or it is not applied.
 - Each proposal `kind` is a `ProposalKind` the pack declares: a payload model that forbids unknown fields, a scope (`household`: any owner approves; `membership`: only the proposer), one apply function, and optionally a function that describes the payload in plain words for the card. The harness calls it by kind; it does not know what a category is. A proposal whose kind no installed pack declares can't be approved, and only its proposer sees it.
 
+**Not built yet: a signature** ([ADR 0047](adr/0047-one-signature-for-what-was-read.md)). A new kind of approval for the letter, the page that will take the place of the separate screens. It holds a list of changes, of the kinds a pack allows in it, and applies all of them or none. A guess by the model is in it only once a person confirmed or changed it, and the server checks that. Taking a signature back is an approval of its own.
+
 **Built so far:** proposals from a person's command, a job, or an agent's run (`src/redoubt/approvals.py`, `redoubt proposals`, `approve`, `reject`). Tokens are in `src/redoubt/capabilities.py`, and `src/redoubt/access.py` ties them to a run. A tool that proposes household changes must be for owners only, and one that proposes a member's own data must be `sensitive`; otherwise it can't be declared. `create_proposal` checks a run's token again, in the transaction that stores the proposal (ADR 0019). No installed agent has a tool that proposes yet. The memory kinds are not built.
 
 ## 6. Query isolation

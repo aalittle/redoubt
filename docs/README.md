@@ -66,4 +66,5 @@ Start with the PRD, then the architecture, then the technical design.
 | [0044](adr/0044-explaining-a-month-is-subtraction.md) | Explaining a month is subtraction, and says what differed (proposed) |
 | [0045](adr/0045-regular-payments-by-rules.md) | Regular payments are found by rules on dates and amounts (proposed) |
 | [0046](adr/0046-the-model-says-what-a-payment-is-for.md) | The model says what a regular payment is for, and code finds the overlap (proposed) |
+| [0047](adr/0047-one-signature-for-what-was-read.md) | One signature covers what the person settled, and never an unchecked guess (proposed) |
 | [0048](adr/0048-a-page-of-sentences.md) | A pack can write a page of sentences, and every number in it opens (proposed) |

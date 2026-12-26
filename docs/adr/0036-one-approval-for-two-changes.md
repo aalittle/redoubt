@@ -1,6 +1,6 @@
 # ADR 0036: Filing a store and adding its rule is one approval
 
-Status: proposed
+Status: proposed. Amended by [ADR 0047](0047-one-signature-for-what-was-read.md), which replaces "a list of any changes in one proposal" under Rejected.
 
 ## Context
 
