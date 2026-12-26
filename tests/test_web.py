@@ -682,29 +682,29 @@ def test_typed_words_fill_in_the_sentence_over_the_web(owner: Browser) -> None:
 
 def test_the_page_learns_of_the_letter_and_what_is_enclosed(owner: Browser) -> None:
     pack = owner.http.get("/api/pack").json()
-    assert pack["letter"] == {"name": "letter", "enclosed": ["year", "regular"]}
+    assert pack["letter"] == {"name": "letter"}
     assert "letter" not in [screen["name"] for screen in pack["screens"]]
     assert owner.http.get("/api/screens/letter").json()["error"] is None
 
 
 def test_a_screen_with_no_choice_refuses_one(owner: Browser) -> None:
-    assert owner.http.get("/api/screens/home?pick=2026-11").status_code == 404
+    assert owner.http.get("/api/screens/regular?pick=2026-11").status_code == 404
 
 
-def test_home_shows_the_household_and_the_rows_behind_a_number(owner: Browser) -> None:
+def test_the_letter_opens_the_rows_behind_a_number_and_home_is_gone(owner: Browser) -> None:
     assert owner.http.get("/api/pack").json()["screens"] == [
-        {"name": "home", "title": "Home"},
         {"name": "year", "title": "Trends"},
         {"name": "regular", "title": "Regular payments"},
     ]
-    shown = owner.http.get("/api/screens/home").json()
+    shown = owner.http.get("/api/screens/letter").json()
     assert shown["error"] is None and shown["view"]["headline"]
-    behind = owner.http.get("/api/screens/home/by_month").json()
+    behind = owner.http.get("/api/screens/letter/by_month").json()
     assert behind["error"] is None and behind["table"]["columns"][-1] == "amount"
-    assert owner.http.get("/api/screens/home/nope").status_code == 404
+    assert owner.http.get("/api/screens/letter/nope").status_code == 404
+    assert owner.http.get("/api/screens/home").status_code == 404
 
 
-def test_a_decision_on_the_costliest_store_changes_home(world: World, owner: Browser) -> None:
+def test_a_decision_on_the_costliest_store_changes_the_letter(world: World, owner: Browser) -> None:
     owner.post("/api/import", {**IMPORT, "data": base64.b64encode(SPELLINGS).decode()})
     owner.post(f"/api/proposals/{add_category(world, owner, 'Groceries')}/approve")
     world.conn.execute("update txn set posted_on = %s", (date.today(),))
@@ -716,7 +716,7 @@ def test_a_decision_on_the_costliest_store_changes_home(world: World, owner: Bro
     assert [g["group"] for g in queue["first"]] == sorted(stakes, key=lambda g: (-stakes[g], g))
 
     def rows() -> dict[str, dict[str, Any]]:
-        shown = owner.http.get("/api/screens/home").json()
+        shown = owner.http.get("/api/screens/letter?pick=total").json()
         (listing,) = [b for b in shown["view"]["blocks"] if b["type"] == "listing"]
         return {row["label"]: row for row in listing["rows"]}
 
@@ -734,12 +734,11 @@ def test_a_decision_on_the_costliest_store_changes_home(world: World, owner: Bro
     assert set(after) == {"Groceries", "No category yet"}
     assert round(sum(after.values()), 2) == round(sum(before.values()), 2)
     assert (world.conn.execute(count).fetchone() or (0,))[0] > writes
-    # Something is still open, so what is filed is only the low end. Filing the last closes it.
-    assert rows()["Groceries"]["high"] > rows()["Groceries"]["size"]
+    # Something is still open, and stands on a line of its own until the last of it is filed.
     left = owner.http.get("/api/queue").json()["items"]
     items = [{"id": i["id"], "current": None, "choice": "Groceries"} for i in left]
     assert owner.post("/api/queue/decide", {"items": items}).json()["changes"] == len(items)
-    assert rows()["Groceries"]["high"] is None
+    assert set(categories()) == {"Groceries"} and rows()["Groceries"]["high"] is None
 
 
 def test_the_agent_screen_lists_a_rule_and_removing_it_waits_for_approval(
@@ -823,7 +822,7 @@ def test_each_member_sees_what_changed_since_their_own_last_visit(
 def test_a_screen_needs_a_profile(world: World, owner: Browser) -> None:
     world.add_viewer()  # so that there is someone to choose between
     nobody = Browser(world.app)
-    for path in ("/api/screens/home", "/api/screens/home/by_month", "/api/agent"):
+    for path in ("/api/screens/letter", "/api/screens/letter/by_month", "/api/agent"):
         assert nobody.http.get(path).status_code == 401
 
 

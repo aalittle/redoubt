@@ -205,7 +205,7 @@ def test_a_model_that_is_deleted_is_missing_and_the_rest_works(
     assert http.get("/api/pack").json()["no_model"] is None
     (folder / "config.json").unlink()
     assert http.get("/api/pack").json()["no_model"] == "it has not been downloaded"
-    assert http.get("/api/screens/home").json()["view"] is not None
+    assert http.get("/api/screens/letter").json()["view"] is not None
 
 
 def test_a_model_that_would_not_load_says_why_until_it_does(tmp_path: Path) -> None:

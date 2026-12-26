@@ -16,6 +16,8 @@ export function Sentence({
   changes,
   asked,
   onAsk,
+  waiting,
+  onWaiting,
   onChanged,
   onReview,
   onSteps,
@@ -26,6 +28,8 @@ export function Sentence({
   changes: number;
   asked: string | null; // the sentence that is answered, or null before the first
   onAsk: (sentence: string | null) => void;
+  waiting: ReadonlySet<string>; // changes asked for, that now wait in Review
+  onWaiting: (key: string, proposal: string) => void;
   onChanged: () => void;
   onReview: () => void;
   onSteps: (open: Target) => void;
@@ -35,7 +39,6 @@ export function Sentence({
   const [chosen, setChosen] = useState<string[] | null>(null);
   const [text, setText] = useState("");
   const [heard, setHeard] = useState<Heard | null>(null);
-  const [waiting, setWaiting] = useState<ReadonlySet<string>>(new Set()); // changes now in Review
   const newest = useRef(0);
   const { busy, note, act } = useAction();
   const typing = useAction();
@@ -90,7 +93,7 @@ export function Sentence({
     pack,
     owner,
     asked: waiting,
-    onAsked: (key: string) => setWaiting((before) => new Set(before).add(key)),
+    onAsked: onWaiting,
     onChanged,
     onAnswered: onChanged,
     onReview,

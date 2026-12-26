@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { get, post, type AgentShown, type Pack } from "./api";
-import { AddForm } from "./Review";
-import { Heading, Message, useAction } from "./shared";
+import { Fields, filled, Heading, Message, useAction } from "./shared";
 
 type One = AgentShown["taught"][number];
 
@@ -11,16 +10,19 @@ export function TaughtList({
   taught,
   owner,
   busy,
+  asked,
+  onAsked,
   change,
   onReview,
 }: {
   taught: One[];
   owner: boolean;
   busy: boolean;
+  asked: ReadonlySet<string>; // what a change now waits for
+  onAsked: (key: string, proposal: string) => void;
   change: (work: () => Promise<string>) => void;
   onReview: () => void;
 }) {
-  const [asked, setAsked] = useState<ReadonlySet<string>>(new Set()); // what a change now waits for
   const groups: { under: string; items: One[] }[] = [];
   for (const one of taught) {
     const last = groups[groups.length - 1];
@@ -53,8 +55,8 @@ export function TaughtList({
                       disabled={busy}
                       onClick={() =>
                         change(async () => {
-                          await post(`/api/forms/${one.form}`, { values: one.values });
-                          setAsked((before) => new Set(before).add(key));
+                          const { proposal } = await post<{ proposal: string }>(`/api/forms/${one.form}`, { values: one.values });
+                          onAsked(key, proposal);
                           return "Nothing is removed yet. Approve it in Review.";
                         })
                       }
@@ -73,15 +75,19 @@ export function TaughtList({
   );
 }
 
-/** The same on a paper of its own, with the forms that teach it something new. */
+/** It on a paper of its own, with the forms that teach it something new. */
 export function Taught({
   pack,
   owner,
+  asked,
+  onAsked,
   onChanged,
   onReview,
 }: {
   pack: Pack;
   owner: boolean;
+  asked: ReadonlySet<string>;
+  onAsked: (key: string, proposal: string) => void;
   onChanged: () => void;
   onReview: () => void;
 }) {
@@ -107,7 +113,17 @@ export function Taught({
       <Heading about="taught">What you taught me</Heading>
       <Message note={note} />
       {taught === null && busy && <p className="quiet">Looking…</p>}
-      {taught && <TaughtList taught={taught} owner={owner} busy={busy} change={change} onReview={onReview} />}
+      {taught && (
+        <TaughtList
+          taught={taught}
+          owner={owner}
+          busy={busy}
+          asked={asked}
+          onAsked={onAsked}
+          change={change}
+          onReview={onReview}
+        />
+      )}
       {owner && (
         <section>
           <h3>Teach me something</h3>
@@ -120,5 +136,35 @@ export function Taught({
         </section>
       )}
     </div>
+  );
+}
+
+function AddForm({
+  form,
+  disabled,
+  change,
+}: {
+  form: Pack["forms"][number];
+  disabled: boolean;
+  change: (work: () => Promise<string>) => void;
+}) {
+  const [values, setValues] = useState<Record<string, string>>({});
+  return (
+    <details className="card">
+      <summary>{form.title}</summary>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          change(async () => {
+            await post(`/api/forms/${form.name}`, { values: filled(form.fields, values) });
+            setValues({});
+            return "Proposed. It is waiting for approval.";
+          });
+        }}
+      >
+        <Fields fields={form.fields} values={values} onChange={setValues} />
+        <button disabled={disabled}>Propose</button>
+      </form>
+    </details>
   );
 }

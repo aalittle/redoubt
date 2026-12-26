@@ -319,7 +319,7 @@ class ExplainScreen:
         usual = (sum(rest, Decimal(0)) / len(full)).quantize(CENT)
         alone = without.get(self.month, Decimal(0))
         if self.uneven and (alone, usual) != (spent, spent - gap):
-            note = f"{money(alone)}, and usually {money(usual)}. Home and the bars count this way"
+            note = f"{money(alone)}, and usually {money(usual)}. The letter and the bars count so"
             blocks.append(
                 Figure(f"Without {UNEVEN}", _over(alone - usual, "usual"), BY_MONTH, note)
             )
@@ -389,7 +389,7 @@ class ExplainScreen:
         if out := self.reader.vocab.left_out:
             limits.append(f"Left out of everything, because you chose to: {', '.join(out)}.")
         if aside := self.reader.left_out(FinanceReading(months=list(full))):
-            limits.append(f"No figure counts {aside}. Home lists them.")
+            limits.append(f"No figure counts {aside}. The letter lists them.")
         return limits
 
 

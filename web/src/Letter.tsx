@@ -1,16 +1,33 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Agent } from "./Agent";
 import { Sentence } from "./Sentence";
-import { get, post, type Block, type Fact, type ListedRow, type Pack, type ScreenShown, type Way } from "./api";
-import { address, Figures, Growing, NoFigures, OLD, OneQuestion, Rows, share, Small } from "./Figures";
+import {
+  get,
+  post,
+  postQuietly,
+  type Block,
+  type Fact,
+  type ListedRow,
+  type Pack,
+  type Proposal,
+  type ScreenShown,
+  type Since,
+  type Way,
+} from "./api";
+import { address, Changed, Figures, Growing, NoFigures, OLD, OneQuestion, Rows, share, Small } from "./Figures";
 import { Memory } from "./Memory";
 import { Info, Message, NoModel, useAction } from "./shared";
 import { Pencil } from "./Pencil";
+import { Review } from "./Review";
 import { Taught } from "./Taught";
 import type { Target } from "./Talk";
 
-const NOTES = "notes";
-const LIMITS = "limits";
+/** The papers that every pack's letter comes with. */
+export const REVIEW = "review";
+export const FILES = "files";
+export const STEPS = "steps";
+export const NOTES = "notes";
+export const LIMITS = "limits";
 const TAUGHT = "taught";
 
 type Around = {
@@ -23,7 +40,7 @@ type Around = {
   onReview: () => void;
   onSteps: (open: Target) => void;
   asked: ReadonlySet<string>; // changes asked for here, that now wait in Review
-  onAsked: (key: string) => void;
+  onAsked: (key: string, proposal: string) => void;
 };
 
 /** The pack's page of sentences, and the papers that come with it. The page knows how to set a
@@ -42,6 +59,8 @@ export function Letter({
   onReview,
   onSteps,
   mended,
+  files,
+  steps,
 }: {
   pack: Pack;
   reader: string;
@@ -56,8 +75,10 @@ export function Letter({
   onReview: () => void;
   onSteps: (open: Target) => void;
   mended: number; // times everything was read again after trouble
+  files: ReactNode; // the paper that adds a file, or null where the pack takes none
+  steps: ReactNode; // the paper to ask the model on, with every step. It stays, unseen, when closed
 }) {
-  const name = pack.letter?.name ?? "";
+  const name = pack.letter?.name ?? null; // a pack without one has only the papers
   const [shown, setShown] = useState<ScreenShown | null>(null);
   const loaded = useRef({ at: 0, changes: -1 });
   const newest = useRef(0);
@@ -65,6 +86,7 @@ export function Letter({
   const load = useCallback(
     () =>
       act(async () => {
+        if (name === null) return;
         const mine = ++newest.current;
         const reply = await get<ScreenShown>(address(name));
         if (mine !== newest.current) return;
@@ -94,22 +116,45 @@ export function Letter({
     onChanged();
   };
 
-  // Kept here, so that a button still says so after what it stood under was closed.
-  const [waiting, setWaiting] = useState<ReadonlySet<string>>(new Set());
-  const onAsked = (key: string) => setWaiting((before) => new Set(before).add(key));
+  // What this member had not seen yet. Reading the letter is what counts as looking.
+  const [news, setNews] = useState<Since | "lost" | null>(null);
+  const [waiting, setWaiting] = useState<ReadonlySet<string> | null>(null); // null: can't tell
+  const look = useCallback(async () => {
+    const [since, proposals] = await Promise.allSettled([
+      postQuietly<Since>("/api/visit"),
+      get<{ proposals: Proposal[] }>("/api/proposals"),
+    ]);
+    setNews(since.status === "fulfilled" ? since.value : "lost");
+    setWaiting(proposals.status === "fulfilled" ? new Set(proposals.value.proposals.map(({ id }) => id)) : null);
+  }, []);
+  useEffect(() => {
+    void look();
+  }, [look, looks, changes, mended]);
+  // What was asked for here, and as which proposal. Once that is decided, its button works again.
+  const [sent, setSent] = useState<ReadonlyMap<string, string>>(new Map());
+  const asks = new Set([...sent].filter(([, id]) => waiting === null || waiting.has(id)).map(([key]) => key));
+  const [askedFor, setAskedFor] = useState(0); // times, so that an open Review looks again
+  const onAsked = (key: string, proposal: string) => {
+    setAskedFor((n) => n + 1);
+    setWaiting((before) => before && new Set(before).add(proposal));
+    setSent((before) => new Map(before).set(key, proposal));
+  };
 
   const papers = [
-    ...pack.screens.filter((screen) => pack.letter?.enclosed.includes(screen.name)),
+    { name: REVIEW, title: `Review${waiting === null ? "" : waiting.size > 0 ? ` (${waiting.size} waiting)` : ""}` },
+    ...pack.screens,
     { name: TAUGHT, title: "What you taught me" },
     { name: NOTES, title: "Your notes" },
     { name: LIMITS, title: "What I may do" },
+    ...(pack.importer && files ? [{ name: FILES, title: pack.importer.title }] : []),
+    { name: STEPS, title: "Ask the model, and see every step" },
   ];
   const paper = papers.find((one) => one.name === open);
   const view = shown?.view ?? null;
   return (
     <div className="letter">
       <Message note={note} />
-      <article className="sheet">
+      {name !== null && <article className="sheet">
         <div className="edge" aria-hidden="true" />
         <div ref={words} className="words" tabIndex={-1}>
           {!shown && busy && <p className="quiet">Adding it up…</p>}
@@ -125,9 +170,10 @@ export function Letter({
                   key={block.type === "queue_link" ? block.type : `${shown.run_id} ${index}`}
                   block={block}
                   shown={shown}
-                  around={{ pack, name, owner, mended, onChanged, onAnswered, onReview, onSteps, asked: waiting, onAsked }}
+                  around={{ pack, name: name ?? "", owner, mended, onChanged, onAnswered, onReview, onSteps, asked: asks, onAsked }}
                 />
               ))}
+              {news && <Changed news={news} />}
               <details>
                 <summary>What this leaves out</summary>
                 <ul>
@@ -139,7 +185,7 @@ export function Letter({
             </>
           )}
         </div>
-      </article>
+      </article>}
       {pack.asking !== null && (
         <Sentence
           name={pack.asking}
@@ -148,6 +194,8 @@ export function Letter({
           changes={changes}
           asked={asked}
           onAsk={onAsk}
+          waiting={asks}
+          onWaiting={onAsked}
           onChanged={onChanged}
           onReview={onReview}
           onSteps={onSteps}
@@ -166,22 +214,35 @@ export function Letter({
             </button>
           ))}
         </div>
-        {paper && (
+        {paper && paper.name !== STEPS && (
           <Paper key={paper.name} title={paper.title}>
-            {paper.name === NOTES ? (
+            {paper.name === REVIEW ? (
+              <Review
+                key={mended}
+                pack={pack}
+                owner={owner}
+                news={changes + askedFor}
+                onChanged={onChanged}
+                onSteps={onSteps}
+                onTeach={() => onOpen(TAUGHT)}
+              />
+            ) : paper.name === FILES ? (
+              files
+            ) : paper.name === NOTES ? (
               <Memory key={mended} onChanged={onChanged} />
             ) : paper.name === TAUGHT ? (
-              <Taught key={mended} pack={pack} owner={owner} onChanged={onChanged} onReview={onReview} />
+              <Taught key={mended} pack={pack} owner={owner} asked={asks} onAsked={onAsked} onChanged={onChanged} onReview={onReview} />
             ) : paper.name === LIMITS ? (
-              <Agent key={mended} short owner={owner} onChanged={onChanged} onReview={onReview} />
+              <Agent key={mended} />
             ) : (
               <Figures
                 name={paper.name}
-                first={false}
                 pack={pack}
                 owner={owner}
                 looks={looks}
                 changes={changes}
+                asked={asks}
+                onAsked={onAsked}
                 onChanged={onChanged}
                 onReview={onReview}
                 onSteps={onSteps}
@@ -189,6 +250,11 @@ export function Letter({
             )}
           </Paper>
         )}
+        {/* Hidden, not removed: an answer is kept only in the page, so it must outlive a look at
+            another paper. */}
+        <Paper title="Ask the model, and see every step" open={open === STEPS} wide>
+          {steps}
+        </Paper>
         {shown && (
           <div className="made">
             <p>Code added this up on this computer. No model wrote it.</p>
@@ -207,14 +273,25 @@ const same = (a: ScreenShown, b: ScreenShown) =>
   JSON.stringify([a.view, a.error, a.questions]) === JSON.stringify([b.view, b.error, b.questions]);
 
 /** One that was opened. The keyboard goes to it, also after a reload or Back. */
-function Paper({ title, children }: { title: string; children: ReactNode }) {
+function Paper({
+  title,
+  open = true,
+  wide = false,
+  children,
+}: {
+  title: string;
+  open?: boolean;
+  wide?: boolean; // for two things side by side
+  children: ReactNode;
+}) {
   const paper = useRef<HTMLElement>(null);
   useEffect(() => {
+    if (!open) return;
     paper.current?.focus({ preventScroll: true });
     paper.current?.scrollIntoView({ block: "start" });
-  }, []);
+  }, [open]);
   return (
-    <section ref={paper} className="sheet paper" tabIndex={-1} aria-label={title}>
+    <section ref={paper} className={`sheet paper ${wide ? "wide" : ""}`} tabIndex={-1} aria-label={title} hidden={!open}>
       {children}
     </section>
   );
@@ -316,8 +393,9 @@ function Part({ block, shown, around }: { block: Block; shown: ScreenShown; arou
 function Ways({ ways, around }: { ways: Way[]; around: Around }) {
   const { busy, note, act } = useAction();
   return (
-    <div className="settles">
+    <div>
       <Message note={note} />
+      <div className="settles">
       {ways.map((way) => {
         const key = JSON.stringify([way.form, way.values]);
         return around.asked.has(key) ? (
@@ -331,8 +409,8 @@ function Ways({ ways, around }: { ways: Way[]; around: Around }) {
             disabled={busy}
             onClick={() =>
               void act(async () => {
-                await post(`/api/forms/${way.form}`, { values: way.values });
-                around.onAsked(key);
+                const { proposal } = await post<{ proposal: string }>(`/api/forms/${way.form}`, { values: way.values });
+                around.onAsked(key, proposal);
                 return "Nothing has changed yet. Approve it in Review.";
               })
             }
@@ -341,6 +419,7 @@ function Ways({ ways, around }: { ways: Way[]; around: Around }) {
           </button>
         );
       })}
+      </div>
     </div>
   );
 }
