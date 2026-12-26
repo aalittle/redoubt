@@ -42,8 +42,9 @@ class TripsScreen:
             " WHERE trip IS NOT NULL GROUP BY 1, 2 HAVING SUM(spend) <> 0 ORDER BY 1, 2"
         )
         counts = (
-            "SELECT trip, COUNT(DISTINCT id) AS purchases FROM ask.transactions"
-            " WHERE trip IS NOT NULL AND spend <> 0 GROUP BY 1 ORDER BY 1"
+            "SELECT trip, COUNT(DISTINCT id) FILTER (WHERE spend <> 0) AS purchases,"
+            " COUNT(DISTINCT id) AS in_all FROM ask.transactions"
+            " WHERE trip IS NOT NULL GROUP BY 1 ORDER BY 1"
         )
         return [
             _fixed(
@@ -91,7 +92,8 @@ class TripsScreen:
         parts: defaultdict[str, list[tuple[str, Decimal]]] = defaultdict(list)
         for trip, category, amount in sums.table.rows:
             parts[str(trip)].append((category or "no category yet", Decimal(amount or 0)))
-        many = {str(trip): int(count or 0) for trip, count in counted.table.rows}
+        many = {str(trip): int(count or 0) for trip, count, _ in counted.table.rows}
+        in_all = {str(trip): int(count or 0) for trip, _, count in counted.table.rows}
         rows: list[Row] = []
         for name, first, last in trips.table.rows:
             name = str(name)
@@ -103,7 +105,9 @@ class TripsScreen:
                 more = len(of_it) - SHOWN
                 shown += f", and {more} more" if more > 0 else ""
                 said.append(f"{count} purchase{'s' if count > 1 else ''}: {shown}.")
-            else:
+            if aside := in_all.get(name, 0) - count:
+                said.append(f"{aside} in it that no total counts, such as one you left out.")
+            elif not count:
                 said.append("Nothing is in it yet.")
             known = name in self.reader.vocab.trips
             rows.append(

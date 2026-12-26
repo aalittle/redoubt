@@ -6,7 +6,7 @@ dates alone, because rent and bills fall on those days too.
 
 import unicodedata
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from typing import Annotated
@@ -19,6 +19,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validat
 from household_finance.generator.profiles import format_cents
 from household_finance.splits import Purchase, purchases_where
 from household_finance.stores import normalize
+from household_finance.trip_names import core
 from redoubt.approvals import ApplyContext, ApplyError, Change
 
 Connection = psycopg.Connection[TupleRow]
@@ -57,6 +58,7 @@ class TripPurchases(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     trip: Name
+    trip_id: int  # so that one made later with the same name is not taken for it
     txns: Txns
 
     @model_validator(mode="after")
@@ -129,32 +131,48 @@ def on_its_days(conn: Connection, most_trips: int = 10) -> dict[Trip, dict[str, 
     return found
 
 
-def total(purchases: Sequence[Purchase]) -> int:
-    return sum(one.cents for one in purchases)
+def counted(conn: Connection, purchases: Sequence[Purchase]) -> dict[UUID, int]:
+    """What each counts for in a total, in cents: 0 for one that was left out after it went in."""
+    rows = conn.execute(
+        "select id, (spend * 100)::bigint from txn_spend where id = any(%s)",
+        ([one.id for one in purchases],),
+    ).fetchall()
+    return dict(rows)
 
 
-def _hold(conn: Connection, name: str) -> Trip:
+def total(conn: Connection, purchases: Sequence[Purchase]) -> int:
+    return sum(counted(conn, purchases).values())
+
+
+def _named(conn: Connection, payload: "TripPurchases") -> Trip | None:
+    return next((trip for trip in trips(conn) if trip.id == payload.trip_id), None)
+
+
+def _hold(conn: Connection, payload: "TripPurchases") -> Trip:
     """The trip, held until the end of the transaction, so two approvals can't both change it."""
     row = conn.execute(
-        "select id, name, first_day, last_day from trip where lower(name) = lower(%s) for update",
-        (name,),
+        "select id, name, first_day, last_day from trip where id = %s for update",
+        (payload.trip_id,),
     ).fetchone()
     if row is None:
-        raise ApplyError(f"there is no trip named {name!r}")
+        raise ApplyError(f"there is no trip named {payload.trip!r} any more")
     return Trip(*row)
 
 
 def why_not_added(conn: Connection, payload: AddTrip) -> str | None:
     if (found := find_trip(conn, payload.name)) is not None:
         return f"there is one named {found.name!r} already"
+    like = next((one for one in trips(conn) if core(one.name) == core(payload.name)), None)
+    if like is not None:
+        return f"Ask could not tell it from {like.name!r}; choose a name with another word in it"
     return None
 
 
 def why_not_put(conn: Connection, payload: TripPurchases) -> str | None:
     """Why these can't go in, or None. The caller holds the trip, if it will write."""
-    trip = find_trip(conn, payload.trip)
+    trip = _named(conn, payload)
     if trip is None:
-        return f"there is no trip named {payload.trip!r}"
+        return f"there is no trip named {payload.trip!r} any more"
     if not payload.txns:
         return "choose a purchase"
     where = f"{_CAN_BE_IN} and t.trip_id is null and t.id = any(%s)"
@@ -169,9 +187,9 @@ def why_not_put(conn: Connection, payload: TripPurchases) -> str | None:
 
 
 def why_not_taken(conn: Connection, payload: TripPurchases) -> str | None:
-    trip = find_trip(conn, payload.trip)
+    trip = _named(conn, payload)
     if trip is None:
-        return f"there is no trip named {payload.trip!r}"
+        return f"there is no trip named {payload.trip!r} any more"
     there = {one.id for one in purchases_in(conn, trip)}
     if not payload.txns or not set(payload.txns) <= there:
         return "that purchase is not in it any more"
@@ -179,15 +197,16 @@ def why_not_taken(conn: Connection, payload: TripPurchases) -> str | None:
 
 
 def why_not_removed(conn: Connection, payload: TripPurchases) -> str | None:
-    trip = find_trip(conn, payload.trip)
+    trip = _named(conn, payload)
     if trip is None:
-        return f"there is no trip named {payload.trip!r}"
+        return f"there is no trip named {payload.trip!r} any more"
     if {one.id for one in purchases_in(conn, trip)} != set(payload.txns):
         return "what is in it has changed since; look at it again"
     return None
 
 
 def apply_add(conn: Connection, context: ApplyContext, payload: AddTrip) -> Sequence[Change]:
+    conn.execute("lock table trip in share row exclusive mode")  # two names may be alike
     if (why := why_not_added(conn, payload)) is not None:
         raise ApplyError(why)
     row = conn.execute(
@@ -222,7 +241,7 @@ def _hold_purchases(conn: Connection, txns: Sequence[UUID]) -> None:
 
 
 def apply_put(conn: Connection, context: ApplyContext, payload: TripPurchases) -> Sequence[Change]:
-    trip = _hold(conn, payload.trip)
+    trip = _hold(conn, payload)
     _hold_purchases(conn, payload.txns)
     if (why := why_not_put(conn, payload)) is not None:
         raise ApplyError(why)
@@ -232,7 +251,7 @@ def apply_put(conn: Connection, context: ApplyContext, payload: TripPurchases) -
 def apply_take_out(
     conn: Connection, context: ApplyContext, payload: TripPurchases
 ) -> Sequence[Change]:
-    trip = _hold(conn, payload.trip)
+    trip = _hold(conn, payload)
     _hold_purchases(conn, payload.txns)
     if (why := why_not_taken(conn, payload)) is not None:
         raise ApplyError(why)
@@ -242,7 +261,7 @@ def apply_take_out(
 def apply_remove(
     conn: Connection, context: ApplyContext, payload: TripPurchases
 ) -> Sequence[Change]:
-    trip = _hold(conn, payload.trip)
+    trip = _hold(conn, payload)
     _hold_purchases(conn, payload.txns)
     if (why := why_not_removed(conn, payload)) is not None:
         raise ApplyError(why)
@@ -252,16 +271,23 @@ def apply_remove(
     return [*changes, Change("trip", str(trip.id), before, None)]
 
 
+def of_it(one: Purchase, counts: Mapping[UUID, int]) -> str:
+    """What to say after a purchase's amount when a total counts something else."""
+    count = counts.get(one.id, 0)
+    return "" if count == one.cents else f" ({format_cents(count)} of it counts)"
+
+
 def days(trip: Trip | AddTrip) -> str:
     return f"{trip.first.isoformat()} to {trip.last.isoformat()}"
 
 
-def _lines(purchases: Sequence[Purchase]) -> list[tuple[str, str]]:
+def _lines(conn: Connection, purchases: Sequence[Purchase]) -> list[tuple[str, str]]:
     """Every one of them, because dates or a category can bring in what doesn't belong."""
+    counts = counted(conn, purchases)
     return [
         (
             f"{one.on.isoformat()}, {one.category or 'no category yet'}",
-            f"{one.description}, {format_cents(one.cents)}",
+            f"{one.description}, {format_cents(one.cents)}{of_it(one, counts)}",
         )
         for one in purchases
     ]
@@ -275,7 +301,7 @@ def describe_add(conn: Connection, payload: AddTrip) -> list[tuple[str, str]]:
 
 
 def _about(conn: Connection, payload: TripPurchases, why: str | None) -> list[tuple[str, str]]:
-    trip = find_trip(conn, payload.trip)
+    trip = _named(conn, payload)
     if trip is None or why is not None:
         return [("Trip or project", payload.trip), ("Can't be approved", why or "it is gone")]
     return [("Trip or project", trip.name), ("Days", days(trip))]
@@ -286,15 +312,15 @@ def _described(
 ) -> list[tuple[str, str]]:
     """`after` is 1 when they go in and -1 when they come out."""
     about = _about(conn, payload, why)
-    trip = find_trip(conn, payload.trip)
+    trip = _named(conn, payload)
     if trip is None or why is not None:
         return about
     moved = purchases_where(conn, "t.id = any(%s)", payload.txns, most=MOST)
-    now = total(purchases_in(conn, trip))
+    now, change = total(conn, purchases_in(conn, trip)), after * total(conn, moved)
     return [
         *about,
-        *_lines(moved),
-        ("Its total", f"{format_cents(now)}, then {format_cents(now + after * total(moved))}"),
+        *_lines(conn, moved),
+        ("Its total", f"{format_cents(now)}, then {format_cents(now + change)}"),
         ("Categories and other totals", "stay the same"),
     ]
 
@@ -322,4 +348,4 @@ def describe_remove(conn: Connection, payload: TripPurchases) -> list[tuple[str,
 
 
 def draft(trip: Trip, txns: Sequence[UUID]) -> dict[str, object]:
-    return TripPurchases(trip=trip.name, txns=list(txns)).model_dump(mode="json")
+    return TripPurchases(trip=trip.name, trip_id=trip.id, txns=list(txns)).model_dump(mode="json")

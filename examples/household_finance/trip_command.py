@@ -23,9 +23,11 @@ from household_finance.trips import (
     Trip,
     TripPurchases,
     can_be_in,
+    counted,
     days,
     draft,
     find_trip,
+    of_it,
     purchases_in,
     total,
     trips,
@@ -43,11 +45,13 @@ def _trip(conn: Connection, name: str) -> Trip:
     return trip
 
 
-def _show(purchases: Sequence[Purchase]) -> None:
+def _show(conn: Connection, purchases: Sequence[Purchase]) -> None:
+    counts = counted(conn, purchases)
     for one in purchases:
         print(
             f"{one.id}  {one.on.isoformat()}  {format_cents(one.cents):>10}  "
             f"{one_line(one.description)}  ({one_line(one.category or 'no category')})"
+            f"{of_it(one, counts)}"
         )
 
 
@@ -70,7 +74,7 @@ def run_list(conn: Connection, member: Member, args: argparse.Namespace) -> int:
     found = trips(conn)
     for trip in found:
         there = purchases_in(conn, trip)
-        amount = format_cents(total(there))
+        amount = format_cents(total(conn, there))
         print(f"{one_line(trip.name)}  {days(trip)}  {len(there)} purchases  {amount}")
     if not found:
         print("There are no trips or projects yet.")
@@ -79,8 +83,8 @@ def run_list(conn: Connection, member: Member, args: argparse.Namespace) -> int:
 
 def run_show(conn: Connection, member: Member, args: argparse.Namespace) -> int:
     there = purchases_in(conn, _trip(conn, args.name))
-    _show(there)
-    print(f"{len(there)} purchases, {format_cents(total(there))} in all.")
+    _show(conn, there)
+    print(f"{len(there)} purchases, {format_cents(total(conn, there))} in all.")
     return 0
 
 
@@ -91,7 +95,7 @@ def run_find(conn: Connection, member: Member, args: argparse.Namespace) -> int:
         found, where = can_be_in(conn, trip, most=most), "on its days"
     else:
         found, where = can_be_in(conn, None, args.text, most=most), "with that in the name"
-    _show(found)
+    _show(conn, found)
     if len(found) == most:
         print(f"These are the newest {most}.")
     if not found:

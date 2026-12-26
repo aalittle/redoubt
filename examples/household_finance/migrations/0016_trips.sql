@@ -66,3 +66,8 @@ alter view ask.transactions set (security_barrier = true);
 
 create view ask.trips with (security_barrier = true) as
   select name, first_day, last_day from trip;
+
+-- What each purchase counts for, for the cards and commands, which run as the app. One definition,
+-- so that they can't disagree with an answer. The read role can't see this schema.
+create view txn_spend with (security_barrier = true) as
+  select id, sum(spend)::numeric(12,2) as spend from ask.transactions group by id;

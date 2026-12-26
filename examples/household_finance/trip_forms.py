@@ -84,7 +84,7 @@ def _groups(conn: Connection) -> tuple[dict[str, tuple[Trip, list[UUID]]], list[
         under: list[str] = []
         for category, purchases in groups.items():
             many = f"{len(purchases)} purchase{'s' if len(purchases) > 1 else ''}"
-            label = f"{trip.name}: {category}, {many}, {format_cents(total(purchases))}"
+            label = f"{trip.name}: {category}, {many}, {format_cents(total(conn, purchases))}"
             found[label] = trip, [one.id for one in purchases]
             under.append(label)
         sections.append(Section(trip.name, under))

@@ -15,7 +15,11 @@ Status: proposed (#231, part of #172)
 - **Only what a total counts can go in**: posted purchases, and refunds that have a category. One left out of totals later drops out of the trip's total too, and the answer says so.
 - **All parts of a split purchase are in the trip** that the purchase is in.
 - **Ask reads the name.** With "trip", "project", "holiday" or "vacation" beside it, it is always the trip. Alone, it is the trip unless it is also a category, a store's full name, or a common word such as May. If it is only part of a store's name, the question is declined, and says what to type.
-- **Leaving a trip out, comparing two, and a share of one are declined.**
+- **Every other word in a question about a trip has to be one the reader knows.** "Everything but Lisbon", "dining instead of Lisbon" and "the first day of the Lisbon trip" are declined, with the word that stopped it. A list of the ways to leave something out was tried first, and a second reader got round it in 14 ways.
+- **Two trips can't have names that Ask can't tell apart**, such as "Kitchen" and "Kitchen renovation". Part of a name, such as "Lisbon" for "Lisbon 2025", is declined.
+- **Comparing two trips, and a share of one, are declined.**
+- **The cards, the commands, the page and Ask count the same.** The cards and commands run as the app, which can't read the `ask` views. The view `txn_spend` gives them each purchase's `spend` from `ask.transactions`, so there is one definition.
+- **A proposal holds the trip's number as well as its name.** An old one does not reach a new trip with the same name.
 - **Removing a trip leaves its purchases.** It needs the list the person saw. If that has changed since, nothing is removed.
 
 ## Alternatives considered
