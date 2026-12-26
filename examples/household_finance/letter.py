@@ -7,7 +7,7 @@ See ADR 0048.
 """
 
 from calendar import monthrange
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import replace
 from decimal import Decimal
 from hashlib import sha256
@@ -31,17 +31,22 @@ from household_finance.home import (
     UNEVEN,
     HomeScreen,
     money,
+    month_name,
     totals,
 )
 from household_finance.left_out import LEFT_OUT
 from household_finance.money_question import MONEY_IN
 from household_finance.reading import STORE_SQL, FinanceReader, FinanceReading, with_stores
+from household_finance.year import YearFound, YearScreen
 from redoubt.reading import Reading, ReadingField
 from redoubt.surface import (
     Answers,
     Block,
+    Buildup,
     Fact,
     Figure,
+    Line,
+    Lines,
     Listing,
     Notices,
     Paragraph,
@@ -53,7 +58,8 @@ from redoubt.surface import (
 )
 from redoubt.tools import ToolResult
 
-BY_NOW, BY_STORE = "by_now", "by_store"
+BY_NOW, BY_STORE, HOW_OFTEN = "by_now", "by_store", "how_often"
+YEAR = "year_"  # before the id of a question that is the Trends screen's
 TOTAL, OVER, NO_CATEGORY_PICK = "total", "over", "no_category"  # what can be opened
 NAMED = 3  # categories in the sentence that says what differs the most
 COUNTED = ("One thing looks", "Two things look", "Three things look", "Four things look")
@@ -88,6 +94,7 @@ class _Base:
         self.home = home
         self.reader: FinanceReader = home.reader
         self._rows = rows
+        self.year = YearScreen(home.reader, home.today, rows)
         self.month = home.months[-1]
         self.now = f"{home.today:%B}"
 
@@ -100,21 +107,11 @@ class _Base:
     def by_now(self) -> Question:
         """Each category this month, and in all full months up to the same day. The day is the last
         one with anything on it, as in `pace`: the newest file may have ended before today."""
-        length = monthrange(int(self.month[:4]), int(self.month[5:]))[1]
-        uneven = self.home.uneven
-        without = f" AND (category IS NULL OR category <> '{uneven[0]}')" if uneven else ""
-        this = f"month = '{self.month}'"
-        day = "EXTRACT(DAY FROM posted_on)"
-        sql = (
-            f"{full_months_sql(self.home.months[:-1], uneven)},"
-            f" stop AS (SELECT MAX({day}) AS day FROM ask.transactions"
-            f" WHERE {this} AND spend <> 0{without})"
-            f" SELECT category, COALESCE(SUM(spend) FILTER (WHERE {this}), 0) AS this_month,"
-            f" COALESCE(SUM(spend) FILTER (WHERE NOT {this}), 0) AS full_months"
-            f" FROM ask.transactions CROSS JOIN stop WHERE spend <> 0{without} AND ({this}"
-            # On the last day of a short month, what a longer one had after it counts too.
-            f" OR (month IN (SELECT month FROM full_months) AND ({day} <= stop.day"
-            f" OR stop.day = {length}))) GROUP BY category ORDER BY category"
+        sql = self._to_the_same_day(
+            lambda this: (
+                f"COALESCE(SUM(spend) FILTER (WHERE {this}), 0) AS this_month,"
+                f" COALESCE(SUM(spend) FILTER (WHERE NOT {this}), 0) AS full_months"
+            )
         )
         fields = (
             ReadingField(
@@ -127,6 +124,68 @@ class _Base:
         )
         label = f"{self.now} and a usual month up to the same day, by category"
         return Question(BY_NOW, label, Reading(fields, sql))
+
+    def how_often(self) -> Question:
+        """How many purchases there were in each category, and what they came to. Refunds are left
+        out: they are not one more visit."""
+        bought = "spend > 0"
+        sql = self._to_the_same_day(
+            lambda this: ", ".join(
+                f"COUNT(*) FILTER (WHERE {bought} AND {when}) AS {name}_count,"
+                f" COALESCE(SUM(spend) FILTER (WHERE {bought} AND {when}), 0) AS {name}_total"
+                for name, when in (("this", this), ("full", f"NOT {this}"))
+            )
+        )
+        fields = (
+            ReadingField(
+                "measure",
+                f"purchases and what they came to, in {self.now}, and in all full months together"
+                " to the same day",
+                "fixed",
+            ),
+            ReadingField("group_by", "category", "fixed"),
+            ReadingField("months", "this one, and up to 12 full ones before it", "fixed"),
+        )
+        return Question(HOW_OFTEN, "How many purchases, by category", Reading(fields, sql))
+
+    def _to_the_same_day(self, measures: Callable[[str], str]) -> str:
+        """`measures` gets what is true of a row of this month, and gives the columns to add up."""
+        length = monthrange(int(self.month[:4]), int(self.month[5:]))[1]
+        uneven = self.home.uneven
+        without = f" AND (category IS NULL OR category <> '{uneven[0]}')" if uneven else ""
+        this = f"month = '{self.month}'"
+        day = "EXTRACT(DAY FROM posted_on)"
+        return (
+            f"{full_months_sql(self.home.months[:-1], uneven)},"
+            f" stop AS (SELECT MAX({day}) AS day FROM ask.transactions"
+            f" WHERE {this} AND spend <> 0{without})"
+            f" SELECT category, {measures(this)}"
+            f" FROM ask.transactions CROSS JOIN stop WHERE spend <> 0{without} AND ({this}"
+            # On the last day of a short month, what a longer one had after it counts too.
+            f" OR (month IN (SELECT month FROM full_months) AND ({day} <= stop.day"
+            f" OR stop.day = {length}))) GROUP BY category ORDER BY category"
+        )
+
+    def yearly(self, wanted: Collection[str] | None = None) -> list[Question]:
+        """The Trends screen's questions, all of them or those with these ids. Home has some of the
+        same ids for other months, so these get a name of their own."""
+        return [
+            replace(to_read(question), id=YEAR + question.id)
+            for question in self.year.questions()
+            if wanted is None or question.id in wanted
+        ]
+
+    def each_month(self, name: str, question: str, answers: Answers) -> list[Block]:
+        """The last 12 full months and this one, for what was opened."""
+        found = totals(answers.get(YEAR + question))
+        if not found:
+            return []
+        started = min(month for month in found if month is not None)
+        shown = [month for month in self.year.months[1:] if month >= started]
+        if len(shown) < ENOUGH:
+            return []
+        points = self.year.points(found, shown)
+        return [Lines("Each month", [Line(name, points, YEAR + question)])]
 
 
 def compared(home: HomeScreen, answers: Answers) -> tuple[int, Decimal, Decimal, list[Part]] | None:
@@ -159,7 +218,12 @@ class LetterScreen(_Base):
 
     def questions(self) -> Sequence[Question]:
         # Reading comes first here. Leaving a purchase out stays on Home for now.
-        return [*(to_read(question) for question in self.home.questions()), self.by_now()]
+        return [
+            *(to_read(question) for question in self.home.questions()),
+            self.by_now(),
+            self.how_often(),
+            *self.yearly(),
+        ]
 
     def picked(self, pick: str) -> Screen | None:
         if pick == TOTAL:
@@ -208,6 +272,7 @@ class LetterScreen(_Base):
         found = [
             Paragraph(title, title=True),
             Paragraph(self._usual(by_month, answers)),
+            self._chart(by_month, answers),
             self._odd(answers),
             self._unfiled(by_category),
             self._aside(by_category, answers),
@@ -218,8 +283,19 @@ class LetterScreen(_Base):
         if waiting is None:
             said.append(Paragraph(["I can't tell whether some money in still needs your answer."]))
         said += [money_in.block(one) for one in waiting or ()]
+        # Last, and in one place, so that they are easy to move to another page.
+        if findings := Findings(self, answers).lines():
+            said.append(Lines("What stands out", findings))
         behind = [money_in.behind(one) for one in waiting or ()]
         return ScreenView(headline, "", said, self._limits(by_month), behind)
+
+    def _chart(self, by_month: Mapping[str | None, Decimal], answers: Answers) -> Buildup | None:
+        """Home's own chart. Left out when the answers behind the sentences don't agree."""
+        by_day = totals(answers[BY_DAY])
+        if by_day is None or compared(self.home, answers) is None:
+            return None
+        found = self.home.day_by_day(by_day, self.home.full_months(by_month))
+        return None if found is None else self.home.buildup(f"{self.now}, day by day", found)
 
     def _usual(self, by_month: Mapping[str | None, Decimal], answers: Answers) -> Said:
         if len(self.home.full_months(by_month)) < ENOUGH:
@@ -331,6 +407,107 @@ class LetterScreen(_Base):
         return limits
 
 
+class Findings:
+    """Up to three things the figures show, each with a line of its months. They say what differed.
+    Why is something the figures don't hold, so it is never said."""
+
+    def __init__(self, letter: LetterScreen, answers: Answers) -> None:
+        self.letter = letter
+        self.answers = answers
+        self.asked = {
+            name.removeprefix(YEAR): answer
+            for name, answer in answers.items()
+            if name.startswith(YEAR)
+        }
+        self.found = letter.year.found(self.asked) if BY_MONTH in self.asked else None
+
+    def lines(self) -> list[Line]:
+        if self.found is None or len(self.found.full) < ENOUGH:
+            return []
+        found = (self._most(self.found), self._often(self.found), self._changed(self.found))
+        return [line for line in found if line is not None]
+
+    def _total(self, found: YearFound, label: str, note: str) -> Line:
+        points = self.letter.year.points(found.by_month, found.shown)
+        return Line(label, points, YEAR + BY_MONTH, note)
+
+    def _most(self, found: YearFound) -> Line | None:
+        amounts = {month: found.by_month.get(month, Decimal(0)) for month in found.full}
+        most = max(amounts, key=lambda month: (amounts[month], month))
+        average = sum(amounts.values(), Decimal(0)) / len(amounts)
+        if money(amounts[most]) == money(average):
+            return None  # every month came to the same
+        return self._total(
+            found,
+            f"{month_name(most)} came to the most",
+            f"{money(amounts[most])}, which is {money(amounts[most] - average)} over the average of"
+            f" the {len(amounts)} full months before this one.",
+        )
+
+    def _often(self, found: YearFound) -> Line | None:
+        """Of the category that is furthest from usual: is it more purchases, or dearer ones?"""
+        beside = compared(self.letter.home, self.answers)
+        answer = self.answers.get(HOW_OFTEN)
+        if beside is None or answer is None or answer.table is None:
+            return None
+        day, _, _, parts = beside
+        full = len(self.letter.home.full_months(totals(self.answers[BY_MONTH]) or {}))
+        counted = {row[0]: row[1:] for row in answer.table.rows}
+        lines = {line.label: line for line in found.lines}
+        for part in sorted(parts, key=lambda part: (-abs(part.gap), part.category or "")):
+            if part.category not in lines or part.category not in counted or not part.gap:
+                continue
+            count, total, past_count, past_total = (
+                Decimal(str(value or 0)) for value in counted[part.category]
+            )
+            usually = past_count / full
+            if not count or usually < 1:
+                continue  # with less than one a month there is no usual size to speak of
+            each, was = total / count, past_total / past_count
+            by_count, by_size = (count - usually) * was, (each - was) * count
+            if abs(by_count) >= abs(by_size):
+                how = "more often" if count > usually else "less often"
+            else:
+                how = "for more each time" if each > was else "for less each time"
+            many = "1 purchase" if count == 1 else f"{count} purchases"
+            return replace(
+                lines[part.category],
+                label=f"{part.category}: you bought {how}",
+                question=YEAR + category_question(part.category),
+                note=f"{many} by {self.letter.now} {day}, and usually {_about(usually)} by then."
+                f" {money(each)} each on average, and usually {money(was)}.",
+            )
+        return None
+
+    def _changed(self, found: YearFound) -> Line | None:
+        """Only what `trend.py` finds. With too few months, nothing is said about a trend."""
+        if not found.halves:
+            return None
+        months = f"the last {len(found.halves) // 2} full months"
+        unknown = f" I can't tell for {', '.join(found.unknown)}." if found.unknown else ""
+        if not found.changed:
+            return self._total(
+                found,
+                "No category has clearly changed",
+                f"I compared {months} with as many before them. A small change can be missed."
+                f"{unknown}",
+            )
+        lines = [line for line in found.lines if line.label in found.changed]
+        first, *others = lines
+        also = f" Also changed: {', '.join(line.label for line in others)}." if others else ""
+        return replace(
+            first,
+            label=f"{first.label} has changed this year",
+            question=YEAR + first.question,
+            note=f"{first.note}{also}{unknown}",
+        )
+
+
+def _about(count: Decimal) -> str:
+    """An average number of purchases: 3, or 3.4."""
+    return f"{count:.1f}".removesuffix(".0")
+
+
 class CategoriesLook(_Base):
     """This month's total, by category. The lines add up to it."""
 
@@ -344,7 +521,8 @@ class CategoriesLook(_Base):
             excluded_categories=self.home.uneven,
         )
         stated, rows = self.reader.stated(reading), self.reader.rows_sql(reading)
-        return [to_read(Question(THIS_MONTH, f"Spending in {self.now}, by category", stated, rows))]
+        label = f"Spending in {self.now}, by category"
+        return [to_read(Question(THIS_MONTH, label, stated, rows)), *self.yearly([BY_MONTH])]
 
     def draw(self, answers: Answers) -> ScreenView:
         headline = f"{self.now} so far, by category"
@@ -358,7 +536,10 @@ class CategoriesLook(_Base):
         ]
         note = f"{money(sum(found.values(), Decimal(0)))} in all"
         note += f"{self.home.aside([self.month])}."
-        return ScreenView(headline, "", [Listing(headline, rows, THIS_MONTH, note)])
+        listing = Listing(headline, rows, THIS_MONTH, note)
+        return ScreenView(
+            headline, "", [listing, *self.each_month("All categories", BY_MONTH, answers)]
+        )
 
 
 class DifferenceLook(_Base):
@@ -453,7 +634,8 @@ class StoresLook(_Base):
         reading = self._reading()
         rows = self._filed_here(self.reader.rows_sql(reading))
         label = f"{self.label}, by store"
-        return [to_read(Question(BY_STORE, label, self._stated(reading), rows))]
+        asked = to_read(Question(BY_STORE, label, self._stated(reading), rows))
+        return [asked, *self.yearly([category_question(self.category)] if self.category else [])]
 
     def find(self, question_id: str) -> Question | None:
         stores = self.reader.vocab.merchants
@@ -488,4 +670,7 @@ class StoresLook(_Base):
         ]
         note = f"{money(sum(found.values(), Decimal(0)))} in all."
         behind = [self._behind(store) for store in found if store in known]
-        return ScreenView(self.label, "", [Listing(self.label, rows, BY_STORE, note)], (), behind)
+        blocks: list[Block] = [Listing(self.label, rows, BY_STORE, note)]
+        if self.category is not None:
+            blocks += self.each_month(self.category, category_question(self.category), answers)
+        return ScreenView(self.label, "", blocks, (), behind)
