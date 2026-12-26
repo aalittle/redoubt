@@ -695,6 +695,7 @@ def test_the_letter_opens_the_rows_behind_a_number_and_home_is_gone(owner: Brows
     assert owner.http.get("/api/pack").json()["screens"] == [
         {"name": "year", "title": "Trends"},
         {"name": "regular", "title": "Regular payments"},
+        {"name": "trips", "title": "Trips and projects"},
     ]
     shown = owner.http.get("/api/screens/letter").json()
     assert shown["error"] is None and shown["view"]["headline"]
