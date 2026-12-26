@@ -242,6 +242,22 @@ class Starting(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class FileQuestion:
+    """What an importer must be told before it can read a file. Nothing has been saved.
+
+    The page shows the row and the fields, sends the answers back with the same file, and offers
+    the import only once `reads` says what the answers come to and there is no `problem`."""
+
+    title: str
+    intro: str
+    row: Sequence[tuple[str, str]]  # one row of the file: what each part is called, and holds
+    fields: Sequence[FormField]
+    reads: Sequence[str] = ()  # rows of the file in words, read with these answers
+    note: str = ""
+    problem: str = ""
+
+
 class FileImporter(Protocol):
     @property
     def title(self) -> str: ...
@@ -253,8 +269,11 @@ class FileImporter(Protocol):
         trace_root: Path,
         data: bytes,
         values: Mapping[str, str],
-    ) -> Sequence[str]:
-        """Import one file, trace it, and return a summary as lines. `member` is None only for the
+        sure: bool = False,
+    ) -> Sequence[str] | FileQuestion:
+        """Import one file, trace it, and return a summary as lines. Or save nothing and return a
+        question, whose answers come back in `values`. `sure` means that the person has seen what
+        their answers come to; without it, answers alone never import. `member` is None only for the
         very first import, which creates the household, and must fail if one exists by then.
         Raises SurfaceError if it refuses the file."""
         ...

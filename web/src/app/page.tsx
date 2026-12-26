@@ -28,12 +28,17 @@ export default function Page() {
   const [changes, setChanges] = useState(0); // times something here may have changed the data
   const [looks, setLooks] = useState(0); // times the person came back to this window
   const [wanted, setWanted] = useState<(Wanted & { member: string }) | null>(null); // to open
+  const nobody = useRef(false); // nobody existed yet when this page last looked
+  // The person the first import made. Nobody was here before them, so nothing needs clearing away.
+  const [founder, setFounder] = useState<string | null>(null);
   const { busy, note, act } = useAction();
 
   const load = useCallback(async () => {
     const now = await get<Session>("/api/session");
     setToken(now.csrf);
     setSession(now);
+    if (nobody.current && now.member) setFounder(now.member.id);
+    nobody.current = now.members.length === 0;
     const ready = now.member !== null || now.members.length === 0;
     setPack(ready ? await get<Pack>("/api/pack") : null);
     if (now.members.length === 0) setScreen("Import"); // and it stays there to say how it went
@@ -185,7 +190,7 @@ export default function Page() {
       />}
       {/* The key makes each screen start again after a switch, so nothing of the last member stays.
           It has the member too, because another tab can switch the profile for this one. */}
-      <main key={`${switches} ${member?.id}`} id="main" ref={main} tabIndex={-1}>
+      <main key={`${switches} ${member?.id === founder ? undefined : member?.id}`} id="main" ref={main} tabIndex={-1}>
         <Message note={note} />
         {session && !member && !first && <p className="plain">Choose who you are, at the top right.</p>}
         {/* Hidden, not removed: an answer is kept only in the page, so it must outlive a look at
