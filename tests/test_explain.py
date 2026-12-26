@@ -23,7 +23,6 @@ from household_finance.explain import (
 )
 from household_finance.generator.household import DEFAULT_SEED, build_clean
 from household_finance.home import BY_MONTH
-from household_finance.letter import LetterScreen
 from household_finance.reading import FinanceReader, Vocabulary, months_back, with_stores
 from household_finance.spend import build_pack
 from household_finance.year import YearScreen
@@ -266,23 +265,22 @@ def test_every_month_adds_up_to_the_cent_from_the_purchases(
         assert total == month - usual and counted == month
 
 
-def test_a_usual_month_is_the_one_home_shows(
+def test_a_usual_month_is_the_one_the_letter_draws(
     built_settings: DbSettings, screen: YearScreen, tmp_path: Path
 ) -> None:
     surface = build_pack(built_settings, today=lambda: TODAY).surface
-    assert surface is not None and isinstance(surface.letter, LetterScreen)
-    home = open_screen(surface.letter.home, "household_finance", tmp_path, caller=CALLER)
-    figures = {b["label"]: b for b in home["view"]["blocks"] if b["type"] == "figure"}
+    assert surface is not None and surface.letter is not None
+    letter = open_screen(surface.letter, "household_finance", tmp_path, caller=CALLER)
+    (chart,) = [b for b in letter["view"]["blocks"] if b["type"] == "buildup"]
+    usual = chart["usual"][-1]["value"]  # at the end of the month
     closer = screen.picked(NOVEMBER)
     assert closer is not None
     shown = open_screen(closer, "household_finance", tmp_path, caller=CALLER)
     without = {b["label"]: b for b in shown["view"]["blocks"] if b["type"] == "figure"}
     if "Without Travel" in without:
-        said = without["Without Travel"]
-        assert f"usually {figures['A usual month']['value']}" in said["note"]
-        assert said["value"].removesuffix(" usual") in figures["November 2026"]["note"]
+        assert f"usually {usual}" in without["Without Travel"]["note"]
     else:
-        assert without["A usual month"]["value"] == figures["A usual month"]["value"]
+        assert without["A usual month"]["value"] == usual
 
 
 def test_the_stores_and_the_largest_purchase_are_real(

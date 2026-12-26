@@ -235,14 +235,14 @@ def test_a_price_rise_is_seen_across_the_two_names(
         surface = build_pack(built_settings, today=lambda: TODAY).surface
         assert surface is not None and isinstance(surface.letter, LetterScreen)
         caller = Caller(uuid4(), "owner", "web", uuid4())
-        found = open_screen(surface.letter.home, "household_finance", world.traces, caller=caller)
+        found = open_screen(surface.letter, "household_finance", world.traces, caller=caller)
         assert all(question["error"] is None for question in found["questions"])
-        blocks = [b for b in found["view"]["blocks"] if b["type"] == "notices"]
-        return [item["label"] for block in blocks for item in block["items"]]
+        blocks = [b for b in found["view"]["blocks"] if b["type"] == "paragraph"]
+        return [way["label"] for block in blocks for way in block["ways"]]
 
     assert flagged() == []
     match(world, "smly services", "streamly")
-    assert flagged() == ["STREAMLY went up by $2.50 a month"]
+    assert flagged() == ["Expected: STREAMLY went up by $2.50 a month"]
 
 
 def test_homes_checks_fit_in_a_query_however_many_names_there_are() -> None:

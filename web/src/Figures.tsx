@@ -11,8 +11,6 @@ import {
   type ScreenShown,
   type Since,
 } from "./api";
-import { GroupRow, reject, save } from "./GroupRow";
-import { leading, version } from "./groups";
 import { asText, Heading, Info, Message, useAction, when } from "./shared";
 import { amount, before, place, said, type Moved, type Sliders } from "./sliders";
 import type { Target } from "./Talk";
@@ -210,16 +208,6 @@ export function Blocks({
           <Apart key={index} block={block} title={Title} onPress={press} />
         ) : block.type === "choice" ? (
           <Closer key={index} block={block} asOf={shown.run_id} around={around} />
-        ) : block.type === "queue_link" && pack.queue ? (
-          <Decisions
-            key={index}
-            block={block}
-            pack={pack}
-            owner={owner}
-            asOf={shown.run_id}
-            onChanged={onChanged}
-            onReview={onReview}
-          />
         ) : null,
       )}
       <section>
@@ -851,84 +839,6 @@ export function OneQuestion({
 }
 
 const EMPTY: Queue = { items: [], choices: [], sections: [], first: [] };
-
-/** The few decisions most worth making, here beside the figures they change. */
-function Decisions({
-  block,
-  pack,
-  owner,
-  asOf,
-  onChanged,
-  onReview,
-}: {
-  block: Of<"queue_link">;
-  pack: Pack;
-  owner: boolean;
-  asOf: string; // the run the figures came from: new figures, so look at the queue again
-  onChanged: () => void;
-  onReview: () => void;
-}) {
-  const [queue, setQueue] = useState(EMPTY);
-  const [lost, setLost] = useState(false); // the queue could not be read
-  const [off, setOff] = useState<ReadonlySet<string>>(new Set());
-  const { busy, note, act } = useAction();
-  const load = useCallback(async () => {
-    try {
-      setQueue(await get<Queue>("/api/queue"));
-      setLost(false);
-    } catch {
-      setQueue(EMPTY);
-      setLost(true);
-    }
-  }, []);
-  useEffect(() => {
-    void load();
-  }, [load, asOf]);
-  const change = (work: () => Promise<string>) =>
-    act(async () => {
-      try {
-        return await work();
-      } finally {
-        await load();
-        onChanged(); // and the figures are asked again
-      }
-    });
-  const groups = leading(queue, block.show);
-  if (groups.length === 0 && !lost && !note) return null;
-  return (
-    <section className="decisions">
-      <Heading about="queue">Worth settling first</Heading>
-      <Message note={note} />
-      {lost && <p className="note bad">What is waiting can't be read right now.</p>}
-      {groups.length > 0 && <p>{block.note}</p>}
-      {groups.length > 0 && !owner && <p className="quiet">You are a viewer. Only an owner can decide these.</p>}
-      {groups.length > 0 && queue.choices.length === 0 && (
-        <p className="quiet">There is nothing to choose from yet. Add some in Review.</p>
-      )}
-      <ul className="groups">
-        {groups.map(({ group, note }) => (
-          <GroupRow
-            key={version(group)}
-            group={group}
-            note={note}
-            same={pack.wording.group}
-            off={off}
-            setOff={setOff}
-            options={queue.choices}
-            sections={queue.sections}
-            owner={owner}
-            disabled={busy}
-            onSave={(items, choice, also) => change(() => save(items, choice, pack.wording.item, also))}
-            onReject={(ids) => change(() => reject(ids))}
-          />
-        ))}
-      </ul>
-      <button className="go" onClick={onReview}>
-        {block.label}
-      </button>
-    </section>
-  );
-}
 
 const WHOLE = 16; // characters: a date, an amount or a short name stays on one line
 

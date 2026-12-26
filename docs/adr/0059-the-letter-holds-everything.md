@@ -41,6 +41,8 @@ The letter was read-only beside eight screens. To leave one purchase out, or to 
 | Agent | How it did, what it may do, its tests | Enclosed: What I may do |
 | Every screen | The three promises and their proof | The foot of the page |
 
+Home's own code is deleted. What it said about how odd charges are checked, and how the finish of the month is worked out, is now under "What this leaves out" in the letter.
+
 One thing is gone: Home showed a category as a range, up to every purchase that could still join it. The letter shows what is filed, and beside it what is in pencil.
 
 ## Rejected

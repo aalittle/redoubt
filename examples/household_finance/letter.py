@@ -1,9 +1,8 @@
-"""The letter: one page of sentences about where this month stands, in place of a screen of tiles.
+"""The letter: one page of sentences about where this month stands.
 
-It asks Home's own questions, so its figures are Home's. One more question sets each category
-against a usual month up to the same day. Every number opens what it is made of: the
-categories, then the stores in one, then the purchases. It changes nothing, and no model runs.
-See ADR 0048.
+It asks the questions in `home.py`, and one more that sets each category against a usual month up to
+the same day. Every number opens what it is made of: the categories, then the stores in one, then
+the purchases. It changes nothing, and no model runs. See ADR 0048.
 """
 
 from calendar import monthrange
@@ -30,7 +29,7 @@ from household_finance.home import (
     THIS_MONTH,
     UNEVEN,
     UNFILED,
-    HomeScreen,
+    MonthFigures,
     money,
     month_name,
     totals,
@@ -95,7 +94,7 @@ class _Base:
 
     name = "letter"
 
-    def __init__(self, home: HomeScreen, rows: Callable[[str], ToolResult]) -> None:
+    def __init__(self, home: MonthFigures, rows: Callable[[str], ToolResult]) -> None:
         self.home = home
         self.reader: FinanceReader = home.reader
         self._rows = rows
@@ -104,7 +103,7 @@ class _Base:
         self.now = f"{home.today:%B}"
 
     def run(self, sql: str) -> ToolResult:
-        return self._rows(sql)  # as Home does: a year of days is many rows
+        return self._rows(sql)  # not the reader's runner: a year of days is more rows than it gives
 
     def rows(self, sql: str) -> ToolResult:
         return self._rows(sql)
@@ -172,8 +171,8 @@ class _Base:
         )
 
     def yearly(self, wanted: Collection[str] | None = None) -> list[Question]:
-        """The Trends screen's questions, all of them or those with these ids. Home has some of the
-        same ids for other months, so these get a name of their own."""
+        """The Trends screen's questions, all of them or those with these ids. This month's have
+        some of the same ids for other months, so these get a name of their own."""
         return [
             replace(to_read(question), id=YEAR + question.id)
             for question in self.year.questions()
@@ -193,7 +192,9 @@ class _Base:
         return [Lines("Each month", [Line(name, points, YEAR + question)])]
 
 
-def compared(home: HomeScreen, answers: Answers) -> tuple[int, Decimal, Decimal, list[Part]] | None:
+def compared(
+    home: MonthFigures, answers: Answers
+) -> tuple[int, Decimal, Decimal, list[Part]] | None:
     """(the day, this month, a usual month by then, each category's part of the difference), or None
     if there is too little to compare or the answers don't agree with each other."""
     by_month, by_day = totals(answers[BY_MONTH]), totals(answers[BY_DAY])
@@ -273,10 +274,11 @@ class LetterScreen(_Base):
             " so far.",
         ]
         by_category = totals(answers[THIS_MONTH])
+        chart = self._chart(by_month, answers)
         found = [
             Paragraph(title, title=True),
             Paragraph(self._usual(by_month, answers)),
-            self._chart(by_month, answers),
+            chart,
             self._odd(answers),
             self._aside(by_category, answers),
         ]
@@ -293,10 +295,16 @@ class LetterScreen(_Base):
         # Also when nothing this month waits: an earlier month can, and signing is confirmed here.
         said.append(QueueLink("See them in Review"))
         behind = [money_in.behind(one) for one in waiting or ()]
-        return ScreenView(headline, "", said, self._limits(by_month), behind)
+        limits = [
+            *self._limits(by_month),
+            self.home.flags.limit(self.home.flags.block(answers)),
+            None if chart is None else self.home.finish_limit(chart),
+        ]
+        said_of = [limit for limit in limits if limit is not None]
+        return ScreenView(headline, "", said, said_of, behind)
 
     def _chart(self, by_month: Mapping[str | None, Decimal], answers: Answers) -> Buildup | None:
-        """Home's own chart. Left out when the answers behind the sentences don't agree."""
+        """The month, day by day. Left out when the answers behind the sentences don't agree."""
         by_day = totals(answers[BY_DAY])
         if by_day is None or compared(self.home, answers) is None:
             return None
@@ -627,7 +635,7 @@ class StoresLook(_Base):
     """One category this month, by store. Each store opens its purchases."""
 
     def __init__(
-        self, home: HomeScreen, rows: Callable[[str], ToolResult], category: Category
+        self, home: MonthFigures, rows: Callable[[str], ToolResult], category: Category
     ) -> None:
         super().__init__(home, rows)
         self.category = category
