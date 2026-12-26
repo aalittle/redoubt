@@ -57,6 +57,7 @@ from redoubt.db.settings import DbSettings
 from redoubt.injection import strip_controls, strip_controls_value
 from redoubt.members import Member, list_members
 from redoubt.memory import MAX_TEXT, Entry, MemberMemory, MemorySetup, MemoryUnavailable
+from redoubt.people import ADD_MEMBER, asked_for
 from redoubt.providers.base import ModelProvider
 from redoubt.reading import Reader
 from redoubt.screens import open_rows, open_screen
@@ -71,6 +72,7 @@ from redoubt.surface import (
     Screen,
     SurfaceError,
 )
+from redoubt.tools import Role
 from redoubt.trace import (
     Blocked,
     ErrorEvent,
@@ -125,6 +127,11 @@ class _Body(BaseModel):
 
 class ChooseMember(_Body):
     member: UUID
+
+
+class PersonBody(_Body):
+    name: Text = Field(max_length=200)
+    role: Role
 
 
 class Decision(_Body):
@@ -339,6 +346,31 @@ def create_app(services: Services) -> Guard:
         cookie = new_cookie(cookie_key, member.id)
         set_cookie(response, cookie)
         return {"member": _member(member), "csrf": csrf_token(csrf_key, cookie)}
+
+    @app.post("/api/people")
+    def add_person(body: PersonBody, request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        """Only asks. The person is added when an owner approves it, as with any other change."""
+        trace_id = uuid4()
+        path = trace_path(services.trace_root, trace_id, datetime.now(UTC).date())
+        with database() as conn:
+            member = owner_of(conn, request, "add a person")
+            wanted = asked_for(conn, body.name, body.role)
+            with (
+                TraceWriter(path, trace_id) as trace,
+                database_errors_traced(trace, "propose a person"),
+            ):
+                proposal = create_proposal(
+                    conn,
+                    services.kinds,
+                    trace,
+                    kind=ADD_MEMBER.name,
+                    payload=wanted.model_dump(mode="json"),
+                    reason="added by hand",
+                    proposed_by=member.id,
+                    source="web form: people",
+                    affected_rows=2,  # the person, and their place in the household
+                )
+        return {"proposal": str(proposal)}
 
     # --- proposals ---
 

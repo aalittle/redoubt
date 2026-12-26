@@ -32,7 +32,7 @@ from starlette.websockets import WebSocketDisconnect
 from test_promises_page import judge
 from test_review_groups import page
 
-from redoubt.agents import AgentSpec
+from redoubt.agents import AgentSpec, Registry
 from redoubt.api import app as app_module
 from redoubt.api import command
 from redoubt.api.app import Services, create_app
@@ -143,7 +143,7 @@ class World:
 
         self.services = Services(
             settings=settings,
-            kinds={**KINDS, "own_note": OWN_NOTE},
+            kinds={**Registry().proposal_kinds, **KINDS, "own_note": OWN_NOTE},
             surface=surface,
             asker=asker,
             screens=screens,

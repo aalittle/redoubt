@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Literal, get_args
 
 from redoubt.approvals import ProposalKind
+from redoubt.people import ADD_MEMBER
 from redoubt.providers.base import Route
 from redoubt.reading import Reader
 from redoubt.surface import PackSurface
@@ -79,7 +80,8 @@ class Registry:
         self._builtin = {tool.name: tool for tool in builtin_tools}
         self._packs: dict[str, PackSpec] = {}
         self._agents: dict[str, AgentSpec] = {}
-        self._kinds: dict[str, ProposalKind[Any]] = {}
+        # The harness's own first. No agent is given it: a run gets only its pack's kinds.
+        self._kinds: dict[str, ProposalKind[Any]] = {ADD_MEMBER.name: ADD_MEMBER}
 
     def add_pack(self, pack: PackSpec) -> None:
         if pack.name in self._packs:

@@ -80,6 +80,9 @@ input::placeholder { color: var(--quiet); opacity: 1; }
 .inline { display: flex; align-items: center; gap: 8px; }
 .short { width: 84px; }
 .field { display: grid; gap: 4px; margin-bottom: 14px; }
+fieldset.field { padding: 0; border: 0; }
+.field legend { margin-bottom: 4px; font-weight: 600; font-size: 15px; }
+.lines + form { margin-top: 20px; }
 .field > span { font-weight: 600; font-size: 15px; }
 .field select { width: 100%; border-width: 3px; border-radius: 14px; }
 .quiet, small { color: var(--quiet); }

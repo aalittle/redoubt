@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { get, post, type AgentShown } from "./api";
 import { Notes, type Note, type NoteType } from "./Memory";
+import { People } from "./People";
 import { Heading, Message, plural, useAction, when } from "./shared";
 
 /** How the agent has done, what it was taught, and what it may do. The same page for any pack. */
@@ -129,6 +130,8 @@ export function Agent({
           <Notes notes={notes.entries} types={notes.types} busy={busy} change={(work) => void change(work)} />
         )}
       </section>
+
+      <People owner={owner} onChanged={onChanged} />
 
       <section>
         <Heading about="agent_limits">What it may do</Heading>

@@ -29,6 +29,7 @@
   "tool_result": { "text": "Whether the tool worked, how many rows came back, and how long it took.", "doc": "docs/technical-design.md#tool-definition" },
   "injection_check": { "text": "Imported data can contain text that looks like instructions. This counts what was found and made harmless.", "doc": "docs/technical-design.md#7-injection-defense" },
   "blocked": { "text": "Something was refused, and why.", "doc": "docs/technical-design.md#11-failure-behaviour" },
+  "people": { "text": "Each person has their own notes and their own questions. A viewer can look and ask. An owner can also approve changes. It is not a login: anyone at this computer can pick any name.", "doc": "docs/adr/0054-an-owner-adds-people-from-the-page.md" },
   "memory": { "text": "Short notes about you. Each is saved only after you approve it, and only you can see it. Erasing one removes its text for good. A log keeps that it existed, without the text.", "doc": "docs/technical-design.md#8-memory" },
   "memory_read": { "text": "Which saved notes were used, by id. Their text is never put in a trace.", "doc": "docs/technical-design.md#8-memory" },
   "memory_write": { "text": "A note that was saved after approval, by id.", "doc": "docs/technical-design.md#8-memory" },
