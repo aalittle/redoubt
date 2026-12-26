@@ -5,6 +5,7 @@ import { get, type Block, type Fact, type ListedRow, type Pack, type ScreenShown
 import { address, Figures, Growing, NoFigures, OLD, OneQuestion, Rows, share, Small } from "./Figures";
 import { Memory } from "./Memory";
 import { Info, Message, NoModel, useAction } from "./shared";
+import { Pencil } from "./Pencil";
 import type { Target } from "./Talk";
 
 const NOTES = "notes";
@@ -13,8 +14,10 @@ const NONE: ReadonlySet<string> = new Set(); // the letter asks for no changes y
 const ignore = () => undefined;
 
 type Around = {
+  pack: Pack;
   name: string; // the letter's own screen
   owner: boolean;
+  onChanged: () => void;
   onAnswered: () => void; // something the letter asked, so its words are now different
   onReview: () => void;
   onSteps: (open: Target) => void;
@@ -110,10 +113,11 @@ export function Letter({
               {owner && pack.no_model !== null && <NoModel why={pack.no_model} />}
               {view.blocks.map((block, index) => (
                 <Part
-                  key={`${shown.run_id} ${index}`}
+                  // What was settled in the queue outlives new figures. The rest starts again.
+                  key={block.type === "queue_link" ? block.type : `${shown.run_id} ${index}`}
                   block={block}
                   shown={shown}
-                  around={{ name, owner, onAnswered, onReview, onSteps }}
+                  around={{ pack, name, owner, onChanged, onAnswered, onReview, onSteps }}
                 />
               ))}
               <details>
@@ -211,6 +215,10 @@ function Part({ block, shown, around }: { block: Block; shown: ScreenShown; arou
   const [open, setOpen] = useState<number | null>(null); // which of its facts is pressed
   const pressed = useRef<HTMLElement | null>(null); // where the keyboard goes when it closes
   if (block.type === "queue_link") {
+    if (around.pack.queue) {
+      const { pack, owner, onChanged, onReview } = around;
+      return <Pencil pack={pack} owner={owner} asOf={shown.run_id} onChanged={onChanged} onReview={onReview} />;
+    }
     if (!around.owner) return null; // only an owner can decide there
     return (
       <p>
@@ -473,7 +481,7 @@ function Parts({
   onPick: (pick: string) => void;
   onRows: (question: string) => void;
 }) {
-  const most = Math.max(0, ...rows.map((row) => row.size));
+  const most = Math.max(0, ...rows.map((row) => row.high ?? row.size));
   return (
     <>
       {label && <h3>{label}</h3>}
@@ -490,6 +498,9 @@ function Parts({
               </span>
               <span className="bar" aria-hidden="true">
                 <span style={{ width: `${share(row.size, most)}%` }} />
+                {row.high !== null && (
+                  <span className="maybe" style={{ width: `${share(row.high, most) - share(row.size, most)}%` }} />
+                )}
               </span>
               <strong>{row.value}</strong>
             </>

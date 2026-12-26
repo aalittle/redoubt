@@ -45,6 +45,7 @@ class QueueItem:
     suggested: str | None  # None: nothing suggests a choice, so the person has to
     source: str
     confidence: float | None
+    guess: bool = False  # a model suggested it, so the page must not show it as known
 
 
 @dataclass(frozen=True)

@@ -38,6 +38,59 @@ export async function reject(ids: string[]) {
   return `${plural(dropped.rejected, "suggestion")} dropped.`;
 }
 
+/** What could go with a choice made by hand, so that a person sees it before anything is saved. */
+export function useNextTime(items: QueueItem[], choice: string, on: boolean) {
+  // Which choice and rows it was asked for, too.
+  const [next, setNext] = useState<{ asked: string; found: NextTime | null } | null>(null);
+  const send = choice === "" || !on || items.length === 0 ? null : toSend(items, choice);
+  const asked = send?.path === "/api/queue/correct" ? JSON.stringify({ items: send.items }) : null;
+  useEffect(() => {
+    if (asked === null) return;
+    let late = false;
+    postQuietly<{ next: NextTime | null }>("/api/queue/next", JSON.parse(asked))
+      // Without it the choice can still be saved. What it would have been then waits in Review.
+      .catch(() => ({ next: null }))
+      .then((reply) => {
+        if (!late) setNext({ asked, found: reply.next });
+      });
+    return () => {
+      late = true;
+    };
+  }, [asked]);
+  const looking = asked !== null && next?.asked !== asked;
+  const found = asked !== null && next?.asked === asked ? next.found : null;
+  return { found, looking };
+}
+
+export function NextRule({
+  found,
+  add,
+  disabled,
+  onAdd,
+}: {
+  found: NextTime;
+  add: boolean;
+  disabled: boolean;
+  onAdd: (add: boolean) => void;
+}) {
+  return (
+    <div className="next">
+      <label className="tick">
+        <input type="checkbox" checked={add} disabled={disabled} onChange={(e) => onAdd(e.target.checked)} />
+        <span className="label">{found.label}</span>
+      </label>
+      <dl>
+        {found.lines.map(([name, value], index) => (
+          <div key={index}>
+            <dt>{name}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
 export function GroupRow({
   group,
   note,
@@ -65,26 +118,8 @@ export function GroupRow({
 }) {
   const [choice, setChoice] = useState(agreed(group.items) ?? "");
   const items = ticked(group, off);
-  // What could go with this choice, and which choice and rows it was asked for.
-  const [next, setNext] = useState<{ asked: string; found: NextTime | null } | null>(null);
   const [add, setAdd] = useState(true);
-  const send = choice === "" || disabled || items.length === 0 ? null : toSend(items, choice);
-  const asked = send?.path === "/api/queue/correct" ? JSON.stringify({ items: send.items }) : null;
-  useEffect(() => {
-    if (asked === null) return;
-    let late = false;
-    postQuietly<{ next: NextTime | null }>("/api/queue/next", JSON.parse(asked))
-      // Without it the choice can still be saved. What it would have been then waits in Review.
-      .catch(() => ({ next: null }))
-      .then((reply) => {
-        if (!late) setNext({ asked, found: reply.next });
-      });
-    return () => {
-      late = true;
-    };
-  }, [asked]);
-  const looking = asked !== null && next?.asked !== asked;
-  const found = asked !== null && next?.asked === asked ? next.found : null;
+  const { found, looking } = useNextTime(items, choice, !disabled);
   const also: Also = found === null ? null : add ? found.values : "no";
   const suggested = toReject(items);
   const differ = agreed(group.items) === null && toReject(group.items).length > 0;
@@ -152,22 +187,7 @@ export function GroupRow({
           </button>
         )}
       </div>}
-      {owner && found && (
-        <div className="next">
-          <label className="tick">
-            <input type="checkbox" checked={add} disabled={disabled} onChange={(e) => setAdd(e.target.checked)} />
-            <span className="label">{found.label}</span>
-          </label>
-          <dl>
-            {found.lines.map(([name, value], index) => (
-              <div key={index}>
-                <dt>{name}</dt>
-                <dd>{value}</dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-      )}
+      {owner && found && <NextRule found={found} add={add} disabled={disabled} onAdd={setAdd} />}
     </li>
   );
 }
