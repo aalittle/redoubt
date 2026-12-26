@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Agent } from "./Agent";
+import { Sentence } from "./Sentence";
 import { get, type Block, type Fact, type ListedRow, type Pack, type ScreenShown } from "./api";
 import { address, Figures, Growing, NoFigures, OLD, OneQuestion, Rows, share, Small } from "./Figures";
 import { Memory } from "./Memory";
@@ -29,6 +30,8 @@ export function Letter({
   changes,
   open,
   onOpen,
+  asked,
+  onAsk,
   onChanged,
   onReview,
   onSteps,
@@ -41,6 +44,8 @@ export function Letter({
   changes: number;
   open: string | null; // the paper that is open, by name
   onOpen: (paper: string | null) => void;
+  asked: string | null; // the sentence that is answered beside the letter
+  onAsk: (sentence: string | null) => void;
   onChanged: () => void;
   onReview: () => void;
   onSteps: (open: Target) => void;
@@ -123,6 +128,19 @@ export function Letter({
           )}
         </div>
       </article>
+      {pack.asking !== null && (
+        <Sentence
+          name={pack.asking}
+          pack={pack}
+          owner={owner}
+          changes={changes}
+          asked={asked}
+          onAsk={onAsk}
+          onChanged={onChanged}
+          onReview={onReview}
+          onSteps={onSteps}
+        />
+      )}
       <section className="enclosed" aria-labelledby="enclosed">
         <div className="papers">
           <h2 id="enclosed">Enclosed</h2>

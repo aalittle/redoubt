@@ -463,6 +463,15 @@ button.part .what { text-decoration: underline; text-decoration-color: var(--qui
 .numbers th, .numbers td { padding: 4px 18px 4px 0; border-bottom: 1px solid var(--line); font-weight: 400; text-align: left; }
 .numbers td { text-align: right; white-space: nowrap; }
 .ways { display: flex; flex-wrap: wrap; gap: 0 20px; }
+.asks { padding: clamp(20px, 3.4vw, 36px) clamp(20px, 5vw, 60px); }
+.sentence { margin: 14px 0 18px; font: 22px/2.3 "Source Serif 4 Variable", Georgia, serif; }
+.sentence select { max-width: min(100%, 20em); field-sizing: content; padding: 0 10px; border: 0; border-bottom: 3px solid var(--link); border-radius: 0; background: var(--shade); color: var(--link); font: 700 20px "Source Serif 4 Variable", Georgia, serif; text-overflow: ellipsis; }
+.typed { align-items: end; margin-top: 18px; }
+.typed label { flex: 1 1 280px; }
+.typed input { width: 100%; }
+.asks .stopped, .asks .figures { margin-top: 18px; }
+.asks .figures { padding: 0; }
+.answer-line { font-size: 24px; }
 .papers { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .papers h2 { margin-right: 6px; font-size: 18px; letter-spacing: 0; }
 .papers button { min-height: 46px; padding: 0 18px; border-width: 2px; border-radius: 8px; font-weight: 700; font-size: 16px; }

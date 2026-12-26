@@ -59,11 +59,12 @@ from redoubt.members import Member, list_members
 from redoubt.memory import MAX_TEXT, Entry, MemberMemory, MemorySetup, MemoryUnavailable
 from redoubt.providers.base import ModelProvider
 from redoubt.reading import Reader
-from redoubt.screens import open_rows, open_screen
+from redoubt.screens import hear, open_rows, open_screen
 from redoubt.sessions import SessionError
 from redoubt.signing import derive_key
 from redoubt.surface import (
     FileQuestion,
+    Hears,
     PackSurface,
     Picks,
     QueueChoice,
@@ -166,6 +167,10 @@ class ImportBody(_Body):
     values: dict[Text, Text]
     data: str  # base64
     sure: bool = False  # the person has seen how their answers read this file
+
+
+class Typed(_Body):
+    text: Text = Field(min_length=1, max_length=500)
 
 
 class AskBody(_Body):
@@ -449,6 +454,7 @@ def create_app(services: Services) -> Guard:
                 "letter": None
                 if surface.letter is None
                 else {"name": surface.letter.name, "enclosed": list(surface.enclosed)},
+                "asking": None if surface.asking is None else surface.asking.name,
                 "wording": asdict(surface.wording),
                 "no_model": services.no_model(),
             }
@@ -487,6 +493,17 @@ def create_app(services: Services) -> Guard:
         if shown is None:
             raise HTTPException(404, "no such question on this screen")
         return strip_controls_value(shown)
+
+    @app.post("/api/screens/{name}/typed")
+    def typed(  # pyright: ignore[reportUnusedFunction]
+        name: str, body: Typed, request: Request
+    ) -> dict[str, Any]:
+        """Which sentence the typed words fill in. No model runs, and nothing is answered yet."""
+        found, pack, caller = screen_for(name, None, request)
+        if not isinstance(found, Hears):
+            raise HTTPException(404, "nothing can be typed on this screen")
+        reply = hear(found, pack, body.text, services.trace_root, caller=caller)
+        return strip_controls_value(reply)
 
     @app.post("/api/visit")
     def visit(request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]

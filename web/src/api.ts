@@ -34,6 +34,8 @@ export type Pack = {
   screens: { name: string; title: string }[];
   /** The page of sentences, and which of the screens come with it. */
   letter: { name: string; enclosed: string[] } | null;
+  /** The screen with a question to change word by word. */
+  asking: string | null;
   wording: Wording;
   /** Why the model on this computer can't be asked, or null. */
   no_model: string | null;
@@ -134,6 +136,16 @@ export type Block =
       note: string;
     }
   | { type: "paragraph"; said: (string | Fact)[]; start: string; title: boolean }
+  | {
+      type: "sentence";
+      words: {
+        name: string;
+        before: string;
+        options: { pick: string; label: string; under: string }[];
+        chosen: string;
+      }[];
+      end: string;
+    }
   | { type: "queue_link"; label: string; note: string; show: number };
 export type ScreenQuestion = {
   id: string;
@@ -149,6 +161,8 @@ export type ScreenShown = {
   view: { headline: string; summary: string; blocks: Block[]; limits: string[] } | null;
   questions: ScreenQuestion[];
 };
+/** Which sentence some typed words fill in. `declined`: it is only the nearest, and no answer. */
+export type Heard = { run_id: string; error: string | null; pick: string | null; note: string; declined: boolean };
 export type ScreenRows = {
   run_id: string;
   error: string | null;
