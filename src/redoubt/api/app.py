@@ -168,6 +168,11 @@ class SignQueue(_Body):
     changes: int = Field(ge=1)  # the number on the button
 
 
+class TakeBack(_Body):
+    signature: UUID
+    changes: int = Field(ge=1)  # as the page showed it
+
+
 class GuessQueue(_Body):
     asked: list[Text] = Field(max_length=20_000)
 
@@ -699,6 +704,23 @@ def create_app(services: Services) -> Guard:
             return _outcome(
                 queue_of().sign(conn, member, root, body.signature, signed, body.changes)
             )
+
+    @app.get("/api/queue/signed")
+    def last_signed(request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        with database() as conn:
+            member_of(conn, request)
+            last = queue_of().last_signed(conn)
+        if last is None:
+            return {"last": None}
+        at, by = last.at.isoformat(), strip_controls(last.by)
+        return {"last": {"id": str(last.id), "at": at, "by": by, "changes": last.changes}}
+
+    @app.post("/api/queue/take-back")
+    def take_back(body: TakeBack, request: Request) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+        with database() as conn:
+            member = owner_of(conn, request, "take a signature back")
+            root = services.trace_root
+            return _outcome(queue_of().take_back(conn, member, root, body.signature, body.changes))
 
     @app.get("/api/queue/signed/{signature}")
     def signed_queue(signature: UUID, request: Request) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]

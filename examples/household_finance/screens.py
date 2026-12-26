@@ -24,6 +24,7 @@ from household_finance.categorize import (
     set_categories,
     shown_rule,
     sign,
+    take_back,
 )
 from household_finance.generator.profiles import format_cents
 from household_finance.importer import (
@@ -65,6 +66,7 @@ from household_finance.store_matches import (
     stored_matches,
     stores_now,
 )
+from household_finance.take_back import last_signed
 from redoubt.agents import PackSpec
 from redoubt.approvals import Outcome
 from redoubt.members import Member
@@ -74,6 +76,7 @@ from redoubt.surface import (
     FileQuestion,
     FormField,
     Guesses,
+    LastSigned,
     Leading,
     NextTime,
     PackSurface,
@@ -242,6 +245,17 @@ class CategoryQueue:
             stores.append(SignedStore(one.how, category, seen, txns, one.values))
         try:
             return sign(conn, member, trace_root, signature, stores, changes)
+        except CategorizeError as error:
+            raise SurfaceError(str(error)) from None
+
+    def last_signed(self, conn: Connection) -> LastSigned | None:
+        return last_signed(conn)
+
+    def take_back(
+        self, conn: Connection, member: Member, trace_root: Path, signature: UUID, changes: int
+    ) -> Outcome:
+        try:
+            return take_back(conn, member, trace_root, signature, changes)
         except CategorizeError as error:
             raise SurfaceError(str(error)) from None
 

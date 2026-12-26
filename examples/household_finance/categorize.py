@@ -22,7 +22,6 @@ import redoubt
 from household_finance.kinds import (
     FILE_WITH_RULE,
     KINDS,
-    SIGN,
     AddRule,
     MatchKind,
     category_ids,
@@ -35,6 +34,7 @@ from household_finance.kinds import (
 )
 from household_finance.store_matches import matched_names
 from household_finance.stores import name_start
+from household_finance.take_back import SIGN, TAKE_BACK
 from redoubt.agents import PackSpec
 from redoubt.approvals import How, Outcome, ProposalError, approve, create_proposal
 from redoubt.ask import WEEK1_SESSION, one_line, trace_dir
@@ -589,6 +589,17 @@ def sign(
     except ProposalError as error:
         raise CategorizeError(str(error)) from None
     return approve(conn, KINDS, signature, member.id, trace_root)
+
+
+def take_back(
+    conn: Connection, member: Member, trace_root: Path, signature: UUID, changes: int
+) -> Outcome:
+    """Undo one signature, as an approval of its own: every change of it, or none."""
+    if member.role != "owner":
+        raise refused(member, trace_root, "only an owner may take a signature back")
+    why, payload = "taken back in the letter", {"signature": str(signature)}
+    proposal = propose(conn, member, trace_root, TAKE_BACK, payload, why, "letter", changes)
+    return approve(conn, KINDS, proposal, member.id, trace_root)
 
 
 def shown_rule(rule: AddRule) -> dict[str, str]:

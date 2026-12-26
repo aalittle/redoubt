@@ -107,5 +107,7 @@ def test_the_page_uses_this_code_and_hears_each_state() -> None:
     assert "Written a new way: {others.join" in source and "<NextRule" in source
     # Nothing that would be signed is ever folded away.
     assert 'kind === "before" || all.has(kind) || index < FIRST || settled.has(' in source
-    # The signature is the one thing here that saves.
-    assert source.count("post<") == 1 and "/api/queue/sign" in source
+    # Signing and taking it back are the only things here that save.
+    assert source.count("post<") == 2
+    assert 'post<Outcome>("/api/queue/sign"' in source
+    assert 'post<Outcome>("/api/queue/take-back"' in source

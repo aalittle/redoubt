@@ -469,6 +469,7 @@ def test_a_viewer_can_look_but_change_nothing(world: World, owner: Browser) -> N
             "/api/queue/sign",
             {"signature": txn, "signed": [{"how": "chosen", "items": [item]}], "changes": 1},
         ),
+        ("/api/queue/take-back", {"signature": txn, "changes": 1}),
         ("/api/queue/reject", {"ids": [txn]}),
         ("/api/forms/category", {"values": {"names": "X"}}),
         ("/api/import", IMPORT),
