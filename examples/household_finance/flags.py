@@ -106,6 +106,7 @@ class Flags:
                     months=f"the last {RISE_FROM}",
                 ),
                 monthly,
+                LEAVE_OUT,
             ),
             Question(
                 EXPECTED,

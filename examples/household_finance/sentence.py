@@ -16,6 +16,7 @@ from decimal import Decimal
 
 from household_finance.explain import category_question
 from household_finance.home import BY_MONTH, CANT_TELL, ENOUGH, HomeScreen, money, month_name
+from household_finance.left_out import LEAVE_OUT
 from household_finance.letter import store_question, to_read
 from household_finance.reading import FinanceReader, FinanceReading, months_back
 from household_finance.regular_screen import RegularScreen
@@ -278,7 +279,9 @@ class _Answer:
 
     def _question(self, name: str, label: str, reading: FinanceReading) -> Question:
         stated, rows = self.reader.stated(reading), self.reader.rows_sql(reading)
-        return to_read(Question(name, label, stated, rows))
+        # Money in can't be left out of what was spent, so its rows have no button.
+        action = None if self.asked.what == CAME_IN else LEAVE_OUT
+        return to_read(Question(name, label, stated, rows, action))
 
     def _by_month(self) -> Question:
         """As on Home. It says when the records start, and which months are whole."""

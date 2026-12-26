@@ -1,6 +1,7 @@
 """The letter: its figures are Home's, and each level that opens adds up to the one above."""
 
 import json
+from dataclasses import asdict
 from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -10,9 +11,10 @@ from uuid import uuid4
 import pytest
 from household_finance.demo import load_demo
 from household_finance.explain import category_question
+from household_finance.flags import EXPECTED, MONTHLY, TWICE
 from household_finance.generator.household import DEFAULT_SEED, build_clean
 from household_finance.home import BY_DAY, BY_MONTH, THIS_MONTH, UNFILED
-from household_finance.left_out import LEFT_OUT
+from household_finance.left_out import COUNT_AGAIN, LEAVE_OUT, LEFT_OUT
 from household_finance.letter import (
     BY_NOW,
     HOW_OFTEN,
@@ -23,8 +25,11 @@ from household_finance.letter import (
     LetterScreen,
     StoresLook,
 )
+from household_finance.money_question import MONEY_IN
+from household_finance.screens import ExpectedForm, PurchaseTotalsForm
 from household_finance.spend import build_pack
 from test_home import NO_FLAGS, home
+from test_unusual import PAIR
 from test_year import FLAT, RISEN, households, table, unused
 from test_year import MONTHS as YEAR_MONTHS
 
@@ -37,6 +42,7 @@ from redoubt.surface import (
     Line,
     Lines,
     Listing,
+    Notices,
     Paragraph,
     QueueLink,
     Screen,
@@ -185,6 +191,17 @@ def test_no_data_and_failed_answers_never_read_as_nothing_spent() -> None:
     assert "I could not check for odd charges just now." in said
 
 
+def test_an_odd_charge_can_be_marked_as_expected_from_the_letter() -> None:
+    odd = {TWICE: PAIR, MONTHLY: table(), EXPECTED: table()}
+    view = written(letter(), answered(**odd))
+    (said,) = [b for b in view.blocks if isinstance(b, Paragraph) and b.ways]
+    (way,) = said.ways
+    assert said.start == "One thing looks odd." and way.label.startswith("Expected: GYM charged")
+    flagged = letter().home.flags.block(odd)
+    assert isinstance(flagged, Notices)
+    assert (way.form, way.values) == (ExpectedForm.name, flagged.items[0].values)
+
+
 def test_figures_that_disagree_are_not_shown() -> None:
     """An import between two of the questions."""
     later = {BY_NOW: table((None, "81", "0"), ("Dining", "20", "300"), ("Groceries", "800", "900"))}
@@ -273,7 +290,7 @@ def test_every_level_adds_up_to_the_one_above_and_holds_only_december(
         for store in stores["rows"]:
             found = open_rows(closer, PACK, store["question"], tmp_path, caller=CALLER)
             assert found is not None and found["error"] is None and not found["truncated"]
-            assert found["action"] is None and "id" not in found["table"]["columns"]
+            assert found["action"] == asdict(LEAVE_OUT) and "id" in found["table"]["columns"]
             purchases = found["table"]["rows"]
             assert sum(Decimal(row[-1]) for row in purchases) == amount(store["value"])
             assert all(row[0].startswith("2026-12") for row in purchases)
@@ -325,6 +342,24 @@ def test_a_purchase_left_out_is_named_and_its_row_opens(
     assert left["text"].startswith("1 purchase, $") and left["rows"]
     found = open_rows(letter, PACK, LEFT_OUT, tmp_path, caller=CALLER)
     assert found is not None and found["error"] is None and len(found["table"]["rows"]) == 1
+    assert found["action"] == asdict(COUNT_AGAIN)
+    sent = found["table"]["rows"][0][found["table"]["columns"].index("id")]
+    with settings.connect(APP_ROLE) as conn:
+        drafted = PurchaseTotalsForm().draft(conn, {**COUNT_AGAIN.values, "id": sent})
+    assert drafted.payload == {"txn": sent, "in_totals": True}
+
+
+def test_every_row_of_a_purchase_can_be_left_out_and_a_deposit_can_not() -> None:
+    top = letter()
+    looks = [top, *(top.picked(pick) for pick in (TOTAL, OVER, NO_CATEGORY_PICK))]
+    for screen in looks:
+        assert screen is not None
+        for question in screen.questions():
+            if question.rows_sql is None or question.id in (MONEY_IN, EXPECTED):
+                assert question.action is None, question.id
+            else:
+                back = COUNT_AGAIN if question.id == LEFT_OUT else LEAVE_OUT
+                assert question.action == back, question.id
 
 
 # --- the charts ---
@@ -441,4 +476,4 @@ def test_the_findings_come_from_the_rows_behind_them(settings: DbSettings, tmp_p
     for line in stands_out["lines"]:
         found = open_rows(letter, PACK, line["question"], tmp_path, caller=CALLER)
         assert found is not None and found["error"] is None and found["table"]["rows"]
-        assert found["action"] is None and "id" not in found["table"]["columns"]
+        assert found["action"] == asdict(LEAVE_OUT) and "id" in found["table"]["columns"]

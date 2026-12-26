@@ -155,3 +155,11 @@ def test_each_chart_of_a_letter_has_its_numbers_in_a_table() -> None:
     for chart in ("Small", "Growing"):
         body = figures.split(f"export function {chart}(")[1].split("\n}\n")[0]
         assert "<Numbers" in body, chart
+
+
+def test_the_letter_gives_an_owner_the_buttons_on_its_rows_and_paragraphs() -> None:
+    letter = (WEB / "src" / "Letter.tsx").read_text()
+    rows = re.findall(r"<Rows\n(.*?)/>", letter, re.DOTALL)
+    assert rows and all("owner={around.owner}" in one for one in rows)
+    assert "around.owner && block.ways.length > 0 && <Ways" in letter
+    assert "<Taught " in letter

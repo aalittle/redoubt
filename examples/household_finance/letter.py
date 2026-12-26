@@ -36,7 +36,7 @@ from household_finance.home import (
     totals,
 )
 from household_finance.kinds import INCOME
-from household_finance.left_out import LEFT_OUT
+from household_finance.left_out import LEAVE_OUT, LEFT_OUT
 from household_finance.money_question import MONEY_IN
 from household_finance.reading import STORE_SQL, FinanceReader, FinanceReading, with_stores
 from household_finance.year import YearFound, YearScreen
@@ -57,6 +57,7 @@ from redoubt.surface import (
     Row,
     Screen,
     ScreenView,
+    Way,
 )
 from redoubt.tools import ToolResult
 
@@ -77,14 +78,16 @@ def store_question(store: str) -> str:
 
 
 def to_read(question: Question) -> Question:
-    """The question with its rows as a person reads them: no button, and no id for one to send."""
+    """The question with its rows as a person reads them. The id is there only for a button to
+    send, and the page never shows it."""
     rows = question.rows_sql
     if rows is not None:
+        sent = "" if question.action is None else f"{question.action.column}, "
         rows = (
-            f"SELECT posted_on, description, account, amount FROM ({rows}) AS r"
+            f"SELECT posted_on, description, account, {sent}amount FROM ({rows}) AS r"
             " ORDER BY posted_on DESC, description, amount"
         )
-    return replace(question, rows_sql=rows, action=None)
+    return replace(question, rows_sql=rows)
 
 
 class _Base:
@@ -219,7 +222,6 @@ class LetterScreen(_Base):
     title = "Letter"
 
     def questions(self) -> Sequence[Question]:
-        # Reading comes first here. Leaving a purchase out stays on Home for now.
         return [
             *(to_read(question) for question in self.home.questions()),
             self.by_now(),
@@ -358,7 +360,8 @@ class LetterScreen(_Base):
                 ". ",
                 Fact(item.detail, item.question),
             ]
-        return Paragraph(said, start=f"{start} odd.")
+        settle = [Way(f"Expected: {item.label}", item.form, item.values) for item in found.items]
+        return Paragraph(said, start=f"{start} odd.", ways=settle)
 
     def _unfiled(
         self,
@@ -533,7 +536,8 @@ class CategoriesLook(_Base):
             excluded_categories=self.home.uneven,
         )
         stated, rows = self.reader.stated(reading), self.reader.rows_sql(reading)
-        filed = to_read(Question(THIS_MONTH, f"Spending in {self.now}, by category", stated, rows))
+        label = f"Spending in {self.now}, by category"
+        filed = to_read(Question(THIS_MONTH, label, stated, rows, LEAVE_OUT))
         pencil = [to_read(q) for q in self.home.questions() if q.id == UNFILED]
         return [filed, *pencil, *self.yearly([BY_MONTH])]
 
@@ -667,7 +671,7 @@ class StoresLook(_Base):
         reading = self._reading()
         rows = self._filed_here(self.reader.rows_sql(reading))
         label = f"{self.label}, by store"
-        asked = to_read(Question(BY_STORE, label, self._stated(reading), rows))
+        asked = to_read(Question(BY_STORE, label, self._stated(reading), rows, LEAVE_OUT))
         return [asked, *self.yearly([category_question(self.category)] if self.category else [])]
 
     def find(self, question_id: str) -> Question | None:
@@ -682,7 +686,7 @@ class StoresLook(_Base):
         stated = self.reader.stated(reading)
         if self.category is None:  # its total can't be asked for, only its rows
             stated = replace(stated, sql=rows)
-        return to_read(Question(store_question(store), label, stated, rows))
+        return to_read(Question(store_question(store), label, stated, rows, LEAVE_OUT))
 
     def draw(self, answers: Answers) -> ScreenView:
         found = totals(answers[BY_STORE])

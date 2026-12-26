@@ -1,6 +1,7 @@
 """Asking by changing words: every sentence states a whole reading, and a typed question fills one
 in or is declined for a stated reason. Nothing here may run a model."""
 
+from dataclasses import asdict
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -10,6 +11,7 @@ from uuid import uuid4
 import pytest
 from household_finance.demo import load_demo
 from household_finance.generator.household import DEFAULT_SEED, build_clean
+from household_finance.left_out import LEAVE_OUT
 from household_finance.letter import OVER, TOTAL
 from household_finance.sentence import CAME_IN, WHAT, Asked
 from household_finance.spend import build_pack
@@ -182,6 +184,7 @@ def test_income_is_never_answered_with_spending(
         assert "category = 'Income'" in (asked.reading.sql or "")
     found = open_rows(screen, PACK, first.id, tmp_path, caller=CALLER)
     assert found is not None and found["table"] is not None
+    assert found["action"] is None  # there is no leaving pay out of what was spent
     paid = sum(Decimal(row[-1]) for row in found["table"]["rows"])
     assert paid > 0 and figures(answer(sheet, heard.pick, tmp_path))[0] == paid
 
@@ -247,7 +250,7 @@ def test_a_months_figure_its_rows_and_its_bar_agree(sheet: AskingScreen, tmp_pat
     rows = open_rows(screen, PACK, "asked", tmp_path, caller=CALLER)
     assert rows is not None and rows["table"] is not None
     assert sum(Decimal(row[-1]) for row in rows["table"]["rows"]) == november
-    assert rows["action"] is None and "id" not in rows["table"]["columns"]
+    assert rows["action"] == asdict(LEAVE_OUT) and "id" in rows["table"]["columns"]
 
 
 def test_each_line_of_a_ranking_opens_rows_that_add_up_to_it(

@@ -135,7 +135,7 @@ export type Block =
       action: string;
       note: string;
     }
-  | { type: "paragraph"; said: (string | Fact)[]; start: string; title: boolean }
+  | { type: "paragraph"; said: (string | Fact)[]; start: string; title: boolean; ways: Way[] }
   | {
       type: "sentence";
       words: {
@@ -162,6 +162,7 @@ export type ScreenShown = {
   questions: ScreenQuestion[];
 };
 /** Which sentence some typed words fill in. `declined`: it is only the nearest, and no answer. */
+export type Way = { label: string; form: string; values: Record<string, string> };
 export type Heard = { run_id: string; error: string | null; pick: string | null; note: string; declined: boolean };
 export type ScreenRows = {
   run_id: string;
@@ -173,7 +174,7 @@ export type ScreenRows = {
 type Decided = { kept: number; changed: number; dropped: number; decided: number };
 export type AgentShown = {
   sources: ({ label: string; months: ({ month: string } & Decided)[] } & Decided)[];
-  taught: { label: string; detail: string; form: string; values: Record<string, string> }[];
+  taught: { label: string; detail: string; form: string; values: Record<string, string>; under: string }[];
   limits: { what: string; allowed: string }[];
   tests: {
     latest: {
