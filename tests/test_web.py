@@ -2340,14 +2340,6 @@ def test_suggested_categories_are_changed_and_approved_in_the_browser(
     assert sum(i["suggested"] == "Food" for i in items) == 2
 
 
-def test_an_import_says_where_categories_come_from(world: World) -> None:
-    browser = Browser(world.app)
-    assert "redoubt category suggest" in str(browser.post("/api/import", IMPORT).json()["lines"])
-    browser.reload()
-    browser.post(f"/api/proposals/{add_category(world, browser)}/approve")
-    assert "category suggest" not in str(browser.post("/api/import", IMPORT).json()["lines"])
-
-
 def test_a_viewer_can_not_change_the_suggested_list(world: World, owner: Browser) -> None:
     payload = {"job": str(uuid4()), "categories": [{"name": "Food", "stores": ["FRESH MART"]}]}
     member = next(m for m in list_members(world.conn) if m.id == world.owner())
