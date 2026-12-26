@@ -22,6 +22,29 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Literal, get_args
 
+from household_finance.days import (
+    MONTH_WORD,
+    MONTHS,
+    NUMBERS,
+    Days,
+    NoSuchDay,
+    parse_days,
+    read_days,
+)
+from household_finance.shapes import (
+    CANT,
+    HIDDEN,
+    OTHERWISE,
+    SHARE,
+    SPENT,
+    NotRead,
+    Period,
+    Side,
+    is_difference,
+    is_left_over,
+    read_difference,
+    read_share,
+)
 from household_finance.splits import SHOWN_NAME
 from household_finance.stores import STORE_SQL, Same, group_stores, store_name
 from redoubt.reading import CorrectionError, Reading, ReadingField, ReadingUnavailable, Source
@@ -39,10 +62,14 @@ Kind = Literal[
     "largest_period",
     "per_period",
     "per_group",
+    "difference",
+    "share",
+    "left_over",
 ]
 Measure = Literal["spend", "refunds", "income"]
 Status = Literal["posted", "pending"]
 GroupBy = Literal["category", "merchant", "month", "quarter"]
+Whole = Literal["spending", "income", "categories", "merchants", "accounts"]
 
 KIND_HELP: dict[str, str] = {
     "total": "one total",
@@ -56,6 +83,9 @@ KIND_HELP: dict[str, str] = {
     "largest_period": "which one month or quarter had the most",
     "per_period": "one total per month or quarter",
     "per_group": "one total per category or merchant",
+    "difference": "this, minus what it is compared with",
+    "share": "this, as a percentage of a larger total",
+    "left_over": "income minus spending",
 }
 MEASURE_HELP = {
     "spend": "spending (purchases minus refunds)",
@@ -65,8 +95,10 @@ MEASURE_HELP = {
 GROUPED: frozenset[str] = frozenset({"top_n", "largest_group", "per_group"})
 RANKED: frozenset[str] = frozenset({"top_n", "largest_group"})
 BY_PERIOD: frozenset[str] = frozenset({"per_period", "largest_period"})
+SHAPES: frozenset[str] = frozenset({"difference", "share", "left_over"})  # two totals each
 MAX_N = 50
 MAX_AMOUNT = Decimal("1000000000")
+CENT = Decimal("0.01")
 
 FIELD_HELP: dict[str, str] = {
     "kind": " | ".join(get_args(Kind)),
@@ -78,9 +110,13 @@ FIELD_HELP: dict[str, str] = {
     "status": "posted | pending | any",
     "excluded_categories": "comma-separated category names, or 'none'",
     "excluded_merchants": "comma-separated merchant names, or 'none'",
+    "days": "YYYY-MM-DD..YYYY-MM-DD, one day, or 'none'",
     "min_amount": "a number (only purchases over it), or 'none'",
+    "max_amount": "a number (only purchases under it), or 'none'",
     "n": f"how many to list, 1 to {MAX_N}",
     "group_by": " | ".join(get_args(GroupBy)),
+    "against": "what to compare with: names, months or days, as in the fields above",
+    "share_of": " | ".join(get_args(Whole)),
 }
 
 # ---- vocabulary --------------------------------------------------------------------------------
@@ -166,7 +202,7 @@ class SetAside:
     """One row that no total counts: a person left it out, or hasn't said yet what it is. Read with
     the names, so that an answer can say which of them it would have counted."""
 
-    month: str
+    day: date
     description: str
     category: str | None
     account: str
@@ -214,6 +250,17 @@ class Vocabulary:
 # ---- the reading -------------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class Against:
+    """The other side of a difference. It is the reading itself, but for what is given here."""
+
+    categories: tuple[str, ...] | None = None
+    merchants: tuple[str, ...] | None = None
+    accounts: tuple[str, ...] | None = None
+    months: tuple[str, ...] | None = None
+    days: Days | None = None
+
+
 @dataclass
 class FinanceReading:
     kind: str = "total"
@@ -222,12 +269,16 @@ class FinanceReading:
     merchants: list[str] = field(default_factory=lambda: [])  # merchant keys
     accounts: list[str] = field(default_factory=lambda: [])
     months: list[str] | None = None  # 'YYYY-MM'; None means all dates
+    days: Days | None = None  # instead of months, when the period is not whole months
     status: str | None = None  # None means posted and pending
     excluded_categories: list[str] = field(default_factory=lambda: [])
     excluded_merchants: list[str] = field(default_factory=lambda: [])
     min_amount: Decimal | None = None
+    max_amount: Decimal | None = None
     n: int | None = None
     group_by: str | None = None
+    against: Against | None = None  # for a difference
+    share_of: str | None = None  # for a share: which of its own names the larger total keeps
     period_text: str = ""  # the question's words for the period, shown next to the months
     sources: dict[str, Source] = field(default_factory=lambda: {})
     # Reasons not to answer, each tied to the field that would clear it, or to "" when only a
@@ -235,38 +286,6 @@ class FinanceReading:
     problems: list[tuple[str, str]] = field(default_factory=lambda: [])
 
 
-MONTHS = {
-    name: number
-    for number, names in enumerate(
-        [
-            ("january", "jan"),
-            ("february", "feb"),
-            ("march", "mar"),
-            ("april", "apr"),
-            ("may",),
-            ("june", "jun"),
-            ("july", "jul"),
-            ("august", "aug"),
-            ("september", "sept", "sep"),
-            ("october", "oct"),
-            ("november", "nov"),
-            ("december", "dec"),
-        ],
-        start=1,
-    )
-    for name in names
-}
-MONTH_WORD = r"(?:" + "|".join(sorted(MONTHS, key=len, reverse=True)) + r")"
-NUMBERS = {
-    "one": 1,
-    "two": 2,
-    "three": 3,
-    "four": 4,
-    "five": 5,
-    "six": 6,
-    "ten": 10,
-    "twelve": 12,
-}
 ORDINALS = {"first": 1, "second": 2, "third": 3, "fourth": 4}
 UNREAD_PERIODS = re.compile(
     r"\b(since|recently|lately|week|weekend|holidays?|christmas|spring|fall|autumn|winter|"
@@ -440,7 +459,8 @@ NOT_A_NAME = (COMMON_WORDS - {"cash", "food", "gift", "home", "house"}) | frozen
     """.split()  # noqa: SIM905
     + list(MONTHS)
 )
-PLACEHOLDER = r"qxz[a-z]+qxz"
+PLACEHOLDER = HIDDEN
+LISTED = "is listed with a name, but it is not a known name"
 _WORD_JOIN = r"(?:\band/or\b|\bas well as\b|\bwith\b|\band\b|\bor\b|\bplus\b|[&/;])"
 # Only one way to match each space. With two, a list of 25 names would take minutes to read.
 _JOIN = rf"\s*(?:,\s*(?:{_WORD_JOIN}\s*)?|{_WORD_JOIN}\s*)"
@@ -639,7 +659,25 @@ def _unknown_in_lists(text: str) -> list[str]:
     return found
 
 
-def _read_names(q: str, vocab: Vocabulary, reading: FinanceReading) -> str:
+@dataclass(frozen=True)
+class Named:
+    """A question with the names in it found."""
+
+    text: str  # every name hidden behind a placeholder
+    names: Mapping[str, tuple[str, str]]  # placeholder -> (field, name), but for what is left out
+
+    def within(self, text: str) -> dict[str, tuple[str, ...]]:
+        """The names in one part of the question, by field."""
+        found: dict[str, list[str]] = {}
+        for m in re.finditer(PLACEHOLDER, text):
+            if m.group(0) in self.names:
+                field_name, name = self.names[m.group(0)]
+                if name not in found.setdefault(field_name, []):
+                    found[field_name].append(name)
+        return {field_name: tuple(sorted(names)) for field_name, names in found.items()}
+
+
+def _read_names(q: str, vocab: Vocabulary, reading: FinanceReading) -> tuple[str, Named]:
     """Fill in the names. Returns the question with each category of several words hidden, so no
     later step reads part of it as something else: "Tax refund" is not a question about refunds.
     A category of one word stays, because "net income" and "this summer" mean what they say. So
@@ -706,11 +744,9 @@ def _read_names(q: str, vocab: Vocabulary, reading: FinanceReading) -> str:
     if NOT_THIS.search(EXCLUDE.sub(" ", text)):
         reading.problems.append(("", "could not tell which name the word 'not' leaves out"))
     if names:
-        reading.problems += [
-            ("", f"'{word}' is listed with a name, but it is not a known name")
-            for word in _unknown_in_lists(text)
-        ]
-    return rest
+        reading.problems += [("", f"'{word}' {LISTED}") for word in _unknown_in_lists(text)]
+    kept = {word: pair for word, pair in by_placeholder.items() if pair not in excluded}
+    return rest, Named(text, kept)
 
 
 def _main_word(key: str) -> str | None:
@@ -751,12 +787,71 @@ def _read_status(q: str) -> str | None:
     return None
 
 
-MIN_AMOUNT = re.compile(
-    r"\b(?:over|more than|above|at least|bigger than|larger than|greater than)\s*\$\s*"
-    r"(\d[\d,]*(?:\.\d\d)?)|\b(?:over|more than|above|bigger than|larger than|greater than)\s+"
-    r"(\d[\d,]*(?:\.\d\d)?)\s*(?:dollars|bucks)?\b"
+_NUMBER = r"(\d[\d,]*(?:\.\d\d)?)"
+_NOT_MONEY = r"(?!\s*(?:times|months?|weeks?|days?|years?|purchases|percent\b|%))"
+BETWEEN_AMOUNTS = re.compile(
+    rf"\b(?:between|from)\s*\$\s*{_NUMBER}\s*(?:and|to|-)\s*\$?\s*{_NUMBER}"
+    rf"|\$\s*{_NUMBER}\s*(?:to|-)\s*\$\s*{_NUMBER}"
+    rf"|\bbetween\s+{_NUMBER}\s*(?:and|to|-)\s*{_NUMBER}\s*(?:dollars|bucks)\b"
 )
-REFUND_WORDS = re.compile(r"\b(refunds?|refunded|got back|money back|returns?)\b")
+# (the words, which field, what to add to the amount). Money has whole cents, so "at least $50" is
+# over $49.99.
+AMOUNTS: tuple[tuple[re.Pattern[str], str, Decimal], ...] = (
+    (
+        re.compile(rf"\$\s*{_NUMBER} (?:or|and) (?:more|up|over|above|higher)\b"),
+        "min_amount",
+        Decimal("-0.01"),
+    ),
+    (
+        re.compile(rf"\$\s*{_NUMBER} (?:or|and) (?:less|under|below|lower)\b"),
+        "max_amount",
+        Decimal("0.01"),
+    ),
+    (re.compile(rf"\bat least\s*\$\s*{_NUMBER}"), "min_amount", Decimal("-0.01")),
+    (re.compile(rf"\b(?:at most|up to)\s*\$\s*{_NUMBER}"), "max_amount", Decimal("0.01")),
+    (
+        re.compile(
+            rf"\b(?:over|more than|above|(?:bigger|larger|greater|higher) than)\s*"
+            rf"(?:\$\s*|(?<=\s)){_NUMBER}\b{_NOT_MONEY}(?:\s*(?:dollars|bucks)\b)?"
+        ),
+        "min_amount",
+        Decimal(0),
+    ),
+    (
+        re.compile(
+            rf"\b(?:under|below|(?:less|smaller|lower|cheaper) than)\s*"
+            rf"(?:\$\s*|(?<=\s)){_NUMBER}\b{_NOT_MONEY}(?:\s*(?:dollars|bucks)\b)?"
+        ),
+        "max_amount",
+        Decimal(0),
+    ),
+)
+
+
+def _read_amounts(q: str, reading: FinanceReading, sources: dict[str, Source]) -> str:
+    """Fill in the amounts, and return the question without them: 'more than $100' is not a
+    comparison of two things."""
+
+    def money(text: str) -> Decimal:
+        return Decimal(text.replace(",", ""))
+
+    if m := BETWEEN_AMOUNTS.search(q):
+        low, high = (money(text) for text in m.groups() if text)
+        reading.min_amount, reading.max_amount = low - CENT, high + CENT
+        sources["min_amount"] = sources["max_amount"] = "question"
+        return q[: m.start()] + " " + q[m.end() :]
+    for pattern, name, more in AMOUNTS:
+        if getattr(reading, name) is None and (m := pattern.search(q)):
+            setattr(reading, name, max(money(m.group(1)) + more, Decimal(0)))
+            sources[name] = "question"
+            q = q[: m.start()] + " " + q[m.end() :]
+    return q
+
+
+REFUND_WORDS = re.compile(
+    r"\b(refunds?|refunded|(?:got|gotten|get|given|gave|giving|came|come|coming) back|money back"
+    r"|returns?)\b"
+)
 # Refunds named only to say they are taken off spending: the measure stays spending.
 NET_OF_REFUNDS = re.compile(
     r"\b(net|after|once|taken off|take|minus|not counting|leave out|leaving out|excluding|"
@@ -771,10 +866,19 @@ INCOME_WORDS = re.compile(
 BLOCKERS = re.compile(
     r"\b(transfers?|transferred|move|moved|difference|day of the week|weekday|weekdays|"
     r"no category|uncategori[sz]ed|percent|percentage|net savings|net income|saved|"
-    r"under \$|less than \$|below \$|"
     r"compared?|vs|versus|or more|each time|every time|most often|weekends?|left my|came in|"
     r"went out|how many months|which months|what months|months did|day of week|"
     r"don't have a category|without a category|have no category)\b"
+)
+ONLY_ASKING = frozenset(
+    """
+    a all amount cost did do for have how i i've in is money much my of on our overall please show
+    so spend spending spent tell that the total us me was we we've were what what's whats
+    """.split()  # noqa: SIM905
+)
+# Those of them that a difference, a share or what was left over explains.
+SHAPE_WORDS = re.compile(
+    r"\b(difference|percent|percentage|net savings|net income|saved|compared?|vs|versus)\b"
 )
 ALL_SPENDING = re.compile(
     r"\b(total spending|all (?:my )?spending|my spending|spending in total|everything|overall|"
@@ -791,7 +895,8 @@ KIND_RULES: list[tuple[str, str]] = [
         "compare",
     ),
     (
-        r"\btop (\d+|two|three|four|five|ten)\b|\b(\d+|two|three|four|five|ten) "
+        r"\b(?:top|biggest|largest|highest) (\d+|two|three|four|five|ten)\b"
+        r"|\b(\d+|two|three|four|five|ten) "
         r"(?:biggest|largest|top|most|highest)\b|\bwhich (\d+|two|three|four|five|ten) "
         r"(?:merchants|places|stores|shops|categories)\b",
         "top_n",
@@ -820,7 +925,10 @@ KIND_RULES: list[tuple[str, str]] = [
         "largest_period",
     ),
     (
-        r"\bwhich (?:category|merchant|store|place)\b|\bwhere did i spend the most\b",
+        r"\bwhich (?:category|merchant|store|place)\b|\bwhere did i spend the most\b"
+        r"|\bwhat (?:category|merchant|store|place)\b.*\b(?:most|biggest|largest|highest)\b"
+        r"|\b(?:biggest|largest|top|highest)(?: spending| expense)? "
+        r"(?:category|merchant|store|shop)\b",
         "largest_group",
     ),
     (r"\b(smallest|cheapest|lowest)\b", "smallest_item"),
@@ -838,7 +946,7 @@ def kind_from_words(q: str) -> str | None:
 
 def _top_n(q: str) -> int | None:
     m = (
-        re.search(r"\btop (\d+|two|three|four|five|ten)\b", q)
+        re.search(r"\b(?:top|biggest|largest|highest) (\d+|two|three|four|five|ten)\b", q)
         or re.search(r"\b(\d+|two|three|four|five|ten) (?:biggest|largest|top|most|highest)\b", q)
         or re.search(
             r"\bwhich (\d+|two|three|four|five|ten) (?:merchants|places|stores|shops|categ)", q
@@ -860,19 +968,140 @@ def _group_by(q: str, kind: str) -> str | None:
     return None
 
 
+def _read_shape(
+    rest: str,
+    named: Named,
+    reading: FinanceReading,
+    sources: dict[str, Source],
+    today: date,
+) -> str | None:
+    """A difference, a share, or what was left over: the questions that need two totals. None if
+    the question is none of these. One that can't be read is a problem, and never one total."""
+    try:
+        if is_left_over(rest):
+            if OTHERWISE.search(rest):
+                raise NotRead("what was left over can be read for one period, and not for each")
+            _only_a_period(reading)
+            reading.measure, reading.categories = "spend", []
+            kind = "left_over"
+        elif SHARE.search(rest):
+            period = Period(tuple(reading.months or ()) or None, reading.days, reading.period_text)
+            narrowed = reading.min_amount is not None or reading.max_amount is not None
+            reading.share_of = read_share(named, period, NOT_A_NAME, narrowed)
+            if reading.measure == "refunds":
+                raise NotRead("a percentage of refunds can't be read yet")
+            reading.measure = "spend"
+            reading.categories = [name for name in reading.categories if name != "Income"]
+            kind = "share"
+            sources["share_of"] = "question"
+        elif kind_from_words(rest) == "compare" or is_difference(named.text):
+            one, two = read_difference(named, today, read_period, NOT_A_NAME)
+            _take(reading, one)
+            reading.against = _against(one, two)
+            reading.problems = [p for p in reading.problems if p[0] != "months"]
+            for name in ("months", "days"):
+                sources.pop(name, None)
+                if getattr(reading, name) is not None:
+                    sources[name] = "question"
+            kind = "difference"
+            sources["against"] = "question"
+        else:
+            return None
+    except NotRead as error:
+        reading.problems.append(("", str(error)))
+        sources["kind"] = "default"
+        return "total"
+    # Every word has been looked at, with fewer allowed than in a list of names.
+    reading.problems = [p for p in reading.problems if not p[1].endswith(LISTED)]
+    sources["measure"] = "question"
+    return kind
+
+
+def _only_a_period(reading: FinanceReading) -> None:
+    named = [*reading.merchants, *reading.accounts, *reading.excluded_merchants]
+    named += [c for c in (*reading.categories, *reading.excluded_categories) if c != "Income"]
+    if named or reading.status or reading.min_amount or reading.max_amount:
+        raise NotRead("what was left over is of all income and spending, and not of a part")
+
+
+def _take(reading: FinanceReading, side: Side) -> None:
+    for name in ("categories", "merchants", "accounts"):
+        setattr(reading, name, list(side.names.get(name, ())))
+    reading.months = list(side.period.months) if side.period.months else None
+    reading.days, reading.period_text = side.period.days, side.period.words
+
+
+def _against(one: Side, two: Side) -> Against:
+    if not one.period.same(two.period):
+        return Against(months=two.period.months, days=two.period.days)
+
+    def names(name: str) -> tuple[str, ...] | None:
+        there = two.names.get(name, ())
+        return None if one.names.get(name, ()) == there else there
+
+    return Against(names("categories"), names("merchants"), names("accounts"))
+
+
+def other_side(reading: FinanceReading) -> FinanceReading:
+    """What a difference takes away, as a reading of its own."""
+    against = reading.against
+    assert against is not None
+    out = replace(reading, against=None, kind="total")
+    for name in ("categories", "merchants", "accounts"):
+        if (names := getattr(against, name)) is not None:
+            setattr(out, name, list(names))
+    if against.months is not None or against.days is not None:
+        out.months = list(against.months) if against.months else None
+        out.days, out.period_text = against.days, ""
+    return out
+
+
+def larger_total(reading: FinanceReading) -> FinanceReading:
+    """What a share is a share of, as a reading of its own."""
+    out = replace(reading, kind="total", share_of=None, min_amount=None, max_amount=None)
+    for name in ("categories", "merchants", "accounts"):
+        if name != reading.share_of:
+            setattr(out, name, [])
+    if reading.share_of == "income":
+        out.measure, out.excluded_categories, out.excluded_merchants = "income", [], []
+    return out
+
+
+def _two_totals(reading: FinanceReading) -> tuple[FinanceReading, FinanceReading]:
+    one = replace(reading, kind="total", against=None, share_of=None)
+    if reading.kind == "difference":
+        return one, other_side(reading)
+    if reading.kind == "share":
+        return one, larger_total(reading)
+    earned = replace(one, measure="income", excluded_categories=[], excluded_merchants=[])
+    return earned, one
+
+
+def _asks_for_all(rest: str, period_text: str) -> bool:
+    """Whether nothing but a period is said about the spending: "how much did I spend last week?"
+    Any other word may be a name that the reader missed."""
+    if not period_text:
+        return False
+    words = re.findall(r"[^\W_]+(?:'[^\W_]+)*", rest.replace(period_text, " "))
+    return SPENT.search(rest) is not None and set(words) <= ONLY_ASKING
+
+
 def read_question(question: str, vocab: Vocabulary, today: date) -> FinanceReading:
     """The reading of the question alone, before any correction."""
     q = plain(question).replace("qxz", " ")  # never mistake typed text for a placeholder
     reading = FinanceReading()
     sources: dict[str, Source] = {}
 
-    if m := MIN_AMOUNT.search(q):
-        reading.min_amount = Decimal((m.group(1) or m.group(2)).replace(",", ""))
-        sources["min_amount"] = "question"
-        q = q[: m.start()] + " " + q[m.end() :]  # 'more than $100' is not a comparison
-
-    rest = _read_names(q, vocab, reading)
+    q = _read_amounts(q, reading, sources)
+    rest, named = _read_names(q, vocab, reading)
     months, period_text, unread = read_period(rest, today)
+    try:
+        if found := read_days(rest, today):
+            reading.days, period_text = found
+            months, unread = None, None
+            sources["days"] = "question"
+    except NoSuchDay as error:
+        months, period_text, unread = None, "", f"could not read the days in '{error}'"
     if months == []:
         months, unread = None, "could not read the period"
     reading.months, reading.period_text = months, period_text
@@ -892,9 +1121,9 @@ def read_question(question: str, vocab: Vocabulary, today: date) -> FinanceReadi
         sources["measure"] = "question"
         reading.categories = [c for c in reading.categories if c != "Income"]
 
-    kind = kind_from_words(rest)
+    kind = _read_shape(rest, named, reading, sources, today) or kind_from_words(rest)
     if kind == "compare":
-        reading.problems.append(("", "comparisons between two things can't be read yet"))
+        reading.problems.append(("", CANT))
         kind = "total"
         sources["kind"] = "default"
     elif kind is None:
@@ -919,7 +1148,12 @@ def read_question(question: str, vocab: Vocabulary, today: date) -> FinanceReadi
         sources["excluded_merchants"] = "question"
 
     # Words inside "not counting transfers" leave something out; they don't block the reading.
-    if m := BLOCKERS.search(EXCLUDE.sub(" ", rest)):
+    other_words = EXCLUDE.sub(" ", rest)
+    if reading.days is not None:
+        other_words = other_words.replace(reading.period_text, " ")  # "last weekend" was read
+    if kind in SHAPES:
+        other_words = SHAPE_WORDS.sub(" ", other_words)
+    if m := BLOCKERS.search(other_words):
         reading.problems.append(("", f"the reading can't express '{m.group(0)}'"))
     # Guards against a name the reader missed turning into a total of everything. A question
     # that leaves something out, or names a status or an amount, is about everything else.
@@ -931,12 +1165,14 @@ def read_question(question: str, vocab: Vocabulary, today: date) -> FinanceReadi
         or reading.excluded_merchants
         or reading.status
         or reading.min_amount is not None
+        or reading.max_amount is not None
     )
     if (
         not has_target
-        and kind not in GROUPED
+        and kind not in GROUPED | SHAPES
         and reading.measure == "spend"
         and not ALL_SPENDING.search(q)
+        and not (kind == "total" and _asks_for_all(rest, reading.period_text))
     ):
         reading.problems.append(
             (
@@ -1025,19 +1261,31 @@ def apply_corrections(
         elif name == "accounts":
             out.accounts = [_canonical(v, vocab.accounts, "account") for v in _list(value, "any")]
         elif name == "months":
-            out.months = parse_months(value)
+            out.months, out.days = parse_months(value), None
             out.period_text = ""
-        elif name == "min_amount":
-            out.min_amount = _amount(value)
+            out.sources.pop("days", None)
+        elif name == "days":
+            out.days, out.months = _days(value), None
+            out.period_text = ""
+            out.sources.pop("months", None)
+        elif name in ("min_amount", "max_amount"):
+            setattr(out, name, _amount(value))
+        elif name == "against":
+            pass  # it depends on the names, so it comes last
+        elif name == "share_of":
+            out.share_of = _choice(value, get_args(Whole), name)
         elif name == "n":
             out.n = _count(value)
         else:
             raise CorrectionError(f"no field '{name}'")
         out.sources[name] = "correction"
+    if "against" in corrections:
+        out.against = _parse_against(corrections["against"], out, vocab)
     _drop_unused(out, corrections)
     # A corrected field clears the problems tied to it. Any correction at all clears the ones
     # tied to no field: the person has seen the whole reading and said it is what they meant.
-    out.problems = [(f, why) for f, why in out.problems if f not in corrections]
+    cleared = {*corrections, *(("months",) if "days" in corrections else ())}
+    out.problems = [(f, why) for f, why in out.problems if f not in cleared]
     if corrections:
         out.problems = [(f, why) for f, why in out.problems if f]
     return out
@@ -1048,13 +1296,20 @@ def _drop_unused(reading: FinanceReading, corrections: Mapping[str, str]) -> Non
     so the screen never shows a field the SQL ignores; correcting one is refused."""
     uses_n = reading.kind == "top_n"
     uses_group = reading.kind in GROUPED or reading.kind in BY_PERIOD
-    for name, used in (("n", uses_n), ("group_by", uses_group)):
+    for name, used in (
+        ("n", uses_n),
+        ("group_by", uses_group),
+        ("against", reading.kind == "difference"),
+        ("share_of", reading.kind == "share"),
+    ):
         if used:
             continue
         if name in corrections:
             raise CorrectionError(f"{name} is not used with kind={reading.kind}")
         setattr(reading, name, None)
         reading.sources.pop(name, None)
+    if reading.kind == "share" and reading.share_of is None:
+        reading.share_of = "spending"
     if "group_by" in corrections:
         return  # the person's value stands; build_sql declines one that doesn't fit the kind
     if reading.kind in BY_PERIOD and reading.group_by not in ("month", "quarter"):
@@ -1063,6 +1318,43 @@ def _drop_unused(reading: FinanceReading, corrections: Mapping[str, str]) -> Non
     if reading.kind in GROUPED and reading.group_by not in ("category", "merchant"):
         reading.group_by = None
         reading.sources.pop("group_by", None)
+
+
+def _days(value: str) -> Days | None:
+    try:
+        return parse_days(value)
+    except ValueError:
+        raise CorrectionError(f"'{value}' is not days like 2026-10-03..2026-10-17") from None
+
+
+def _parse_against(value: str, reading: FinanceReading, vocab: Vocabulary) -> Against | None:
+    """Names, months or days, whichever the value is."""
+    if value.strip().lower() in ("", "none"):
+        return None
+    if re.match(r"\s*20\d\d-\d\d-", value):
+        return Against(days=_days(value))
+    if re.match(r"\s*20\d\d-", value):
+        months = parse_months(value)
+        return Against(months=tuple(months or ()))
+    names = _list(value, "none")
+    for name, choices in (
+        ("categories", vocab.categories),
+        ("merchants", tuple(vocab.merchants)),
+        ("accounts", vocab.accounts),
+    ):
+        known = {choice.lower(): choice for choice in choices}
+        if all(one.lower() in known for one in names):
+            against = tuple(known[one.lower()] for one in names)
+            # A category against a store: the other side has the one and not the other. A category
+            # against a category, both at one store: the store counts for both.
+            stores = () if reading.merchants and not reading.categories else None
+            categories = () if reading.categories and not reading.merchants else None
+            if name == "categories":
+                return Against(categories=against, merchants=stores)
+            if name == "merchants":
+                return Against(categories=categories, merchants=against)
+            return Against(accounts=against)
+    raise CorrectionError(f"'{value}' is no list of categories, of merchants or of accounts")
 
 
 def _amount(value: str) -> Decimal | None:
@@ -1132,6 +1424,14 @@ def build_sql(reading: FinanceReading, vocab: Vocabulary) -> tuple[str | None, l
         missing.append("group_by must be month or quarter for this kind")
     if kind == "average_period" and not reading.months:
         missing.append("an average per month needs the months")
+    if kind == "difference" and reading.against is None:
+        missing.append("could not tell what to compare with (against)")
+    if kind == "left_over" and (named_parts := _parts_of_all(reading)):
+        missing.append(f"what was left over is of everything; clear {', '.join(named_parts)}")
+    if kind == "share" and reading.share_of != "categories":
+        out = [name for name in reading.categories if name in (vocab.left_out or ())]
+        if out:
+            missing.append(f"{', '.join(out)} is left out of totals, so it is no part of one")
     if measure == "income" and reading.categories:
         missing.append("income has no spending category; clear categories")
     if measure == "income" and "Income" in reading.excluded_categories:
@@ -1143,6 +1443,8 @@ def build_sql(reading: FinanceReading, vocab: Vocabulary) -> tuple[str | None, l
         )
     if missing:
         return None, missing
+    if kind in SHAPES:
+        return _two_totals_sql(reading, vocab), []
     value, rows, items = _counted(reading, vocab)
 
     source = "ask.transactions"
@@ -1189,6 +1491,29 @@ def build_sql(reading: FinanceReading, vocab: Vocabulary) -> tuple[str | None, l
     return query(f"{column} AS {label}, SUM({value}) AS total", rows, tail), []
 
 
+def _parts_of_all(reading: FinanceReading) -> list[str]:
+    names = (
+        *("categories", "merchants", "accounts", "excluded_categories", "excluded_merchants"),
+        *("status", "min_amount", "max_amount"),
+    )
+    return [name for name in names if getattr(reading, name)]
+
+
+def _two_totals_sql(reading: FinanceReading, vocab: Vocabulary) -> str:
+    def total(one: FinanceReading) -> str:
+        value, rows, _ = _counted(one, vocab)
+        where = f" WHERE {' AND '.join(rows)}" if rows else ""
+        return f"(SELECT COALESCE(SUM({value}), 0) FROM ask.transactions{where})"
+
+    first, second = (total(one) for one in _two_totals(reading))
+    answer, one, two = {
+        "difference": ("this - compared_with AS difference", "this", "compared_with"),
+        "share": ("ROUND(100 * part / NULLIF(whole, 0), 1) AS percent", "part", "whole"),
+        "left_over": ("income - spending AS left_over", "income", "spending"),
+    }[reading.kind]
+    return f"SELECT {answer}, {one}, {two} FROM (SELECT {first} AS {one}, {second} AS {two}) AS t"
+
+
 def _counted(reading: FinanceReading, vocab: Vocabulary) -> tuple[str, list[str], list[str]]:
     """Which rows a reading covers. (the money each row counts for, the conditions for a total, the
     conditions for one purchase, refund or payment)"""
@@ -1202,6 +1527,8 @@ def _counted(reading: FinanceReading, vocab: Vocabulary) -> tuple[str, list[str]
         where.append(_in("account", reading.accounts))
     if reading.months:
         where.append(_in("month", reading.months))
+    if reading.days:
+        where.append(f"posted_on BETWEEN '{reading.days.first}' AND '{reading.days.last}'")
     if reading.status:
         where.append(f"status = {_quote(reading.status)}")
     if reading.excluded_categories:
@@ -1239,6 +1566,11 @@ def _counted(reading: FinanceReading, vocab: Vocabulary) -> tuple[str, list[str]
         one = f"COALESCE(part_of, {size})" if measure == "spend" else value
         over = f"{one} > {reading.min_amount}"
         rows, items = [*rows, over], [*items, over]
+    if reading.max_amount is not None:
+        one = f"COALESCE(part_of, {size})" if measure == "spend" else value
+        # A refund is under any amount, and is not a purchase.
+        under = [f"{one} < {reading.max_amount}", *([f"{size} > 0"] if measure == "spend" else [])]
+        rows, items = [*rows, *under], [*items, *under[:1]]
     if kind in RANKED and reading.group_by == "category":
         rows = [*rows, "category IS NOT NULL"]
     return value, rows, items
@@ -1249,12 +1581,28 @@ def build_rows_sql(reading: FinanceReading, vocab: Vocabulary) -> str | None:
     reading has no answer. The same conditions as the answer, so the two can't disagree."""
     if build_sql(reading, vocab)[0] is None:
         return None
+    if reading.kind in ("difference", "left_over"):
+        return _rows_of_both(reading, vocab)
     value, rows, items = _counted(reading, vocab)
     one_by_one = ("count", "average_item", "largest_item", "smallest_item")
     conditions = items if reading.kind in one_by_one else [*rows, f"{value} <> 0"]
     return (
         f"SELECT posted_on, {SHOWN_NAME}, category, account, id, {value} AS amount"
         f" FROM ask.transactions WHERE {' AND '.join(conditions)}"
+        " ORDER BY posted_on DESC, description, amount"
+    )
+
+
+def _rows_of_both(reading: FinanceReading, vocab: Vocabulary) -> str:
+    sides: list[tuple[str, str]] = []
+    for one in _two_totals(reading):
+        value, rows, _ = _counted(one, vocab)
+        sides.append((" AND ".join([*rows, f"{value} <> 0"]), value))
+    (first, value), (second, other) = sides
+    return (
+        f"SELECT posted_on, {SHOWN_NAME}, category, account, id,"
+        f" CASE WHEN {first} THEN {value} ELSE {other} END AS amount"
+        f" FROM ask.transactions WHERE ({first}) OR ({second})"
         " ORDER BY posted_on DESC, description, amount"
     )
 
@@ -1283,6 +1631,9 @@ def _store_names(stores: list[str], empty: str, vocab: Vocabulary) -> str:
 def set_aside(reading: FinanceReading, vocab: Vocabulary) -> list[SetAside]:
     """The rows no total counts that this reading would have counted: the conditions of `_counted`,
     on the few rows there are. A deposit that waits for an answer may be income."""
+    if reading.kind in SHAPES and (reading.kind != "difference" or reading.against):
+        one, two = (set_aside(side, vocab) for side in _two_totals(reading))
+        return [row for row in vocab.set_aside or () if row in one or row in two]
     stores = {written: store for store, group in vocab.merchants.items() for written in group}
     never = {"Income", *(vocab.left_out or ())} - set(reading.categories)
 
@@ -1294,12 +1645,14 @@ def set_aside(reading: FinanceReading, vocab: Vocabulary) -> list[SetAside]:
             and (not reading.categories or row.category in reading.categories)
             and (not reading.merchants or store in reading.merchants)
             and (not reading.accounts or row.account in reading.accounts)
-            and (not reading.months or row.month in reading.months)
+            and (not reading.months or f"{row.day:%Y-%m}" in reading.months)
+            and (not reading.days or reading.days.first <= row.day <= reading.days.last)
             and (not reading.status or row.status == reading.status)
             and row.category not in reading.excluded_categories
             and store not in reading.excluded_merchants
             and (reading.measure == "spend" or row.amount > 0)
             and (reading.min_amount is None or abs(row.amount) > reading.min_amount)
+            and (reading.max_amount is None or abs(row.amount) < reading.max_amount)
         )
 
     return [row for row in vocab.set_aside or () if counts(row)]
@@ -1330,6 +1683,8 @@ def _measure_text(reading: FinanceReading, vocab: Vocabulary) -> str:
 
 def _with_categories(reading: FinanceReading, vocab: Vocabulary) -> str:
     text = MEASURE_HELP.get(reading.measure, reading.measure)
+    if reading.kind == "left_over":
+        text = f"{MEASURE_HELP['income']} minus {MEASURE_HELP['spend']}"
     if reading.measure == "income" or not vocab.left_out:
         return text
     if not reading.categories:
@@ -1346,24 +1701,44 @@ def _group_text(reading: FinanceReading) -> str:
     return reading.group_by or "not used"
 
 
+def _months_text(months: Sequence[str]) -> str:
+    if len(months) == 1:
+        return months[0]
+    first, last = months[0], months[-1]
+    every = _months_between((int(first[:4]), int(first[5:])), (int(last[:4]), int(last[5:])))
+    return f"{first} to {last}" if list(months) == every else ", ".join(months)
+
+
+def _against_text(against: Against | None, vocab: Vocabulary) -> str:
+    if against is None:
+        return "not used"
+    if against.days:
+        return str(against.days).replace("..", " to ")
+    if against.months:
+        return _months_text(against.months)
+    stores = _store_names(list(against.merchants or ()), "", vocab)
+    named = [*(against.categories or ()), stores, *(against.accounts or ())]
+    return ", ".join(name for name in named if name)
+
+
+def _share_text(reading: FinanceReading) -> str:
+    if reading.share_of is None:
+        return "not used"
+    if reading.share_of in ("spending", "income"):
+        return f"all {reading.share_of}"
+    return f"spending: {', '.join(getattr(reading, reading.share_of))}"
+
+
 def show_fields(reading: FinanceReading, vocab: Vocabulary) -> tuple[ReadingField, ...]:
     """Every field, in a fixed order, defaults included: a field left out is one the person
     can't check."""
-    if reading.months:
-        span = reading.months[0] if len(reading.months) == 1 else None
-        contiguous = reading.months == _months_between(
-            (int(reading.months[0][:4]), int(reading.months[0][5:])),
-            (int(reading.months[-1][:4]), int(reading.months[-1][5:])),
-        )
-        if span is None:
-            span = (
-                f"{reading.months[0]} to {reading.months[-1]}"
-                if contiguous
-                else ", ".join(reading.months)
-            )
-        months = f"{span} (from '{reading.period_text}')" if reading.period_text else span
-    else:
-        months = "all dates"
+    months = _months_text(reading.months) if reading.months else "all dates"
+    days = str(reading.days).replace("..", " to ") if reading.days else "not used"
+    if reading.days:
+        months = "not used"
+    if reading.period_text:
+        note = f" (from '{reading.period_text}')"
+        months, days = (months, days + note) if reading.days else (months + note, days)
     kind_help = KIND_HELP.get(reading.kind, reading.kind)
     values = {
         "kind": f"{reading.kind} ({kind_help})",
@@ -1376,6 +1751,10 @@ def show_fields(reading: FinanceReading, vocab: Vocabulary) -> tuple[ReadingFiel
         "excluded_categories": _names(reading.excluded_categories, "none"),
         "excluded_merchants": _store_names(reading.excluded_merchants, "none", vocab),
         "min_amount": f"over {reading.min_amount}" if reading.min_amount is not None else "none",
+        "days": days,
+        "max_amount": f"under {reading.max_amount}" if reading.max_amount is not None else "none",
+        "against": _against_text(reading.against, vocab),
+        "share_of": _share_text(reading),
         "n": str(reading.n) if reading.n is not None else "not used",
         "group_by": _group_text(reading),
     }

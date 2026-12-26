@@ -664,7 +664,14 @@ def test_naming_a_left_out_category_counts_it_and_says_so() -> None:
 
 def test_an_answer_says_which_single_purchases_it_does_not_count() -> None:
     def gone(month: str, category: str | None, amount: str, status: str = "posted") -> SetAside:
-        return SetAside(month, "SOBEYS #412", category, "Visa", status, Decimal(amount))
+        return SetAside(
+            date.fromisoformat(f"{month}-15"),
+            "SOBEYS #412",
+            category,
+            "Visa",
+            status,
+            Decimal(amount),
+        )
 
     rows = (
         gone("2026-10", "Groceries", "-100"),

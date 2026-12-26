@@ -189,7 +189,14 @@ def test_no_answer_is_never_shown_as_a_number() -> None:
 
 def test_each_total_says_what_was_left_out_of_it() -> None:
     def gone(month: str, category: str | None, amount: str) -> SetAside:
-        return SetAside(month, "LOBLAWS", category, "Visa", "posted", Decimal(amount))
+        return SetAside(
+            date.fromisoformat(f"{month}-15"),
+            "LOBLAWS",
+            category,
+            "Visa",
+            "posted",
+            Decimal(amount),
+        )
 
     screen = home(
         set_aside=(
