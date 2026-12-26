@@ -453,12 +453,10 @@ class Buildup:
 
 @dataclass(frozen=True)
 class QueueLink:
-    """A way to the review queue, with why it matters here. The first `show` of its leading groups
-    can be settled on the screen itself. With none left to show, the page leaves the link out."""
+    """Where a letter settles what waits in the review queue, and where it is signed. A pack with no
+    queue gets a link to Review with this label."""
 
     label: str
-    note: str = ""
-    show: int = 0
 
 
 @dataclass(frozen=True)

@@ -375,7 +375,7 @@ class _Typed:
         elif reading.excluded_categories or (
             what == SPENT and BUT_UNEVEN in words and not EVERYTHING.search(text)
         ):
-            key = BUT_UNEVEN  # the figure that Home shows
+            key = BUT_UNEVEN  # the figure that the letter shows
         if key == ALL and not words:
             return key
         return key if key in words else None
