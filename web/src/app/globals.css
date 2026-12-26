@@ -474,6 +474,7 @@ button.part .what { text-decoration: underline; text-decoration-color: var(--qui
 .numbers table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .numbers th, .numbers td { padding: 4px 18px 4px 0; border-bottom: 1px solid var(--line); font-weight: 400; text-align: left; }
 .numbers td { text-align: right; white-space: nowrap; }
+.settles { display: flex; flex-wrap: wrap; gap: 8px; }
 .ways { display: flex; flex-wrap: wrap; gap: 0 20px; }
 .asks { padding: clamp(20px, 3.4vw, 36px) clamp(20px, 5vw, 60px); }
 .sentence { margin: 14px 0 18px; font: 22px/2.3 "Source Serif 4 Variable", Georgia, serif; }

@@ -590,6 +590,16 @@ class Fact:
 
 
 @dataclass(frozen=True)
+class Way:
+    """A button under a paragraph, that asks for a change to settle what it says. It names the
+    pack's form that proposes it, and what to put in it."""
+
+    label: str
+    form: str
+    values: Mapping[str, str]
+
+
+@dataclass(frozen=True)
 class Paragraph:
     """Sentences, for a page that is read and not scanned. Plain text holds the pack's own words
     and no digit, so that no number on the page lacks a question (see `screen_json`)."""
@@ -597,6 +607,7 @@ class Paragraph:
     said: Sequence[str | Fact]
     start: str = ""  # the first words, which stand out
     title: bool = False  # the one the page opens with
+    ways: Sequence[Way] = ()  # only an owner sees them
 
 
 @dataclass(frozen=True)
@@ -813,6 +824,7 @@ class Taught:
     detail: str
     form: str
     values: Mapping[str, str]
+    under: str = ""  # a heading for it and those after it, in a long list
 
 
 @dataclass(frozen=True)

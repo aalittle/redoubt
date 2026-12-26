@@ -56,7 +56,7 @@ from household_finance.money_in import QUESTIONS, SAY_MONEY_IN, SayMoneyIn, open
 from household_finance.new_categories import renamed, waiting
 from household_finance.news import FinanceNews
 from household_finance.payment_kinds import NO_KIND, PAYMENT_KINDS, SET_KIND, draft_kind
-from household_finance.record import HOW, FinanceRecord, stored_rules
+from household_finance.record import COUNT, HOW, FinanceRecord, stored_rules
 from household_finance.sections import known, sections
 from household_finance.starting_groups import FirstCategories, StartingForm
 from household_finance.store_matches import (
@@ -315,7 +315,7 @@ class SuggestedForm:
         return Draft(SUGGESTED, payload, len(payload["categories"]), replaces=found[0])
 
 
-LEAVE_OUT, COUNT = "Leave it out", "Count it"
+LEAVE_OUT = "Leave it out"
 
 
 class TotalsForm:

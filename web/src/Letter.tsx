@@ -1,17 +1,17 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Agent } from "./Agent";
 import { Sentence } from "./Sentence";
-import { get, type Block, type Fact, type ListedRow, type Pack, type ScreenShown } from "./api";
+import { get, post, type Block, type Fact, type ListedRow, type Pack, type ScreenShown, type Way } from "./api";
 import { address, Figures, Growing, NoFigures, OLD, OneQuestion, Rows, share, Small } from "./Figures";
 import { Memory } from "./Memory";
 import { Info, Message, NoModel, useAction } from "./shared";
 import { Pencil } from "./Pencil";
+import { Taught } from "./Taught";
 import type { Target } from "./Talk";
 
 const NOTES = "notes";
 const LIMITS = "limits";
-const NONE: ReadonlySet<string> = new Set(); // the letter asks for no changes yet
-const ignore = () => undefined;
+const TAUGHT = "taught";
 
 type Around = {
   pack: Pack;
@@ -22,6 +22,8 @@ type Around = {
   onAnswered: () => void; // something the letter asked, so its words are now different
   onReview: () => void;
   onSteps: (open: Target) => void;
+  asked: ReadonlySet<string>; // changes asked for here, that now wait in Review
+  onAsked: (key: string) => void;
 };
 
 /** The pack's page of sentences, and the papers that come with it. The page knows how to set a
@@ -92,8 +94,13 @@ export function Letter({
     onChanged();
   };
 
+  // Kept here, so that a button still says so after what it stood under was closed.
+  const [waiting, setWaiting] = useState<ReadonlySet<string>>(new Set());
+  const onAsked = (key: string) => setWaiting((before) => new Set(before).add(key));
+
   const papers = [
     ...pack.screens.filter((screen) => pack.letter?.enclosed.includes(screen.name)),
+    { name: TAUGHT, title: "What you taught me" },
     { name: NOTES, title: "Your notes" },
     { name: LIMITS, title: "What I may do" },
   ];
@@ -118,7 +125,7 @@ export function Letter({
                   key={block.type === "queue_link" ? block.type : `${shown.run_id} ${index}`}
                   block={block}
                   shown={shown}
-                  around={{ pack, name, owner, mended, onChanged, onAnswered, onReview, onSteps }}
+                  around={{ pack, name, owner, mended, onChanged, onAnswered, onReview, onSteps, asked: waiting, onAsked }}
                 />
               ))}
               <details>
@@ -163,8 +170,10 @@ export function Letter({
           <Paper key={paper.name} title={paper.title}>
             {paper.name === NOTES ? (
               <Memory key={mended} onChanged={onChanged} />
+            ) : paper.name === TAUGHT ? (
+              <Taught key={mended} pack={pack} owner={owner} onChanged={onChanged} onReview={onReview} />
             ) : paper.name === LIMITS ? (
-              <Agent key={mended} owner={owner} onChanged={onChanged} onReview={onReview} />
+              <Agent key={mended} short owner={owner} onChanged={onChanged} onReview={onReview} />
             ) : (
               <Figures
                 name={paper.name}
@@ -295,10 +304,44 @@ function Part({ block, shown, around }: { block: Block; shown: ScreenShown; arou
   return (
     <>
       {block.title ? <h1>{said}</h1> : <p>{said}</p>}
+      {around.owner && block.ways.length > 0 && <Ways ways={block.ways} around={around} />}
       {fact !== undefined && typeof fact !== "string" && (
         <Behind key={open} fact={fact} shown={shown} around={around} onClose={close} />
       )}
     </>
+  );
+}
+
+/** The buttons that settle what a paragraph says. Each asks for a change: Review decides it. */
+function Ways({ ways, around }: { ways: Way[]; around: Around }) {
+  const { busy, note, act } = useAction();
+  return (
+    <div className="settles">
+      <Message note={note} />
+      {ways.map((way) => {
+        const key = JSON.stringify([way.form, way.values]);
+        return around.asked.has(key) ? (
+          <button key={key} className="small" onClick={around.onReview}>
+            Waiting in Review
+          </button>
+        ) : (
+          <button
+            key={key}
+            className="small"
+            disabled={busy}
+            onClick={() =>
+              void act(async () => {
+                await post(`/api/forms/${way.form}`, { values: way.values });
+                around.onAsked(key);
+                return "Nothing has changed yet. Approve it in Review.";
+              })
+            }
+          >
+            {way.label}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
@@ -419,9 +462,9 @@ function Behind({
           key={`${here?.pick} ${question.id}`}
           address={address(around.name, here?.pick ?? null, question.id)}
           question={question}
-          owner={false}
-          asked={NONE}
-          onAsked={ignore}
+          owner={around.owner}
+          asked={around.asked}
+          onAsked={around.onAsked}
           onClose={() => (here ? setRows(null) : onClose())}
           onReview={around.onReview}
           onSteps={() => around.onSteps({ id: source.run_id })}

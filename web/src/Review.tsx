@@ -279,7 +279,7 @@ export function Review({
   );
 }
 
-function AddForm({
+export function AddForm({
   form,
   disabled,
   change,
