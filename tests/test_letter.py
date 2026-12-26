@@ -1,4 +1,4 @@
-"""The letter: its figures are Home's, and each level that opens adds up to the one above."""
+"""The letter: its figures come from rows, and each level that opens adds up to the one above."""
 
 import json
 from dataclasses import asdict
@@ -234,10 +234,10 @@ def settings(built_settings: DbSettings) -> DbSettings:
     return built_settings
 
 
-def screens(settings: DbSettings, today: date = TODAY) -> tuple[LetterScreen, Screen]:
+def letter_of(settings: DbSettings, today: date = TODAY) -> LetterScreen:
     surface = build_pack(settings, today=lambda: today).surface
     assert surface is not None and isinstance(surface.letter, LetterScreen)
-    return surface.letter, surface.letter.home
+    return surface.letter
 
 
 def shown(screen: Any, root: Path) -> dict[str, Any]:
@@ -256,23 +256,33 @@ def facts(view: dict[str, Any]) -> list[dict[str, Any]]:
     return [piece for b in paragraphs for piece in b["said"] if isinstance(piece, dict)]
 
 
-def test_the_figures_are_homes_to_the_cent(settings: DbSettings, tmp_path: Path) -> None:
-    letter, home = screens(settings)
-    said, tiles = facts(shown(letter, tmp_path)), shown(home, tmp_path)
-    total = next(piece["text"] for piece in said if piece["pick"] == TOTAL)
-    figures = {b["label"]: b["value"] for b in tiles["blocks"] if b["type"] == "figure"}
-    assert total == figures["December so far"]
-    usual, over = [piece["text"] for piece in said if piece["pick"] == OVER]
-    assert f"had come to {usual}" in tiles["summary"] and over in tiles["summary"]
-    (parts,) = [b for b in tiles["blocks"] if b["type"] == "listing"]
-    (unfiled,) = [row["value"] for row in parts["rows"] if row["label"] == "No category yet"]
-    assert unfiled in [piece["text"] for piece in said if piece["question"] == THIS_MONTH]
+def test_its_figures_are_the_sum_of_the_rows_behind_them(
+    settings: DbSettings, tmp_path: Path
+) -> None:
+    letter = letter_of(settings)
+    view = shown(letter, tmp_path)
+    said = facts(view)
+
+    def behind(question: str) -> list[list[Any]]:
+        found = open_rows(letter, PACK, question, tmp_path, caller=CALLER)
+        assert found is not None and found["error"] is None and not found["truncated"]
+        assert found["table"]["columns"][0] == "posted_on"
+        return found["table"]["rows"]
+
+    rows = behind(BY_MONTH)
+    december = sum(Decimal(row[-1]) for row in rows if row[0].startswith("2026-12"))
+    assert next(piece["text"] for piece in said if piece["pick"] == TOTAL) == f"${december:,.2f}"
+    # The chart is made of the same rows, so it ends at the same figure.
+    (chart,) = [b for b in view["blocks"] if b["type"] == "buildup"]
+    assert chart["so_far"][-1]["value"] == f"${december:,.2f}" and len(chart["ends"]) == 2
+    limits = " ".join(view["limits"])
+    assert "are checked for two things" in limits and "knows nothing of what you plan" in limits
 
 
 def test_every_level_adds_up_to_the_one_above_and_holds_only_december(
     settings: DbSettings, tmp_path: Path
 ) -> None:
-    letter: Any = screens(settings)[0]
+    letter: Any = letter_of(settings)
     said = facts(shown(letter, tmp_path))
     total = amount(next(piece["text"] for piece in said if piece["pick"] == TOTAL))
     parts, months = shown(letter.picked(TOTAL), tmp_path)["blocks"]
@@ -309,7 +319,7 @@ def test_the_difference_is_the_sum_of_its_lines(
             " and posted_on between %s and %s order by posted_on desc limit 1)",
             (today, today - timedelta(days=20), today),
         )
-    letter: Any = screens(built_settings, today)[0]
+    letter: Any = letter_of(built_settings, today)
     over = [piece["text"] for piece in facts(shown(letter, tmp_path)) if piece["pick"] == OVER][1]
     blocks = shown(letter.picked(OVER), tmp_path)["blocks"]
     lines = [amount(row["value"]) for block in blocks for row in block["rows"]]
@@ -319,7 +329,7 @@ def test_the_difference_is_the_sum_of_its_lines(
 def test_no_model_runs_and_each_number_that_opens_has_rows(
     settings: DbSettings, tmp_path: Path
 ) -> None:
-    letter = screens(settings)[0]
+    letter = letter_of(settings)
     view = shown(letter, tmp_path)
     (path,) = tmp_path.glob("*/*.jsonl")
     assert not [event for event in read_trace(path) if isinstance(event, ModelCall)]
@@ -337,7 +347,7 @@ def test_a_purchase_left_out_is_named_and_its_row_opens(
             "update txn set in_totals = false where id = (select t.id from txn t join category c"
             " on c.id = t.category_id where c.name = 'Rent' order by posted_on limit 1)"
         )
-    letter = screens(settings)[0]
+    letter = letter_of(settings)
     (left,) = [p for p in facts(shown(letter, tmp_path)) if p["question"] == LEFT_OUT]
     assert left["text"].startswith("1 purchase, $") and left["rows"]
     found = open_rows(letter, PACK, LEFT_OUT, tmp_path, caller=CALLER)
@@ -466,7 +476,7 @@ def test_it_says_whether_there_were_more_purchases_or_dearer_ones(
 
 
 def test_the_findings_come_from_the_rows_behind_them(settings: DbSettings, tmp_path: Path) -> None:
-    letter = screens(settings)[0]
+    letter = letter_of(settings)
     blocks = shown(letter, tmp_path)["blocks"]
     (chart,) = [b for b in blocks if b["type"] == "buildup"]
     total = next(piece["text"] for piece in facts({"blocks": blocks}) if piece["pick"] == TOTAL)

@@ -146,7 +146,7 @@ export type Block =
       }[];
       end: string;
     }
-  | { type: "queue_link"; label: string; note: string; show: number };
+  | { type: "queue_link"; label: string };
 export type ScreenQuestion = {
   id: string;
   label: string;

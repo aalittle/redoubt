@@ -14,7 +14,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from household_finance.home import HomeScreen
+from household_finance.home import MonthFigures
 from household_finance.kinds import KINDS, MEMORY_TYPES
 from household_finance.letter import LetterScreen
 from household_finance.model_categories import categorizer
@@ -266,7 +266,7 @@ def build_pack(
     vocab = Vocabulary.from_names(descriptions, categories, accounts, left_out, set_aside, same)
     reader = FinanceReader(vocab, today(), make_reading_runner(run_sql), unavailable)
     rows = make_rows_runner(run_sql)
-    home = HomeScreen(reader, today(), rows)
+    home = MonthFigures(reader, today())
     year = YearScreen(reader, today(), rows)
     regular = RegularScreen(reader, today(), rows)
     return PackSpec(

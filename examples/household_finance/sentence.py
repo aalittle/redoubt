@@ -15,7 +15,7 @@ from datetime import date
 from decimal import Decimal
 
 from household_finance.explain import category_question
-from household_finance.home import BY_MONTH, CANT_TELL, ENOUGH, HomeScreen, money, month_name
+from household_finance.home import BY_MONTH, CANT_TELL, ENOUGH, MonthFigures, money, month_name
 from household_finance.left_out import LEAVE_OUT
 from household_finance.letter import store_question, to_read
 from household_finance.reading import FinanceReader, FinanceReading, months_back
@@ -104,7 +104,7 @@ class SentenceScreen:
 
     def __init__(
         self,
-        home: HomeScreen,
+        home: MonthFigures,
         year: YearScreen,
         regular: RegularScreen,
         rows: Callable[[str], ToolResult],
@@ -119,7 +119,7 @@ class SentenceScreen:
     def _about(self) -> dict[str, About]:
         found: dict[str, About] = {}
         uneven = tuple(self.home.uneven)
-        if uneven:  # first, because it is the figure that Home and the letter show
+        if uneven:  # first, because it is the figure that the letter shows
             found[BUT_UNEVEN] = About(f"everything but {uneven[0]}", without=uneven)
         found[ALL] = About("everything")
         for name in self.year.categories:
@@ -284,7 +284,7 @@ class _Answer:
         return to_read(Question(name, label, stated, rows, action))
 
     def _by_month(self) -> Question:
-        """As on Home. It says when the records start, and which months are whole."""
+        """As in `home.py`. It says when the records start, and which months are whole."""
         every = FinanceReading(
             "per_period",
             group_by="month",
