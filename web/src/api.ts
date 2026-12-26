@@ -18,13 +18,25 @@ export type Pack = {
   forms: { name: string; title: string; fields: Field[] }[];
   importer: { title: string; fields: Field[] } | null;
   screens: { name: string; title: string }[];
+  /** The page of sentences, and which of the screens come with it. */
+  letter: { name: string; enclosed: string[] } | null;
   wording: Wording;
 };
 /** What the pack calls things. The page itself has no words for what the data is about. */
 export type Wording = { example: string; item: string; group: string; guarded: string };
 export type Point = { label: string; size: number; value: string; unfinished: boolean };
-/** `question` is set when the row has rows of its own to open. */
-export type ListedRow = { label: string; size: number; value: string; high: number | null; question: string | null; details: string[] };
+/** `question` is set when the row has rows of its own to open, and `pick` when there is a closer look. */
+export type ListedRow = {
+  label: string;
+  size: number;
+  value: string;
+  high: number | null;
+  question: string | null;
+  details: string[];
+  pick: string | null;
+};
+/** Words in a sentence that were worked out. Pressing them opens a closer look, or the rows. */
+export type Fact = { text: string; question: string; pick: string | null; rows: boolean };
 /** A pack's screen: what its fixed questions came to. `size` only sets how long a bar is. */
 export type Block =
   | { type: "figure"; label: string; value: string; question: string; note: string }
@@ -96,6 +108,7 @@ export type Block =
       action: string;
       note: string;
     }
+  | { type: "paragraph"; said: (string | Fact)[]; start: string; title: boolean }
   | { type: "queue_link"; label: string; note: string; show: number };
 export type ScreenQuestion = {
   id: string;

@@ -1,24 +1,28 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { get, post, setToken, type Pack, type Session } from "../api";
 import { Agent } from "../Agent";
 import { Figures } from "../Figures";
 import { Import } from "../Import";
+import { Letter } from "../Letter";
 import { Memory } from "../Memory";
+import { usePlace } from "../places";
 import { Review } from "../Review";
 import { Info, Message, useAction } from "../shared";
 import { Strip } from "../Strip";
 import { Talk, type Target, type Wanted } from "../Talk";
 
 const SCREENS = ["Ask", "Import", "Review", "Memory", "Agent"] as const;
+const LETTER = "Letter";
 /** One of ours, or one of the pack's, which has its name after a colon. */
-type Screen = (typeof SCREENS)[number] | `pack:${string}`;
+type Screen = (typeof SCREENS)[number] | typeof LETTER | `pack:${string}`;
 
 export default function Page() {
   const [session, setSession] = useState<Session | null>(null);
   const [pack, setPack] = useState<Pack | null>(null);
-  const [chosen, setScreen] = useState<Screen | null>(null); // null: nobody has chosen one yet
+  const [place, go] = usePlace(); // null: nobody has chosen one yet
+  const setScreen = (screen: Screen) => go({ screen, part: null });
   const [switches, setSwitches] = useState(0);
   const [changes, setChanges] = useState(0); // times something here may have changed the data
   const [looks, setLooks] = useState(0); // times the person came back to this window
@@ -31,7 +35,7 @@ export default function Page() {
     setSession(now);
     const ready = now.member !== null || now.members.length === 0;
     setPack(ready ? await get<Pack>("/api/pack") : null);
-    if (now.members.length === 0) setScreen("Import");
+    if (now.members.length === 0) setScreen("Import"); // and it stays there to say how it went
   }, []);
 
   useEffect(() => {
@@ -78,11 +82,33 @@ export default function Page() {
   const own = pack?.screens ?? [];
   // The pack's first screen opens the page. A person who has just arrived has no question yet.
   const start: Screen = own[0] && !first ? `pack:${own[0].name}` : "Ask";
-  const screen = chosen ?? start;
+  const known = [...SCREENS, ...own.map(({ name }) => `pack:${name}` as const), ...(pack?.letter ? [LETTER] : [])];
+  // The address can be an old one, or name a screen that this pack doesn't have.
+  const screen: Screen = first
+    ? "Import"
+    : ((known as Screen[]).find((name) => name === place?.screen) ?? start);
+  const letter = screen === LETTER;
   const owner = member?.role === "owner";
+
+  // The letter has a header of its own, so the button that was pressed is gone.
+  const main = useRef<HTMLElement>(null);
+  const was = useRef(letter);
+  useEffect(() => {
+    if (was.current === letter) return;
+    was.current = letter;
+    main.current?.focus();
+    window.scrollTo(0, 0);
+  }, [letter]);
   return (
-    <>
-      <a className="skip" href="#main">
+    <div className={letter ? "desk" : undefined}>
+      <a
+        className="skip"
+        href="#main"
+        onClick={(event) => {
+          event.preventDefault(); // or the address would no longer say which screen this is
+          main.current?.focus();
+        }}
+      >
         Skip to the page
       </a>
       <header>
@@ -94,7 +120,17 @@ export default function Page() {
           Redoubt
         </h1>
         <nav aria-label="Screens">
-          {own.map(({ name, title }) => (
+          {letter && (
+            <button className="link" onClick={() => setScreen(own[0] ? `pack:${own[0].name}` : "Ask")}>
+              All screens
+            </button>
+          )}
+          {!letter && pack?.letter && (
+            <button className="own" disabled={first} onClick={() => setScreen(LETTER)}>
+              Letter
+            </button>
+          )}
+          {!letter && own.map(({ name, title }) => (
             <button
               key={name}
               className="own"
@@ -105,7 +141,7 @@ export default function Page() {
               {title}
             </button>
           ))}
-          {SCREENS.map((name) => (
+          {!letter && SCREENS.map((name) => (
             <button
               key={name}
               className={name.toLowerCase()}
@@ -134,7 +170,7 @@ export default function Page() {
           </div>
         )}
       </header>
-      <Strip
+      {!letter && <Strip
         key={`strip ${switches} ${member?.id}`}
         idle={
           member ? null : first ? "There is no data yet. Import a file first." : "Choose who you are, at the top right."
@@ -145,10 +181,10 @@ export default function Page() {
         onRun={openSteps}
         member={member?.id ?? null}
         onLost={() => void load().then(() => setLooks((n) => n + 1), () => undefined)}
-      />
+      />}
       {/* The key makes each screen start again after a switch, so nothing of the last member stays.
           It has the member too, because another tab can switch the profile for this one. */}
-      <main key={`${switches} ${member?.id}`} id="main" tabIndex={-1}>
+      <main key={`${switches} ${member?.id}`} id="main" ref={main} tabIndex={-1}>
         <Message note={note} />
         {session && !member && !first && <p className="plain">Choose who you are, at the top right.</p>}
         {/* Hidden, not removed: an answer is kept only in the page, so it must outlive a look at
@@ -157,6 +193,20 @@ export default function Page() {
           <div className="screen" hidden={screen !== "Ask"}>
             <Talk example={pack.wording.example} shown={screen === "Ask"} looks={looks} changes={changes} wanted={wanted?.member === member.id ? wanted : null} />
           </div>
+        )}
+        {pack && member && letter && (
+          <Letter
+            pack={pack}
+            reader={member.name}
+            owner={owner}
+            looks={looks}
+            changes={changes}
+            open={place?.part ?? null}
+            onOpen={(part) => go({ screen: LETTER, part })}
+            onChanged={reload}
+            onReview={() => setScreen("Review")}
+            onSteps={openSteps}
+          />
         )}
         {pack &&
           member &&
@@ -185,6 +235,6 @@ export default function Page() {
           <Import importer={pack.importer} first={first ?? false} owner={owner || (first ?? false)} onChanged={reload} />
         )}
       </main>
-    </>
+    </div>
   );
 }

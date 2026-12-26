@@ -8,17 +8,19 @@ from dataclasses import asdict
 from decimal import Decimal
 
 import pytest
-from garden import ANSWERS, GardenScreen
+from garden import ANSWERS, GardenLetter, GardenScreen
 
 from redoubt.surface import (
     Buildup,
     BuildupNames,
+    Fact,
     Figure,
     Line,
     Lines,
     Notice,
     Notices,
     PackSurface,
+    Paragraph,
     Point,
     Screen,
     ScreenView,
@@ -102,6 +104,43 @@ def test_a_notice_names_its_question_and_the_change_that_settles_it() -> None:
     assert block["type"] == "notices" and block["items"][0]["values"] == {"bed": "N"}
     with pytest.raises(SurfaceError, match="did not ask"):
         screen_json(ScreenView("h", "s", [noticed("made_up")]), asked)
+
+
+def test_a_pack_with_nothing_to_do_with_money_can_write_a_letter() -> None:
+    letter = GardenLetter()
+    shown = json.loads(json.dumps(screen_json(letter.draw(ANSWERS), letter.questions())))
+    (block,) = shown["blocks"]
+    assert (block["type"], block["start"], block["title"]) == ("paragraph", "Good morning.", True)
+    water, bed = [piece for piece in block["said"] if isinstance(piece, dict)]
+    assert water == {"text": "3.5 L", "question": "water", "pick": None, "rows": True}
+    assert (bed["pick"], bed["rows"]) == ("north", False)
+    assert block["said"][0] == "This week had "
+
+
+def test_a_number_in_a_sentence_must_name_a_question_that_was_asked() -> None:
+    asked = GardenScreen().questions()
+
+    def told(paragraph: Paragraph) -> None:
+        screen_json(ScreenView("h", "", [paragraph]), asked)
+
+    told(Paragraph(["It had ", Fact("9 L", "water"), "."], start="Water."))
+    with pytest.raises(SurfaceError, match="did not ask"):
+        told(Paragraph([Fact("9 L", "made_up")]))
+    with pytest.raises(SurfaceError, match="names no question"):
+        told(Paragraph(["It had 9 L."]))
+    with pytest.raises(SurfaceError, match="names no question"):
+        told(Paragraph([Fact("9 L", "water")], start="2 beds are dry."))
+
+
+def test_a_letter_encloses_only_screens_the_pack_has() -> None:
+    letter, garden = GardenLetter(), GardenScreen()
+    surface = PackSurface(screens=(garden,), letter=letter, enclosed=("garden",))
+    assert surface.every_screen() == (letter, garden)
+    assert PackSurface(screens=(garden,)).every_screen() == (garden,)
+    with pytest.raises(ValueError, match="doesn't have"):
+        PackSurface(screens=(garden,), letter=letter, enclosed=("kitchen",))
+    with pytest.raises(ValueError, match="same name"):
+        PackSurface(screens=(garden,), letter=garden)
 
 
 def test_the_harness_has_no_words_of_its_own_for_what_the_data_is() -> None:
