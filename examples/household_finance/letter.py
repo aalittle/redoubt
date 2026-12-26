@@ -133,7 +133,7 @@ class _Base:
         bought = "spend > 0"
         sql = self._to_the_same_day(
             lambda this: ", ".join(
-                f"COUNT(*) FILTER (WHERE {bought} AND {when}) AS {name}_count,"
+                f"COUNT(DISTINCT id) FILTER (WHERE {bought} AND {when}) AS {name}_count,"
                 f" COALESCE(SUM(spend) FILTER (WHERE {bought} AND {when}), 0) AS {name}_total"
                 for name, when in (("this", this), ("full", f"NOT {this}"))
             )
