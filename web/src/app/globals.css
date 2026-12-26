@@ -461,6 +461,9 @@ button.part .what { text-decoration: underline; text-decoration-color: var(--qui
 .pencil .row { margin: 0; }
 .pencil .next { padding: 8px 14px; border: 1px solid var(--quiet); border-radius: 8px; }
 .pencil details > summary { min-height: 32px; align-content: center; cursor: pointer; }
+.signature { display: grid; gap: 10px; justify-items: start; margin: 20px 0 14px; padding-top: 16px; border-top: 3px solid var(--ink); }
+.signature .heading, .signature p { margin: 0; }
+.signature h3 { margin: 0; font-size: 22px; }
 /* A chart between sentences. */
 .chart { overflow-wrap: break-word; padding: 20px 0; border: solid var(--line); border-width: 1px 0; font: 16px/1.5 "Figtree Variable", system-ui, sans-serif; }
 .chart h2, .chart h3 { margin-bottom: 10px; font-size: 22px; letter-spacing: 0; }
@@ -471,6 +474,7 @@ button.part .what { text-decoration: underline; text-decoration-color: var(--qui
 .numbers table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .numbers th, .numbers td { padding: 4px 18px 4px 0; border-bottom: 1px solid var(--line); font-weight: 400; text-align: left; }
 .numbers td { text-align: right; white-space: nowrap; }
+.settles { display: flex; flex-wrap: wrap; gap: 8px; }
 .ways { display: flex; flex-wrap: wrap; gap: 0 20px; }
 .asks { padding: clamp(20px, 3.4vw, 36px) clamp(20px, 5vw, 60px); }
 .sentence { margin: 14px 0 18px; font: 22px/2.3 "Source Serif 4 Variable", Georgia, serif; }

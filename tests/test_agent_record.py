@@ -16,7 +16,7 @@ from household_finance.categorize import (
 )
 from household_finance.kinds import KINDS, RemoveRule, describe_remove_rule
 from household_finance.record import FinanceRecord, stored_rules, tallies
-from household_finance.screens import RemoveRuleForm
+from household_finance.screens import RemoveRuleForm, TotalsForm
 from test_categorize import World
 from test_categorize import world as old_world  # noqa: F401 -- a fixture is used by name
 
@@ -166,3 +166,22 @@ def test_the_cloud_limit_says_what_is_true_now(world: World) -> None:
     assert "real data never goes to one" in cloud()  # a bank file made this household
     shown = agent_json(world.conn, Record(limits=[("Fly", "Never")]), world.owner.id, None)
     assert shown["limits"][-1] == {"what": "Fly", "allowed": "Never"} and len(shown["limits"]) == 4
+
+
+def test_a_category_left_out_of_totals_is_listed_with_its_way_back(world: World) -> None:
+    world.apply("add_category", {"names": ["Card payments", "Food"]}, 2)
+    world.apply("set_category_totals", {"category": "Card payments", "in_totals": False}, 1)
+    (taught,) = FinanceRecord().read(world.conn).taught
+    assert taught.label == "Card payments" and taught.form == TotalsForm.name
+    assert taught.under == "Categories left out of totals"
+    back = TotalsForm().draft(world.conn, taught.values)
+    world.apply(back.kind, dict(back.payload), back.affected_rows)
+    assert FinanceRecord().read(world.conn).taught == []
+
+
+def test_what_was_taught_comes_in_groups_that_do_not_repeat(world: World) -> None:
+    rule_and_suggestions(world)
+    world.apply("set_category_totals", {"category": "B", "in_totals": False}, 1)
+    world.rule("OTHER", "A")
+    under = [one.under for one in FinanceRecord().read(world.conn).taught]
+    assert under == ["Rules", "Rules", "Categories left out of totals"]

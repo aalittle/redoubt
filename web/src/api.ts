@@ -135,7 +135,7 @@ export type Block =
       action: string;
       note: string;
     }
-  | { type: "paragraph"; said: (string | Fact)[]; start: string; title: boolean }
+  | { type: "paragraph"; said: (string | Fact)[]; start: string; title: boolean; ways: Way[] }
   | {
       type: "sentence";
       words: {
@@ -162,6 +162,7 @@ export type ScreenShown = {
   questions: ScreenQuestion[];
 };
 /** Which sentence some typed words fill in. `declined`: it is only the nearest, and no answer. */
+export type Way = { label: string; form: string; values: Record<string, string> };
 export type Heard = { run_id: string; error: string | null; pick: string | null; note: string; declined: boolean };
 export type ScreenRows = {
   run_id: string;
@@ -173,7 +174,7 @@ export type ScreenRows = {
 type Decided = { kept: number; changed: number; dropped: number; decided: number };
 export type AgentShown = {
   sources: ({ label: string; months: ({ month: string } & Decided)[] } & Decided)[];
-  taught: { label: string; detail: string; form: string; values: Record<string, string> }[];
+  taught: { label: string; detail: string; form: string; values: Record<string, string>; under: string }[];
   limits: { what: string; allowed: string }[];
   tests: {
     latest: {
@@ -211,6 +212,8 @@ export type QueueItem = {
   confidence: number | null;
   /** A model suggested it, so a person has to confirm it. */
   guess: boolean;
+  /** Nothing written this way was ever decided. */
+  unseen: boolean;
 };
 export type Queue = {
   items: QueueItem[];
@@ -236,6 +239,8 @@ export type StartingShown = {
     suggested: boolean;
   } | null;
 };
+/** The newest signature that was not taken back. */
+export type LastSigned = { id: string; at: string; by: string; changes: number };
 export type Outcome = { status: string; message: string; changes: number; proposal?: string | null };
 export type Answer = {
   run_id: string;
@@ -262,10 +267,12 @@ export type Section = { title: string; events: TraceEvent[] };
 
 /** A request the server refused or could not do, with its status. */
 export class Failed extends Error {
-  readonly status: number;
-  constructor(message: string, status: number) {
+  readonly status: number; // 0: no reply at all
+  readonly unsure: boolean; // it may have been saved all the same
+  constructor(message: string, status: number, unsure = false) {
     super(message);
     this.status = status;
+    this.unsure = unsure;
   }
 }
 
@@ -301,12 +308,12 @@ async function send<T>(path: string, options: RequestInit, saves = false): Promi
     if (options.signal?.aborted) throw error;
     // It may have arrived, and only the reply been lost.
     found(next(trouble, saves ? "unsure" : "stopped"));
-    throw new Error("The server did not answer. Is `redoubt web` still running?");
+    throw new Failed("The server did not answer. Is `redoubt web` still running?", 0, saves);
   }
   const body = await reply.json().catch(() => ({ error: "The server failed. See its terminal." }));
   if (reply.ok) found(next(trouble, null));
   else if (isTrouble(body.trouble)) found(next(trouble, body.trouble));
-  if (!reply.ok) throw new Failed(String(body.error ?? "The request failed."), reply.status);
+  if (!reply.ok) throw new Failed(String(body.error ?? "The request failed."), reply.status, body.trouble === "unsure");
   return body as T;
 }
 

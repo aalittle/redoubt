@@ -20,7 +20,7 @@ import psycopg
 from psycopg.pq import TransactionStatus
 from psycopg.rows import TupleRow
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from redoubt.capabilities import check
 from redoubt.injection import content_hash, strip_controls, strip_controls_value
@@ -213,6 +213,110 @@ def together(name: str, kinds: Sequence[ProposalKind[Any]]) -> ProposalKind[Any]
     return ProposalKind(name, Together, "household", apply, describe)
 
 
+# How a change got into a signature. "before": the person had decided it earlier, and signs without
+# pressing anything for it. "chosen": they confirmed or picked it on the page.
+How = Literal["before", "chosen"]
+
+
+class SignedPart(Part):
+    """One change in a signature, and how it got there."""
+
+    how: How
+
+
+class SignedParts(BaseModel):
+    """What one signature covers: what is stored, shown, traced and applied."""
+
+    model_config = ConfigDict(extra="forbid")
+    parts: list[SignedPart] = Field(min_length=1)
+
+
+@dataclass(frozen=True)
+class Signable:
+    """A kind of change that a signature may hold, named by the pack."""
+
+    kind: ProposalKind[Any]
+    # What to call one such change when it can't be made: "GREEN GROCER".
+    called: Callable[[Connection, Any], str]
+    # Raises ApplyError unless a person really had decided this earlier. It runs in the transaction
+    # that applies it, after `first` has locked what it reads. None: it can only be chosen.
+    decided_before: Callable[[Connection, Any], None] | None = None
+
+
+def signature(
+    name: str,
+    holds: Sequence[Signable],
+    first: Callable[[Connection, Sequence[Any]], None] | None = None,
+) -> ProposalKind[Any]:
+    """A kind whose proposal is a list of changes, any number of each of these. One approval applies
+    them all, in one transaction, or none. See docs/adr/0057-one-signature.md.
+
+    Each part is checked, applied and described by its own kind. A part says how it got into the
+    list, and that is compared with what the database says: what nobody decided is refused, and
+    everything else with it.
+
+    `first` gets every part before any is looked at. It takes the locks they need, in one order, so
+    that what is checked is still true when it is written.
+    """
+    allowed = {one.kind.name: one for one in holds}
+    if any(one.kind.scope != "household" or one.kind.prepare for one in holds):
+        raise ValueError(f"proposal kind {name}: a signature holds only household changes")
+
+    class Signature(SignedParts):
+        @model_validator(mode="after")
+        def each_is_valid(self) -> Self:
+            for part in self.parts:
+                one = allowed.get(part.kind)
+                if one is None:
+                    raise ValueError(f"a signature may not hold {part.kind}")
+                part.payload = one.kind.payload_model.model_validate(part.payload).model_dump(
+                    mode="json"
+                )
+            return self
+
+    def valid(payload: Signature) -> list[tuple[Signable, How, Any]]:
+        found = [(allowed[part.kind], part) for part in payload.parts]
+        return [
+            (one, part.how, one.kind.payload_model.model_validate(part.payload))
+            for one, part in found
+        ]
+
+    def apply(conn: Connection, context: ApplyContext, payload: Signature) -> Sequence[Change]:
+        changes: list[Change] = []
+        parts = valid(payload)
+        if first is not None:
+            first(conn, [part for _, _, part in parts])
+        for one, how, part in parts:
+            try:
+                if how == "before":
+                    if one.decided_before is None:
+                        raise ApplyError("nobody has decided this before")
+                    one.decided_before(conn, part)
+                made = one.kind.apply(conn, context, part)
+                if not made:  # a write must not be left out of the log
+                    raise ApplyError("it would not alter anything")
+            except ApplyError as error:
+                # The same type: NotNow leaves the proposal pending.
+                raise type(error)(f"{one.called(conn, part)}: {error}") from None
+            changes += made
+        return changes
+
+    def describe(conn: Connection, payload: Signature) -> list[tuple[str, str]]:
+        lines: list[tuple[str, str]] = []
+        for number, (one, how, part) in enumerate(valid(payload), 1):
+            got_here = "decided before" if how == "before" else "chosen on the page"
+            about = f"{one.kind.name.replace('_', ' ')}, {got_here}"
+            lines.append((f"Change {number} of {len(payload.parts)}", about))
+            stored = part.model_dump(mode="json")
+            if not any(isinstance(value, list | dict) for value in stored.values()):
+                lines += [(field, str(value)) for field, value in stored.items()]
+            if one.kind.describe is not None:
+                lines += one.kind.describe(conn, part)
+        return lines
+
+    return ProposalKind(name, Signature, "household", apply, describe)
+
+
 @dataclass(frozen=True)
 class PendingProposal:
     id: UUID
@@ -300,6 +404,7 @@ def create_proposal(
     source: str,
     affected_rows: int | None = None,
     run: AgentRun | None = None,
+    proposal_id: UUID | None = None,
 ) -> UUID:
     """Store a proposal. Nothing is written but the proposal.
 
@@ -309,6 +414,9 @@ def create_proposal(
 
     `affected_rows` is a promise, not an estimate: it is on the card, and an apply that changes a
     different number of rows is undone.
+
+    `proposal_id` is for a caller that has to find the proposal again if the reply is lost. One
+    that exists already is refused.
     """
     _require_idle(conn)
     known = kinds.get(kind)
@@ -353,7 +461,7 @@ def create_proposal(
     stored = checked(payload) if known.prepare is None else {}
     clean_reason = strip_controls(reason)
 
-    proposal_id = uuid4()
+    proposal_id = proposal_id or uuid4()
     with conn.transaction():
         jti = None
         if run is not None:
@@ -370,11 +478,12 @@ def create_proposal(
             except ValueError as error:
                 raise invalid(error) from None
             stored = checked(prepared)
-        conn.execute(
+        made = conn.execute(
             "insert into proposal"
             " (id, run_id, capability_jti, tool, proposed_by, agent, kind, payload, reason,"
             " affected_rows, expires_at)"
-            " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now() + %s::interval)",
+            " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now() + %s::interval)"
+            " on conflict (id) do nothing",
             (
                 proposal_id,
                 None if run is None else run.context.run_id,
@@ -389,6 +498,8 @@ def create_proposal(
                 EXPIRES_AFTER,
             ),
         )
+        if made.rowcount != 1:
+            raise refuse("that id can't be used; look at what was saved")
         # Inside the transaction: if the trace can't be written, the proposal is not stored.
         trace.emit(
             ProposalEvent,
@@ -494,6 +605,17 @@ def visible_proposal(conn: Connection, kinds: Kinds, proposal_id: UUID, member: 
         return False
     kind = kinds.get(row[0])
     return row[1] == member or (kind is not None and kind.scope == "household")
+
+
+def saved_changes(conn: Connection, kinds: Kinds, proposal_id: UUID, member: UUID) -> int | None:
+    """How many changes this proposal made, or None if it made none that this member may know of.
+    For after a lost connection: the reply is gone, and the record says what happened."""
+    if not visible_proposal(conn, kinds, proposal_id, member):
+        return None
+    row = conn.execute(
+        "select count(*) from write_log where proposal_id = %s", (proposal_id,)
+    ).fetchone()
+    return None if row is None or row[0] == 0 else int(row[0])
 
 
 def proposed_at(conn: Connection, proposal_id: UUID) -> datetime | None:

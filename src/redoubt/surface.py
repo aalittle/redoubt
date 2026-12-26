@@ -19,7 +19,7 @@ from uuid import UUID
 import psycopg
 from psycopg.rows import TupleRow
 
-from redoubt.approvals import Outcome
+from redoubt.approvals import How, Outcome
 from redoubt.members import Member
 from redoubt.providers.base import ModelProvider
 from redoubt.reading import Reading
@@ -46,6 +46,7 @@ class QueueItem:
     source: str
     confidence: float | None
     guess: bool = False  # a model suggested it, so the page must not show it as known
+    unseen: bool = False  # nothing written this way was ever decided, so the page must show it
 
 
 @dataclass(frozen=True)
@@ -55,6 +56,25 @@ class QueueChoice:
     id: str
     current: str | None
     choice: str
+
+
+@dataclass(frozen=True)
+class SignedChoices:
+    """The choice for one group, as a part of a signature."""
+
+    how: How
+    choices: Sequence[QueueChoice]
+    values: Mapping[str, str] | None = None  # what goes with it for next time, as it was shown
+
+
+@dataclass(frozen=True)
+class LastSigned:
+    """The newest signature that still stands, for the button that takes it back."""
+
+    id: UUID
+    at: datetime
+    by: str
+    changes: int
 
 
 @dataclass(frozen=True)
@@ -154,6 +174,29 @@ class ReviewQueue(Protocol):
     ) -> Outcome:
         """Apply the choice and what goes with it as one approved proposal, or neither. Raises
         SurfaceError if what goes with it is not what `values` says any more."""
+        ...
+
+    def sign(
+        self,
+        conn: Connection,
+        member: Member,
+        trace_root: Path,
+        signature: UUID,
+        signed: Sequence[SignedChoices],
+        changes: int,
+    ) -> Outcome:
+        """Apply all of these as one approved proposal with this id, or none of them. `changes` is
+        the number on the button. Another number is refused, and so is a guess that is said to have
+        been decided before."""
+        ...
+
+    def last_signed(self, conn: Connection) -> LastSigned | None: ...
+
+    def take_back(
+        self, conn: Connection, member: Member, trace_root: Path, signature: UUID, changes: int
+    ) -> Outcome:
+        """Return everything one signature changed to what it was, as an approval of its own. If
+        one of those rows has changed since, nothing is returned."""
         ...
 
     def reject(self, conn: Connection, member: Member, trace_root: Path, ids: Sequence[str]) -> int:
@@ -547,6 +590,16 @@ class Fact:
 
 
 @dataclass(frozen=True)
+class Way:
+    """A button under a paragraph, that asks for a change to settle what it says. It names the
+    pack's form that proposes it, and what to put in it."""
+
+    label: str
+    form: str
+    values: Mapping[str, str]
+
+
+@dataclass(frozen=True)
 class Paragraph:
     """Sentences, for a page that is read and not scanned. Plain text holds the pack's own words
     and no digit, so that no number on the page lacks a question (see `screen_json`)."""
@@ -554,6 +607,7 @@ class Paragraph:
     said: Sequence[str | Fact]
     start: str = ""  # the first words, which stand out
     title: bool = False  # the one the page opens with
+    ways: Sequence[Way] = ()  # only an owner sees them
 
 
 @dataclass(frozen=True)
@@ -770,6 +824,7 @@ class Taught:
     detail: str
     form: str
     values: Mapping[str, str]
+    under: str = ""  # a heading for it and those after it, in a long list
 
 
 @dataclass(frozen=True)

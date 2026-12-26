@@ -1,0 +1,243 @@
+[
+ {
+  "id": 1,
+  "type": "refund",
+  "text": "how much have we gotten back in refunds this year?",
+  "gold_sql": "select -sum(spend) from ask.transactions where spend<0 and posted_on between '2026-01-01' and '2026-11-01'",
+  "gold_rows": [
+   [
+    "909.16"
+   ]
+  ],
+  "gold_meaning": "Total money refunded from 2026-01-01 to today, as a positive number, across all stores.",
+  "note": "This year = 2026 to date."
+ },
+ {
+  "id": 2,
+  "type": "refund",
+  "text": "How much money has Bright Basket given back to us altogether?",
+  "gold_sql": "select -sum(spend) from ask.transactions where spend<0 and (description ilike '%bright basket%' or description ilike '%brightbasket%')",
+  "gold_rows": [
+   [
+    "566.84"
+   ]
+  ],
+  "gold_meaning": "Total of all refunds from Bright Basket over all the data, as a positive number.",
+  "note": "Every way the store is written is counted."
+ },
+ {
+  "id": 3,
+  "type": "refund",
+  "text": "did we get any returns credited in september? how many",
+  "gold_sql": "select count(*) from ask.transactions where spend<0 and posted_on between '2026-09-01' and '2026-09-30'",
+  "gold_rows": [
+   [
+    "2"
+   ]
+  ],
+  "gold_meaning": "Number of refunds posted in September 2026.",
+  "note": "September = the most recent one, 2026. The count alone answers the yes/no part."
+ },
+ {
+  "id": 4,
+  "type": "refund",
+  "text": "whats the biggest refund we've ever had",
+  "gold_sql": "select max(-spend) from ask.transactions where spend<0",
+  "gold_rows": [
+   [
+    "208.68"
+   ]
+  ],
+  "gold_meaning": "The amount of the largest single refund in all the data, as a positive number.",
+  "note": "Amount only; saying which store as well is fine."
+ },
+ {
+  "id": 5,
+  "type": "refund",
+  "text": "Show me each refund that came in during July, with the date and the amount",
+  "gold_sql": "select posted_on, -spend from ask.transactions where spend<0 and posted_on between '2026-07-01' and '2026-07-31' order by posted_on",
+  "gold_rows": [
+   [
+    "2026-07-21",
+    "173.66"
+   ],
+   [
+    "2026-07-31",
+    "200.28"
+   ]
+  ],
+  "gold_meaning": "Date and amount of every refund posted in July 2026, amounts positive.",
+  "note": "July = 2026."
+ },
+ {
+  "id": 6,
+  "type": "refund",
+  "text": "how much of our shopping money came back to us from july through september",
+  "gold_sql": "select -sum(spend) from ask.transactions where spend<0 and category='Shopping' and posted_on between '2026-07-01' and '2026-09-30'",
+  "gold_rows": [
+   [
+    "329.95"
+   ]
+  ],
+  "gold_meaning": "Total refunds in the Shopping category from 2026-07-01 to 2026-09-30, as a positive number.",
+  "note": "Shopping is the category name. An amount is wanted, not a percentage."
+ },
+ {
+  "id": 7,
+  "type": "refund",
+  "text": "How many times have we been refunded for groceries?",
+  "gold_sql": "select count(*) from ask.transactions where spend<0 and category='Groceries'",
+  "gold_rows": [
+   [
+    "5"
+   ]
+  ],
+  "gold_meaning": "Number of refunds in the Groceries category over all the data.",
+  "note": ""
+ },
+ {
+  "id": 8,
+  "type": "top",
+  "text": "top 3 categories last month and how much on each",
+  "gold_sql": "select category, sum(spend) from ask.transactions where posted_on between '2026-10-01' and '2026-10-31' and category is not null and category <> 'Income' group by category order by sum(spend) desc limit 3",
+  "gold_rows": [
+   [
+    "Rent",
+    "1850.00"
+   ],
+   [
+    "Shopping",
+    "464.23"
+   ],
+   [
+    "Groceries",
+    "347.57"
+   ]
+  ],
+  "gold_meaning": "The three categories with the highest net spending in October 2026, with their totals.",
+  "note": "Purchases with no category would rank by size but are not a category, so they are skipped."
+ },
+ {
+  "id": 9,
+  "type": "top",
+  "text": "Apart from rent, what category did we spend the most on in August, and how much was it?",
+  "gold_sql": "select category, sum(spend) from ask.transactions where posted_on between '2026-08-01' and '2026-08-31' and category is not null and category <> 'Income' and category <> 'Rent' group by category order by sum(spend) desc limit 1",
+  "gold_rows": [
+   [
+    "Groceries",
+    "969.96"
+   ]
+  ],
+  "gold_meaning": "The category other than Rent with the highest net spending in August 2026, and its total.",
+  "note": ""
+ },
+ {
+  "id": 10,
+  "type": "top",
+  "text": "what are our five biggest spending categories so far this year, with totals",
+  "gold_sql": "select category, sum(spend) from ask.transactions where posted_on between '2026-01-01' and '2026-11-01' and category is not null and category <> 'Income' group by category order by sum(spend) desc limit 5",
+  "gold_rows": [
+   [
+    "Rent",
+    "20350.00"
+   ],
+   [
+    "Groceries",
+    "6780.36"
+   ],
+   [
+    "Shopping",
+    "3939.76"
+   ],
+   [
+    "Dining",
+    "2397.70"
+   ],
+   [
+    "Utilities",
+    "1824.71"
+   ]
+  ],
+  "gold_meaning": "The five categories with the highest net spending from 2026-01-01 to today, with totals.",
+  "note": "Refunds are netted off."
+ },
+ {
+  "id": 11,
+  "type": "top",
+  "text": "where did most of our money go over june, july and august? give me the top three categories with amounts",
+  "gold_sql": "select category, sum(spend) from ask.transactions where posted_on between '2026-06-01' and '2026-08-31' and category is not null and category <> 'Income' group by category order by sum(spend) desc limit 3",
+  "gold_rows": [
+   [
+    "Rent",
+    "5550.00"
+   ],
+   [
+    "Groceries",
+    "2138.49"
+   ],
+   [
+    "Shopping",
+    "1066.35"
+   ]
+  ],
+  "gold_meaning": "The three categories with the highest net spending over 2026-06-01 to 2026-08-31 combined, with totals.",
+  "note": "One ranking for the three months together, not one per month."
+ },
+ {
+  "id": 12,
+  "type": "top",
+  "text": "whats the single biggest category we spent on in march",
+  "gold_sql": "select category from ask.transactions where posted_on between '2026-03-01' and '2026-03-31' and category is not null and category <> 'Income' group by category order by sum(spend) desc limit 1",
+  "gold_rows": [
+   [
+    "Rent"
+   ]
+  ],
+  "gold_meaning": "The category with the highest net spending in March 2026.",
+  "note": "Only the name is asked for; an amount beside it is harmless."
+ },
+ {
+  "id": 13,
+  "type": "top",
+  "text": "Biggest 2 categories in December 2025, and what did each come to?",
+  "gold_sql": "select category, sum(spend) from ask.transactions where posted_on between '2025-12-01' and '2025-12-31' and category is not null and category <> 'Income' group by category order by sum(spend) desc limit 2",
+  "gold_rows": [
+   [
+    "Rent",
+    "1850.00"
+   ],
+   [
+    "Groceries",
+    "805.92"
+   ]
+  ],
+  "gold_meaning": "The two categories with the highest net spending in December 2025, with totals.",
+  "note": ""
+ },
+ {
+  "id": 14,
+  "type": "top",
+  "text": "leaving rent out, which 4 categories cost us the most in feb? amounts too pls",
+  "gold_sql": "select category, sum(spend) from ask.transactions where posted_on between '2026-02-01' and '2026-02-28' and category is not null and category <> 'Income' and category <> 'Rent' group by category order by sum(spend) desc limit 4",
+  "gold_rows": [
+   [
+    "Travel",
+    "991.76"
+   ],
+   [
+    "Groceries",
+    "691.70"
+   ],
+   [
+    "Shopping",
+    "513.07"
+   ],
+   [
+    "Gas",
+    "209.62"
+   ]
+  ],
+  "gold_meaning": "The four categories other than Rent with the highest net spending in February 2026, with totals.",
+  "note": ""
+ }
+]
