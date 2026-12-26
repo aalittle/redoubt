@@ -16,7 +16,7 @@ Every task goes **issue → branch → pull request → review → merge**. Noth
 
 ## Documentation layout
 
-All documentation lives in `docs/`. `docs/README.md` is the index; update it when adding a doc.
+All documentation lives in `docs/`. `docs/README.md` is the index; update it when adding a doc. A decision record needs no row there: the folder is its list.
 
 - `docs/prd.md`: the product requirements. Changes to scope go here (or in `docs/prd-questions.md` with the decision).
 - `docs/technical-design.md`: the technical design. Keep it true to the code; a PR that changes behaviour updates it.

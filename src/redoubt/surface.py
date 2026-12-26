@@ -406,6 +406,26 @@ class Notices:
 
 
 @dataclass(frozen=True)
+class Answer:
+    label: str  # what the button says
+    values: Mapping[str, str]  # what goes into the form
+
+
+@dataclass(frozen=True)
+class Asking:
+    """Something only the person knows, with every answer there is. Pressing one is the approval:
+    the page has the pack's form propose that change, and approves it at once. So `detail` and the
+    answers must say all that it does."""
+
+    label: str  # the question
+    detail: Sequence[str]  # what it is about, a sentence each
+    question: str  # finds the rows it is about
+    form: str
+    answers: Sequence[Answer]
+    note: str = ""
+
+
+@dataclass(frozen=True)
 class Difference:
     """One part of why two amounts differ."""
 
@@ -475,6 +495,7 @@ Block = (
     | Buildup
     | Sliders
     | Notices
+    | Asking
     | Differences
     | Choice
     | QueueLink
@@ -488,6 +509,7 @@ BLOCK_NAMES: dict[type[Any], str] = {
     Buildup: "buildup",
     Sliders: "sliders",
     Notices: "notices",
+    Asking: "asking",
     Differences: "differences",
     Choice: "choice",
     QueueLink: "queue_link",

@@ -315,6 +315,8 @@ create table txn (
   dedupe_key      text not null,               -- includes an occurrence index, see below
   superseded_by   uuid references txn(id),     -- a pending row replaced by its posted version
   in_totals       boolean not null default true,   -- false: this one is left out of totals (ADR 0034)
+  money_in        text check (money_in in ('pay','card_payment')),            -- what to ask (ADR 0049)
+  money_in_answer text check (money_in_answer in ('yes','refund','unsure')),  -- null: not answered
   unique (account_id, dedupe_key)
 );
 
@@ -393,13 +395,16 @@ create view ask.transactions as
          case when t.transfer_pair_id is not null or c.name is not distinct from 'Income'
                 or c.in_totals is false                  -- a category left out of totals (ADR 0016)
                 or not t.in_totals                       -- or this one purchase (ADR 0034)
-                or (a.kind = 'savings' and t.amount_cents > 0) then 0   -- interest is not a refund
+                or (a.kind = 'savings' and t.amount_cents > 0)  -- interest is not a refund
+                or (t.category_id is null and t.money_in is not null     -- nobody has said that it
+                    and t.money_in_answer is distinct from 'refund') then 0      -- is a refund
               else (-t.amount_cents / 100.0)::numeric(12,2) end as spend,  -- purchases +, refunds -
          case when t.category_id is null then     -- what waits for a person; never the category (#143)
            (select case when count(distinct s.category_id) = 1 then min(sc.name) end
               from category_suggestion s join category sc on sc.id = s.category_id
              where s.txn_id = t.id and s.status = 'pending') end as suggested_category,
-         not t.in_totals as left_out
+         not t.in_totals as left_out,
+         money_in, money_in_answer               -- while there is no category and no pair (ADR 0049)
   from txn t
   join account a on a.id = t.account_id
   left join category c on c.id = t.category_id
@@ -971,6 +976,8 @@ A screen can offer a **closer look** at one thing from a list. It draws a `Choic
 **The letter** (`examples/household_finance/letter.py`, `web/src/Letter.tsx`, [ADR 0048](adr/0048-a-page-of-sentences.md)) is one page of sentences about where this month stands. A pack offers it as `PackSurface.letter`, with the names of the screens that come with it, closed until they are pressed (`enclosed`). It is a `Screen` like any other, drawn with `Paragraph` blocks. A `Fact` in a paragraph is words that were worked out, with the question they came from, and `screen_json` refuses a digit anywhere else in a sentence. Pressing a fact opens its rows, or a closer look at what it is made of. A row of a `Listing` can open a closer look too (`Row.pick`). The finance letter asks Home's own questions, so its figures are Home's, and one more: each category this month beside a usual month up to the same day. December opens into categories, a category into stores, and a store into its purchases. Each level adds up to the one above. If the answers don't agree, because an import came between them, the comparison is left out. It changes nothing, and no model runs. Home stays the first screen for now, and the letter is a button beside it.
 
 The page keeps its place in the address, after the `#` (`web/src/places.ts`), so Back and a reload work. The server never sees that part. The page only compares it with the names it knows.
+
+**What money in is** (`examples/household_finance/money_in.py`, `money_question.py`, [ADR 0049](adr/0049-ask-what-money-in-is.md)). A deposit can be pay, a payment to a card, or a refund, and only the person knows. After pairing, an import marks the ones to ask about in `txn.money_in`. `ask.transactions.spend` is 0 for them until they are answered, so no total can go negative because of pay. Home draws one `Asking` block in place of the total for each name nobody has answered yet. An `Asking` block is a question with every answer it can have. The page has the pack's form propose the answer and approves it in the same press. "I'm not sure" brings the total back, without that money, and keeps the question under the figures. The letter does the same, with the same question. `set_aside_text` says in every answer how many such deposits it did not count.
 
 **Since you last looked** ([ADR 0035](adr/0035-since-you-last-looked.md)) is above Home's figures. `POST /api/visit` notes that the member is looking (`src/redoubt/visits.py`) and returns what the pack's `News` says has happened since they last did (`examples/household_finance/news.py`, from the import batches and the write log). Looking again within 30 minutes is the same visit. If it fails, the figures still show.
 

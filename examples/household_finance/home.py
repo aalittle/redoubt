@@ -12,6 +12,7 @@ from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from household_finance.flags import Flags
 from household_finance.kinds import INCOME
 from household_finance.left_out import LEAVE_OUT, question, tile
+from household_finance.money_question import MONEY_IN, MoneyQuestions
 from household_finance.pace import FOR_FINISH, Pace, pace
 from household_finance.reading import FinanceReader, FinanceReading, months_back
 from redoubt.reading import Reading, ReadingField
@@ -94,6 +95,7 @@ class HomeScreen:
         self.months = months_back(today, USUAL_FROM + 2)
         self.uneven = [UNEVEN] if UNEVEN in reader.vocab.categories else []
         self.flags = Flags(reader, today)
+        self.money_in = MoneyQuestions(reader)
 
     def questions(self) -> Sequence[Question]:
         by_month = FinanceReading(
@@ -109,6 +111,7 @@ class HomeScreen:
             self._question(THIS_MONTH, f"Spending in {self._now()}, by category", this_month),
             self._unfiled(),
             question(),
+            self.money_in.question(),
             *self.flags.questions(),
         ]
 
@@ -163,12 +166,27 @@ class HomeScreen:
     def rows(self, sql: str) -> ToolResult:
         return self._rows(sql)
 
+    def find(self, question_id: str) -> Question | None:
+        return self.money_in.find(question_id)
+
     def _now(self) -> str:
         return month_name(self.months[-1])
 
     def draw(self, answers: Answers) -> ScreenView:
         by_month, by_category = totals(answers[BY_MONTH]), totals(answers[THIS_MONTH])
         now = f"{self.today:%B}"
+        # What a deposit is decides every total, so that comes first, one question at a time.
+        found = self.money_in.waiting(answers[MONEY_IN])
+        first = next((one for one in found or () if not one.unsure), None)
+        if first is not None:
+            many = sum(1 for one in found or () if not one.unsure)
+            return ScreenView(
+                f"{'One question' if many == 1 else f'{many} questions'} before the total",
+                "Money that comes in can be pay, a payment or a refund. The bank doesn't say.",
+                [self.money_in.block(first)],
+                ["No total counts this money until you answer."],
+                [self.money_in.behind(first)],
+            )
         blocks: list[Block] = []
         checked: list[str] = []
         if by_month is None:
@@ -186,7 +204,12 @@ class HomeScreen:
         unfiled = totals(answers[UNFILED])
         self._categories(by_category, unfiled, blocks, now)
         limits = [*self._limits(by_category, unfiled, blocks), *checked]
-        return ScreenView(headline, summary, blocks, limits)
+        if found is None:
+            limits.append("Whether some money in still needs an answer from you can't be read now.")
+        unsure = found or []
+        blocks += [self.money_in.block(one) for one in unsure]
+        behind = [self.money_in.behind(one) for one in unsure]
+        return ScreenView(headline, summary, blocks, limits, behind)
 
     def _months(
         self, by_month: Mapping[str | None, Decimal], blocks: list[Block]

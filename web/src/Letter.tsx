@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Agent } from "./Agent";
 import { get, type Block, type Fact, type ListedRow, type Pack, type ScreenShown } from "./api";
-import { address, Figures, NoFigures, OLD, Rows, share } from "./Figures";
+import { address, Figures, NoFigures, OLD, OneQuestion, Rows, share } from "./Figures";
 import { Memory } from "./Memory";
 import { Info, Message, useAction } from "./shared";
 import type { Target } from "./Talk";
@@ -13,6 +13,8 @@ const ignore = () => undefined;
 
 type Around = {
   name: string; // the letter's own screen
+  owner: boolean;
+  onAnswered: () => void; // something the letter asked, so its words are now different
   onReview: () => void;
   onSteps: (open: Target) => void;
 };
@@ -66,6 +68,19 @@ export function Letter({
     void load();
   }, [load, looks, changes]);
 
+  // The button that was pressed is gone by then, so the keyboard goes to the new words.
+  const words = useRef<HTMLDivElement>(null);
+  const answered = useRef(false);
+  useEffect(() => {
+    if (!answered.current) return;
+    answered.current = false;
+    words.current?.focus();
+  }, [shown]);
+  const onAnswered = () => {
+    answered.current = true;
+    onChanged();
+  };
+
   const papers = [
     ...pack.screens.filter((screen) => pack.letter?.enclosed.includes(screen.name)),
     { name: NOTES, title: "Your notes" },
@@ -78,7 +93,7 @@ export function Letter({
       <Message note={note} />
       <article className="sheet">
         <div className="edge" aria-hidden="true" />
-        <div className="words">
+        <div ref={words} className="words" tabIndex={-1}>
           {!shown && busy && <p className="quiet">Adding it up…</p>}
           {shown?.error && <NoFigures error={shown.error} />}
           {shown && view && (
@@ -90,7 +105,7 @@ export function Letter({
                   key={`${shown.run_id} ${index}`}
                   block={block}
                   shown={shown}
-                  around={{ name, onReview, onSteps }}
+                  around={{ name, owner, onAnswered, onReview, onSteps }}
                 />
               ))}
               <details>
@@ -170,7 +185,7 @@ function Paper({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-/** One block of the letter. Only sentences and the way to the queue have a place in it so far. */
+/** One block of the letter. Sentences, a question and the way to the queue have a place in it. */
 function Part({ block, shown, around }: { block: Block; shown: ScreenShown; around: Around }) {
   const [open, setOpen] = useState<number | null>(null); // which of its facts is pressed
   const pressed = useRef<HTMLElement | null>(null); // where the keyboard goes when it closes
@@ -181,6 +196,32 @@ function Part({ block, shown, around }: { block: Block; shown: ScreenShown; arou
           {block.label}
         </button>
       </p>
+    );
+  }
+  if (block.type === "asking") {
+    return (
+      <div className="opened">
+        <OneQuestion
+          block={block}
+          owner={around.owner}
+          onPress={() => {
+            pressed.current = document.activeElement as HTMLElement | null;
+            setOpen(0);
+          }}
+          onAnswered={around.onAnswered}
+        />
+        {open !== null && (
+          <Behind
+            fact={{ text: block.label, question: block.question, pick: null, rows: true }}
+            shown={shown}
+            around={around}
+            onClose={() => {
+              setOpen(null);
+              pressed.current?.focus();
+            }}
+          />
+        )}
+      </div>
     );
   }
   if (block.type !== "paragraph") return null;

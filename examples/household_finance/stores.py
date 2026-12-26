@@ -9,6 +9,7 @@ reading shows it, so the person can see what an answer does not count.
 """
 
 import re
+import unicodedata
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -30,6 +31,20 @@ _NOT_A_TOWN = frozenset(
     """.split()  # noqa: SIM905 -- a word list reads better as a block of text
 )
 _ENOUGH_STORES = 2  # words after this many different stores' names are where the store is
+
+
+def strip_controls(text: str) -> str:
+    """Remove control and format characters (Unicode category C), keeping everything else.
+
+    Category C covers terminal escapes, zero-width and bidirectional marks, and the rest of the
+    invisible characters an attack row could hide behind.
+    """
+    return "".join(" " if unicodedata.category(ch).startswith("C") else ch for ch in text)
+
+
+def normalize(text: str) -> str:
+    """The description the views show: controls removed, NFKC, whitespace collapsed."""
+    return " ".join(unicodedata.normalize("NFKC", strip_controls(text)).split())
 
 
 def store_name(description: str) -> str:

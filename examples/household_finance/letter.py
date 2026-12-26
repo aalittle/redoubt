@@ -34,6 +34,7 @@ from household_finance.home import (
     totals,
 )
 from household_finance.left_out import LEFT_OUT
+from household_finance.money_question import MONEY_IN
 from household_finance.reading import STORE_SQL, FinanceReader, FinanceReading, with_stores
 from redoubt.reading import Reading, ReadingField
 from redoubt.surface import (
@@ -170,11 +171,22 @@ class LetterScreen(_Base):
                 return StoresLook(self.home, self._rows, category)
         return None
 
+    def find(self, question_id: str) -> Question | None:
+        return self.home.find(question_id)  # the rows of a deposit it asks about
+
     # --- what is said ---
 
     def draw(self, answers: Answers) -> ScreenView:
         today = self.home.today
         headline = f"{today:%A}, {today:%B} {today.day}"
+        money_in = self.home.money_in
+        waiting = money_in.waiting(answers[MONEY_IN])
+        first = next((one for one in waiting or () if not one.unsure), None)
+        if first is not None:  # it decides the total, so it comes first (ADR 0049)
+            before: Said = [f"Before I add up {self.now}, I need to ask you something."]
+            asked: list[Block] = [Paragraph(before, title=True), money_in.block(first)]
+            limits = ["No total counts this money until you answer."]
+            return ScreenView(headline, "", asked, limits, [money_in.behind(first)])
         by_month = totals(answers[BY_MONTH])
         if by_month is None:
             why: Said = [f"I can't tell how {self.now} is going. The months could not be added up."]
@@ -203,7 +215,11 @@ class LetterScreen(_Base):
         said: list[Block] = [one for one in found if one is not None]
         if by_category is None or None in by_category:
             said.append(QueueLink("Give them a category in Review"))
-        return ScreenView(headline, "", said, self._limits(by_month))
+        if waiting is None:
+            said.append(Paragraph(["I can't tell whether some money in still needs your answer."]))
+        said += [money_in.block(one) for one in waiting or ()]
+        behind = [money_in.behind(one) for one in waiting or ()]
+        return ScreenView(headline, "", said, self._limits(by_month), behind)
 
     def _usual(self, by_month: Mapping[str | None, Decimal], answers: Answers) -> Said:
         if len(self.home.full_months(by_month)) < ENOUGH:

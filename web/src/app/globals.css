@@ -410,6 +410,7 @@ h4, h5 { margin: 0; }
 .sheet { min-width: 0; background: var(--paper); box-shadow: 0 1px 2px var(--drop), 0 18px 40px -18px var(--drop); }
 .edge { height: 12px; background: repeating-linear-gradient(120deg, var(--stamp) 0 22px, var(--paper) 22px 34px, var(--link) 34px 56px, var(--paper) 56px 68px); }
 .words { display: flex; flex-direction: column; gap: 24px; padding: clamp(24px, 4.4vw, 52px) clamp(20px, 5vw, 60px); font: 20px/1.6 "Source Serif 4 Variable", Georgia, serif; overflow-wrap: anywhere; }
+.words:focus { outline: none; }
 .words h1 { display: block; font-size: clamp(30px, 4vw, 42px); font-weight: 700; line-height: 1.18; letter-spacing: -0.015em; text-wrap: balance; }
 .words p { text-wrap: pretty; }
 .words .dated, .words details, .opened { font: 16px/1.5 "Figtree Variable", system-ui, sans-serif; }
