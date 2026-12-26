@@ -13,6 +13,16 @@ export type Field = {
   required: boolean;
   sections: OptionSection[];
 };
+/** What the importer must be told before it can read a file. Nothing has been saved yet. */
+export type FileQuestion = {
+  title: string;
+  intro: string;
+  row: [string, string][];
+  fields: Field[];
+  reads: string[];
+  note: string;
+  problem: string;
+};
 export type Pack = {
   queue: { title: string } | null;
   forms: { name: string; title: string; fields: Field[] }[];

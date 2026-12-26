@@ -170,6 +170,9 @@ nav button + button::after { content: ""; order: -1; width: 28px; height: 6px; m
 .card h3 { margin-bottom: 10px; font-size: 21px; }
 .card ul { padding-left: 20px; }
 .card .row { margin-bottom: 0; }
+.layout > p, .layout .parts { margin-bottom: 14px; }
+.layout .read-back { margin: 8px 0; font-size: 18px; font-weight: 600; }
+.layout [role="status"] { margin-bottom: 14px; }
 .forms { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 12px; align-items: start; }
 .forms .card { margin: 0; padding: 0; }
 .forms summary { padding: 11px 18px; border-radius: 18px; font-weight: 800; cursor: pointer; }

@@ -62,7 +62,15 @@ from redoubt.reading import Reader
 from redoubt.screens import open_rows, open_screen
 from redoubt.sessions import SessionError
 from redoubt.signing import derive_key
-from redoubt.surface import PackSurface, Picks, QueueChoice, Record, Screen, SurfaceError
+from redoubt.surface import (
+    FileQuestion,
+    PackSurface,
+    Picks,
+    QueueChoice,
+    Record,
+    Screen,
+    SurfaceError,
+)
 from redoubt.trace import (
     Blocked,
     ErrorEvent,
@@ -155,6 +163,7 @@ class FormBody(_Body):
 class ImportBody(_Body):
     values: dict[Text, Text]
     data: str  # base64
+    sure: bool = False  # the person has seen how their answers read this file
 
 
 class AskBody(_Body):
@@ -577,8 +586,12 @@ def create_app(services: Services) -> Guard:
         with database() as conn:
             # The first import creates the household, so nobody exists to be yet.
             member = owner_of(conn, request, "import a file") if list_members(conn) else None
-            lines = surface.importer.run(conn, member, services.trace_root, data, body.values)
-        return strip_controls_value({"lines": list(lines)})
+            result = surface.importer.run(
+                conn, member, services.trace_root, data, body.values, body.sure
+            )
+        if isinstance(result, FileQuestion):
+            return strip_controls_value({"lines": [], "question": asdict(result)})
+        return strip_controls_value({"lines": list(result), "question": None})
 
     # --- memory: always this member's own, whatever the address says ---
 

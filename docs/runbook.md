@@ -39,11 +39,12 @@ After an update (`git pull`), run `uv sync`, `uv run redoubt db setup` and `uv r
 1. Download a CSV from your bank.
 2. Open **Import** and choose the file.
 3. Type the account's name. For a new account, also choose its type.
-4. Choose the file layout, then **Import**.
+4. Choose **Import**.
+5. The first time, Redoubt shows one row of your file and asks what each part is. Answer, check that the sentences it reads back are true, then choose **Yes, that's right. Import it**. The next file from that account asks nothing.
 
 Importing the same file again is safe: rows already stored are skipped. Read the summary. "Left unpaired" lists possible transfers between your accounts that it was not sure about, so they still count as spending or income.
 
-If your bank's layout isn't listed, the file is refused or the numbers look wrong. Don't keep the import: ask for a new layout, using made-up lines in the same shape.
+If a sentence is wrong, change an answer before you import. Nothing is saved until you press the button. If a row can't be read, the page names its line and saves nothing.
 
 The first file decides whether the household is real or fictional. The two can't mix, so use a separate database for the demo.
 
