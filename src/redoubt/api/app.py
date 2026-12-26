@@ -167,6 +167,10 @@ class ImportBody(_Body):
     sure: bool = False  # the person has seen how their answers read this file
 
 
+class Typed(_Body):
+    text: Text = Field(min_length=1, max_length=500)
+
+
 class AskBody(_Body):
     question: Text = Field(min_length=1, max_length=2000)
     corrections: dict[Text, Text] = Field(default_factory=dict[str, str])
@@ -177,10 +181,6 @@ class NoteBody(_Body):
     type: Text = Field(max_length=100)
     text: Text = Field(min_length=1, max_length=MAX_TEXT)
     private: bool = False  # for one agent only
-
-
-class Typed(_Body):
-    text: Text = Field(min_length=1, max_length=500)
 
 
 class _NoDatabase(Exception):

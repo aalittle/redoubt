@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Agent } from "./Agent";
+import { Sentence } from "./Sentence";
 import { get, type Block, type Fact, type ListedRow, type Pack, type ScreenShown } from "./api";
 import { address, Figures, NoFigures, OLD, OneQuestion, Rows, share } from "./Figures";
 import { Memory } from "./Memory";
-import { Sentence } from "./Sentence";
 import { Info, Message, useAction } from "./shared";
 import type { Target } from "./Talk";
 
