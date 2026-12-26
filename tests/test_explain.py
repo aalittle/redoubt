@@ -12,15 +12,18 @@ from household_finance.explain import (
     BY_CATEGORY,
     BY_STORE,
     EVERY_MONTH,
+    HASH,
     LARGEST,
+    PACKED,
     UNFILED,
     ExplainScreen,
     category_question,
+    name_hash,
     usual_amounts,
 )
 from household_finance.generator.household import DEFAULT_SEED, build_clean
 from household_finance.home import BY_MONTH
-from household_finance.reading import FinanceReader, Vocabulary, months_back
+from household_finance.reading import FinanceReader, Vocabulary, months_back, with_stores
 from household_finance.spend import build_pack
 from household_finance.year import YearScreen
 from test_year import table, unused
@@ -28,6 +31,7 @@ from test_year import table, unused
 from redoubt.ask import Caller
 from redoubt.db.bootstrap import APP_ROLE
 from redoubt.db.settings import DbSettings
+from redoubt.query_isolation import MAX_SQL_CHARS, MAX_VALUE_CHARS
 from redoubt.screens import open_rows, open_screen
 from redoubt.surface import Choice, Differences, Figure, ScreenView, screen_json
 from redoubt.tools import ToolResult
@@ -39,7 +43,8 @@ NOVEMBER = "2026-11"
 
 
 def year(*categories: str, left_out: tuple[str, ...] = ()) -> YearScreen:
-    vocab = Vocabulary.from_names(["LOBLAWS"], list(categories), ["Visa"], list(left_out))
+    names = ["LOBLAWS", "AIR NORTH 0042", "BLUE DOOR", "SQ *BLUEDOOR", "CORNER CAFE"]
+    vocab = Vocabulary.from_names(names, list(categories), ["Visa"], list(left_out))
     return YearScreen(FinanceReader(vocab, TODAY, unused), TODAY, unused)
 
 
@@ -54,6 +59,11 @@ SUMS = {"Travel": (480, 480), "Dining": (300, 1000), "Gas": (100, 600), None: (2
 AUGUST_ON = ("2026-08", "2026-09", "2026-10")
 
 
+def packed(*names: tuple[str, str, str]) -> str:
+    """As the query packs them: each name's hash, the month, and all full months."""
+    return f"[{', '.join(f'["{name_hash(name)}", {a}, {b}]' for name, a, b in names)}]"
+
+
 def answered(**changed: ToolResult | None) -> dict[str, ToolResult | None]:
     """November came to 900. All four came to 2100: 400 in each of the other three."""
     rest = [("2026-07", "50"), *((month, "400") for month in AUGUST_ON)]
@@ -62,9 +72,9 @@ def answered(**changed: ToolResult | None) -> dict[str, ToolResult | None]:
         BY_MONTH: table(*rest, (NOVEMBER, "420")),
         BY_CATEGORY: table(*((name, str(a), str(b)) for name, (a, b) in SUMS.items())),
         BY_STORE: table(
-            ("Travel", "air north", "480", "480"),
-            ("Dining", "blue door", "200", "200"),
-            ("Dining", "corner cafe", "0", "400"),
+            ("Travel", packed(("air north", "480.00", "480.00"))),
+            ("Dining", packed(("blue door", "150.00", "150.00"), ("corner cafe", "0", "400.00"))),
+            ("Dining", packed(("bluedoor", "50.00", "50.00"))),
         ),
         LARGEST: table(("Travel", "AIR NORTH 0042", "2026-11-12", "480")),
         **changed,
@@ -144,6 +154,14 @@ def test_stores_that_could_not_be_read_are_said_to_be_missing() -> None:
     assert sides(view) and any("could not be read" in limit for limit in view.limits)
 
 
+def test_a_store_name_that_is_not_known_names_no_store() -> None:
+    """It came in after the names were read, so a store's figure would be short of it."""
+    view = drawn(**{BY_STORE: table(("Travel", packed(("new shop", "480.00", "480.00"))))})
+    (up, _) = [b for b in view.blocks if isinstance(b, Differences)]
+    assert not any("by store" in detail for item in up.items for detail in item.details)
+    assert any("could not be read" in limit for limit in view.limits)
+
+
 def test_figures_that_changed_in_between_are_not_shown() -> None:
     """The lines come from one query and the total from another."""
     view = drawn(**{BY_CATEGORY: table(("Gas", "899", "2100"))})
@@ -201,10 +219,14 @@ def screen(built_settings: DbSettings) -> YearScreen:
             "update txn set category_id = null where id in (select id from txn"
             " where category_id is not null order by dedupe_key limit 40)"
         )
-    surface = build_pack(built_settings, today=lambda: TODAY).surface
+    return year_screen(built_settings)
+
+
+def year_screen(settings: DbSettings) -> YearScreen:
+    """As the page makes it for each request, with the store names there are now."""
+    surface = build_pack(settings, today=lambda: TODAY).surface
     assert surface is not None
-    found = next(one for one in surface.screens if isinstance(one, YearScreen))
-    return found
+    return next(one for one in surface.screens if isinstance(one, YearScreen))
 
 
 def amount(text: str) -> Decimal:
@@ -273,10 +295,51 @@ def test_the_stores_and_the_largest_purchase_are_real(
             " and to_char(posted_on, 'YYYY-MM') = %s and t.superseded_by is null limit 1)",
             (NOVEMBER,),
         )
-    closer = screen.picked(NOVEMBER)
+    closer = year_screen(built_settings).picked(NOVEMBER)
     assert closer is not None
     shown = open_screen(closer, "household_finance", tmp_path, caller=CALLER)
     first = next(b for b in shown["view"]["blocks"] if b["type"] == "differences")["items"][0]
     assert first["label"] == "Dining"
     assert "BLUE DOOR $818.18 more" in first["details"][1]  # 900 less an eleventh of it
     assert first["details"][2].startswith("The largest purchase: BLUE DOOR #12, $900.00 on Nov")
+
+
+def test_stores_are_named_however_many_ways_they_are_written(
+    built_settings: DbSettings, screen: YearScreen, tmp_path: Path
+) -> None:
+    """600 names of 30 stores: a query that carries them all is refused (#189)."""
+    letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    shops = [f"{letter}{letter}LAMPS {word}" for letter in letters[:15] for word in ("ONE", "TWO")]
+    towns = ["", *(f" {letter}TOWN HARBOUR" for letter in letters[:20])]
+    with built_settings.connect(APP_ROLE) as conn:
+        found = conn.execute(
+            "select t.account_id, t.import_batch, c.id from txn t, category c"
+            " where c.name = 'Dining' limit 1"
+        ).fetchone()
+        assert found is not None
+        conn.cursor().executemany(
+            "insert into txn (account_id, import_batch, category_id, posted_on, amount_cents,"
+            " status, raw_description, norm_description, dedupe_key)"
+            " values (%s, %s, %s, '2026-11-20', %s, 'posted', %s, %s, %s)",
+            [
+                (*found, -2200 if shop == shops[0] else -100, shop + town, shop + town, shop + town)
+                for shop in shops
+                for town in towns
+            ],
+        )
+    opened = year_screen(built_settings)
+    vocab = opened.reader.vocab
+    assert len(vocab.written(shops[0].lower())) == len(towns)
+    assert len(with_stores(vocab)) > MAX_SQL_CHARS
+    closer = opened.picked(NOVEMBER)
+    assert closer is not None
+    shown = open_screen(closer, "household_finance", tmp_path, caller=CALLER)
+    assert not any(question["error"] for question in shown["questions"])
+    first = next(b for b in shown["view"]["blocks"] if b["type"] == "differences")["items"][0]
+    # 21 names at $22.00, less an eleventh of it.
+    assert first["label"] == "Dining" and f"{shops[0]} $420.00 more" in first["details"][1]
+
+
+def test_the_largest_row_of_names_is_under_the_limit_on_a_value() -> None:
+    longest = f'["{"f" * HASH}", -9999999999.99, -99999999999.99], '
+    assert PACKED * len(longest) < MAX_VALUE_CHARS
