@@ -1,4 +1,4 @@
-"""What Home shows of the charges worth a second look: the questions, and the words.
+"""What the letter says of the charges worth a second look: the questions, and the words.
 
 `unusual.py` has the two rules. The SQL only brings the rows that could matter, so that a year of
 purchases stays under the limit on rows. It decides nothing.

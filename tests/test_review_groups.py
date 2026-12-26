@@ -164,8 +164,13 @@ def test_the_groups_to_settle_first_keep_the_packs_order() -> None:
     assert [i["id"] for i in found[0]["group"]["items"]] == ["1", "3"]
 
 
-def test_a_decision_is_made_the_same_way_on_every_screen() -> None:
-    for name in ("Review.tsx", "Figures.tsx"):
-        source = (SOURCE.parent / name).read_text()
-        assert "<GroupRow" in source and "save(items, choice, pack.wording.item, also)" in source
-        assert "/api/queue/decide" not in source and "/api/queue/correct" not in source
+def test_a_decision_is_saved_from_one_place() -> None:
+    """Review saves through `GroupRow.tsx`, and `groups.ts` says which address. The letter's pencil
+    borrows that choice too, but it only ever sends a signature."""
+    web = SOURCE.parent
+    review = (web / "Review.tsx").read_text()
+    assert "<GroupRow" in review and "save(items, choice, pack.wording.item, also)" in review
+    posts = re.compile(r"post<[^(]*>\(\s*[\"`]/api/queue/(?:decide|correct|reject)")
+    saving = {file.name for file in web.rglob("*.tsx") if posts.search(file.read_text())}
+    assert saving == {"GroupRow.tsx"}
+    assert "post<Outcome>(send.path" not in (web / "Pencil.tsx").read_text()
