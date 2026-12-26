@@ -311,3 +311,33 @@ def test_an_answer_in_words_says_what_it_did_not_count(household: Household) -> 
     assert reading.sql is not None
     table = reader.run(reading.sql).table
     assert table is not None and Decimal(table.rows[0][0] or 0) == 90
+
+
+def letter(household: Household) -> dict[str, Any]:
+    surface = build_pack(household.settings, today=lambda: TODAY).surface
+    assert surface is not None and surface.letter is not None
+    return opened(surface.letter, household.root)
+
+
+def words(view: Mapping[str, Any]) -> str:
+    said = [piece for b in view["blocks"] if b["type"] == "paragraph" for piece in b["said"]]
+    return "".join(piece if isinstance(piece, str) else piece["text"] for piece in said)
+
+
+def test_the_letter_asks_first_then_gives_the_total_and_asks_again(household: Household) -> None:
+    household.card(*CARD)
+    view = letter(household)
+    assert "$" not in words(view)
+    (block,) = asking(view)
+    assert block == asking(household.home())[0]
+    surface = build_pack(household.settings, today=lambda: TODAY).surface
+    assert surface is not None and surface.letter is not None
+    rows = open_rows(surface.letter, PACK, block["question"], household.root, caller=CALLER)
+    assert rows is not None and len(rows["table"]["rows"]) == 1
+    assert household.press(block, UNSURE) == "applied"
+    view = letter(household)
+    assert "December has come to $90.00 so far." in words(view)
+    (again,) = asking(view)
+    assert "Until you know, it stays out of every total, and this asks again." in again["note"]
+    assert household.press(again, YES) == "applied"
+    assert asking(letter(household)) == []

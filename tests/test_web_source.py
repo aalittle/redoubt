@@ -36,7 +36,7 @@ def test_the_page_never_renders_data_as_markup() -> None:
 def test_every_link_goes_to_our_own_docs() -> None:
     links = [m for p in SOURCES for m in re.findall(r"href=(\S+)", p.read_text())]
     # The one in <Info> is REPO + a path from docs.json, never from data. The other skips the menu.
-    assert sorted(links) == ['"#main">', "{REPO"]
+    assert sorted(links) == ['"#main"', "{REPO"]
     urls = [u for p in SOURCES for u in re.findall(r"https?://[^\"'`\s]+", p.read_text())]
     assert urls == ["https://github.com/aalittle/redoubt/blob/main/"]
 
@@ -45,6 +45,7 @@ def test_only_these_packages_and_all_pinned() -> None:
     package = json.loads((WEB / "package.json").read_text())
     assert set(package["dependencies"]) == {
         "@fontsource-variable/figtree",  # a font, so that the page asks no other site for one
+        "@fontsource-variable/source-serif-4",  # the letter's, for the same reason
         "next",
         "react",
         "react-dom",

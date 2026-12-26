@@ -70,6 +70,20 @@ def usual_amounts(sums: Mapping[Category, Decimal], months: int) -> dict[Categor
     return found
 
 
+def full_months_sql(months: Sequence[str], uneven: Sequence[str]) -> str:
+    """The start of a query that knows the `full_months`, worked out as Home does: those after the
+    first month there is. `months` is oldest first, without the one not over yet."""
+    without = f" AND (category IS NULL OR category <> '{uneven[0]}')" if uneven else ""
+    names = ", ".join(f"'{month}'" for month in months)
+    values = ", ".join(f"('{month}')" for month in months[1:])
+    return (
+        "WITH began AS (SELECT MIN(month) AS month FROM ask.transactions"
+        f" WHERE month IN ({names}){without}),"
+        f" full_months AS (SELECT m.month FROM (VALUES {values}) AS m(month)"
+        " JOIN began ON m.month > began.month)"
+    )
+
+
 @dataclass(frozen=True)
 class Part:
     category: Category
@@ -101,6 +115,7 @@ class ExplainScreen:
         self.categories = categories
         self.title = f"Year: {month_name(month)}"
         self.uneven = [UNEVEN] if UNEVEN in reader.vocab.categories else []
+        self._full = full_months_sql(self.months, self.uneven)
 
     # --- what is asked ---
 
@@ -125,18 +140,6 @@ class ExplainScreen:
         rows = self.reader.rows_sql(FinanceReading(months=[self.month]))
         return Question(name, label, Reading(said, sql), rows, LEAVE_OUT)
 
-    def _full_months(self) -> str:
-        """The full months, worked out as `draw` does: those after the first month there is."""
-        without = f" AND (category IS NULL OR category <> '{UNEVEN}')" if self.uneven else ""
-        names = ", ".join(f"'{month}'" for month in self.months)
-        values = ", ".join(f"('{month}')" for month in self.months[1:])
-        return (
-            "WITH began AS (SELECT MIN(month) AS month FROM ask.transactions"
-            f" WHERE month IN ({names}){without}),"
-            f" full_months AS (SELECT m.month FROM (VALUES {values}) AS m(month)"
-            " JOIN began ON m.month > began.month)"
-        )
-
     @property
     def _sums(self) -> str:
         this = f"COALESCE(SUM(spend) FILTER (WHERE month = '{self.month}'), 0)"
@@ -144,7 +147,7 @@ class ExplainScreen:
 
     def _by_category(self) -> Question:
         sql = (
-            f"{self._full_months()} SELECT category, {self._sums} FROM ask.transactions"
+            f"{self._full} SELECT category, {self._sums} FROM ask.transactions"
             " WHERE spend <> 0 AND month IN (SELECT month FROM full_months)"
             " GROUP BY category ORDER BY category"
         )
@@ -162,7 +165,7 @@ class ExplainScreen:
         to bring back."""
         many = "(SELECT COUNT(*) FROM full_months)"
         sql = (
-            f"{self._full_months()}, stores AS (SELECT category,"
+            f"{self._full}, stores AS (SELECT category,"
             f" COALESCE(s.store, {STORE_SQL}) AS store, {self._sums}"
             f" FROM {with_stores(self.reader.vocab)}"
             " WHERE spend <> 0 AND month IN (SELECT month FROM full_months) GROUP BY 1, 2),"
@@ -237,7 +240,7 @@ class ExplainScreen:
         name = month_name(self.month)
         without = totals(answers[BY_MONTH])
         every = totals(answers[EVERY_MONTH]) if self.uneven else without
-        sums = _sums(answers[BY_CATEGORY])
+        sums = both_sums(answers[BY_CATEGORY])
         if without is None or every is None or sums is None:
             why = "The months could not be added up."
             return ScreenView(f"{CANT_TELL} how {name} differs", why, ())
@@ -273,7 +276,7 @@ class ExplainScreen:
         shown = [(side, up) for side, up in sides if side]
         top = max((abs(part.gap) for part in parts), default=zero)  # one scale for both blocks
         for at, (side, up) in enumerate(shown):
-            note = f"{_way(sum((p.gap for p in side), zero))} in all."
+            note = f"{way(sum((p.gap for p in side), zero))} in all."
             if at == len(shown) - 1 and at > 0:
                 note = f"{note} Together with those above: {_over(gap)}."
             items = [
@@ -331,7 +334,7 @@ class ExplainScreen:
         if first is None:
             return said
         label = first.category or NO_CATEGORY
-        return f"{said} The largest difference is {label}: {_way(first.gap)}."
+        return f"{said} The largest difference is {label}: {way(first.gap)}."
 
     def _line(self, part: Part, answers: Answers, months: int, *, detailed: bool) -> Difference:
         name = month_name(self.month)
@@ -344,7 +347,7 @@ class ExplainScreen:
                 details.append(f"The largest purchase: {largest}.")
         question = UNFILED if part.category is None else category_question(part.category)
         label = part.category or NO_CATEGORY
-        return Difference(label, abs(part.gap), _way(part.gap), question, details)
+        return Difference(label, abs(part.gap), way(part.gap), question, details)
 
     def _limits(
         self,
@@ -373,7 +376,7 @@ class ExplainScreen:
         return limits
 
 
-def _way(gap: Decimal) -> str:
+def way(gap: Decimal) -> str:
     return f"{money(abs(gap))} {'more' if gap > 0 else 'less'}"
 
 
@@ -383,7 +386,7 @@ def _over(gap: Decimal, usual: str = "a usual month") -> str:
     return f"{money(abs(gap))} {'over' if gap > 0 else 'under'} {usual}"
 
 
-def _sums(answer: ToolResult | None) -> dict[Category, tuple[Decimal, Decimal]] | None:
+def both_sums(answer: ToolResult | None) -> dict[Category, tuple[Decimal, Decimal]] | None:
     """{category: (this month, all full months)}, or None if there is no answer."""
     if answer is None or answer.table is None:
         return None
@@ -399,7 +402,7 @@ def _stores(answer: ToolResult | None, part: Part, months: int) -> list[str]:
     for category, store, this, everything in answer.table.rows:
         gap = (Decimal(this or 0) - Decimal(everything or 0) / months).quantize(CENT)
         if category == part.category and gap and (gap > 0) == (part.gap > 0):
-            found.append(f"{(store or '').upper()} {_way(gap)}")
+            found.append(f"{(store or '').upper()} {way(gap)}")
     return found
 
 

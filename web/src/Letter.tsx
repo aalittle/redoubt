@@ -1,0 +1,455 @@
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Agent } from "./Agent";
+import { get, type Block, type Fact, type ListedRow, type Pack, type ScreenShown } from "./api";
+import { address, Figures, NoFigures, OLD, OneQuestion, Rows, share } from "./Figures";
+import { Memory } from "./Memory";
+import { Info, Message, useAction } from "./shared";
+import type { Target } from "./Talk";
+
+const NOTES = "notes";
+const LIMITS = "limits";
+const NONE: ReadonlySet<string> = new Set(); // the letter asks for no changes yet
+const ignore = () => undefined;
+
+type Around = {
+  name: string; // the letter's own screen
+  owner: boolean;
+  onAnswered: () => void; // something the letter asked, so its words are now different
+  onReview: () => void;
+  onSteps: (open: Target) => void;
+};
+
+/** The pack's page of sentences, and the papers that come with it. The page knows how to set a
+ * sentence and open what is behind it, and not what any of it is about. */
+export function Letter({
+  pack,
+  reader,
+  owner,
+  looks,
+  changes,
+  open,
+  onOpen,
+  onChanged,
+  onReview,
+  onSteps,
+}: {
+  pack: Pack;
+  reader: string;
+  owner: boolean;
+  looks: number;
+  changes: number;
+  open: string | null; // the paper that is open, by name
+  onOpen: (paper: string | null) => void;
+  onChanged: () => void;
+  onReview: () => void;
+  onSteps: (open: Target) => void;
+}) {
+  const name = pack.letter?.name ?? "";
+  const [shown, setShown] = useState<ScreenShown | null>(null);
+  const loaded = useRef({ at: 0, changes: -1 });
+  const newest = useRef(0);
+  const { busy, note, act } = useAction();
+  const load = useCallback(
+    () =>
+      act(async () => {
+        const mine = ++newest.current;
+        const reply = await get<ScreenShown>(address(name));
+        if (mine !== newest.current) return;
+        // The same words again: keep them, so that what the person has open stays open.
+        setShown((old) => (old && same(old, reply) ? old : reply));
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [name],
+  );
+  useEffect(() => {
+    const { at, changes: then } = loaded.current;
+    if (then === changes && Date.now() - at < OLD) return;
+    loaded.current = { at: Date.now(), changes };
+    void load();
+  }, [load, looks, changes]);
+
+  // The button that was pressed is gone by then, so the keyboard goes to the new words.
+  const words = useRef<HTMLDivElement>(null);
+  const answered = useRef(false);
+  useEffect(() => {
+    if (!answered.current) return;
+    answered.current = false;
+    words.current?.focus();
+  }, [shown]);
+  const onAnswered = () => {
+    answered.current = true;
+    onChanged();
+  };
+
+  const papers = [
+    ...pack.screens.filter((screen) => pack.letter?.enclosed.includes(screen.name)),
+    { name: NOTES, title: "Your notes" },
+    { name: LIMITS, title: "What I may do" },
+  ];
+  const paper = papers.find((one) => one.name === open);
+  const view = shown?.view ?? null;
+  return (
+    <div className="letter">
+      <Message note={note} />
+      <article className="sheet">
+        <div className="edge" aria-hidden="true" />
+        <div ref={words} className="words" tabIndex={-1}>
+          {!shown && busy && <p className="quiet">Adding it up…</p>}
+          {shown?.error && <NoFigures error={shown.error} />}
+          {shown && view && (
+            <>
+              <p className="quiet dated">{view.headline}</p>
+              <p>{reader},</p>
+              {view.blocks.map((block, index) => (
+                <Part
+                  key={`${shown.run_id} ${index}`}
+                  block={block}
+                  shown={shown}
+                  around={{ name, owner, onAnswered, onReview, onSteps }}
+                />
+              ))}
+              <details>
+                <summary>What this leaves out</summary>
+                <ul>
+                  {view.limits.map((limit) => (
+                    <li key={limit}>{limit}</li>
+                  ))}
+                </ul>
+              </details>
+            </>
+          )}
+        </div>
+      </article>
+      <section className="enclosed" aria-labelledby="enclosed">
+        <div className="papers">
+          <h2 id="enclosed">Enclosed</h2>
+          {papers.map((one) => (
+            <button
+              key={one.name}
+              aria-expanded={open === one.name}
+              onClick={() => onOpen(open === one.name ? null : one.name)}
+            >
+              {one.title}
+            </button>
+          ))}
+        </div>
+        {paper && (
+          <Paper key={paper.name} title={paper.title}>
+            {paper.name === NOTES ? (
+              <Memory onChanged={onChanged} />
+            ) : paper.name === LIMITS ? (
+              <Agent owner={owner} onChanged={onChanged} onReview={onReview} />
+            ) : (
+              <Figures
+                name={paper.name}
+                first={false}
+                pack={pack}
+                owner={owner}
+                looks={looks}
+                changes={changes}
+                onChanged={onChanged}
+                onReview={onReview}
+                onSteps={onSteps}
+              />
+            )}
+          </Paper>
+        )}
+        {shown && (
+          <div className="made">
+            <p>Code added this up on this computer. No model wrote it.</p>
+            <Info about="letter" />
+            <button className="link" onClick={() => onSteps({ id: shown.run_id })}>
+              See every step
+            </button>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+const same = (a: ScreenShown, b: ScreenShown) =>
+  JSON.stringify([a.view, a.error, a.questions]) === JSON.stringify([b.view, b.error, b.questions]);
+
+/** One that was opened. The keyboard goes to it, also after a reload or Back. */
+function Paper({ title, children }: { title: string; children: ReactNode }) {
+  const paper = useRef<HTMLElement>(null);
+  useEffect(() => {
+    paper.current?.focus({ preventScroll: true });
+    paper.current?.scrollIntoView({ block: "start" });
+  }, []);
+  return (
+    <section ref={paper} className="sheet paper" tabIndex={-1} aria-label={title}>
+      {children}
+    </section>
+  );
+}
+
+/** One block of the letter. Sentences, a question and the way to the queue have a place in it. */
+function Part({ block, shown, around }: { block: Block; shown: ScreenShown; around: Around }) {
+  const [open, setOpen] = useState<number | null>(null); // which of its facts is pressed
+  const pressed = useRef<HTMLElement | null>(null); // where the keyboard goes when it closes
+  if (block.type === "queue_link") {
+    return (
+      <p>
+        <button className="link" onClick={around.onReview}>
+          {block.label}
+        </button>
+      </p>
+    );
+  }
+  if (block.type === "asking") {
+    return (
+      <div className="opened">
+        <OneQuestion
+          block={block}
+          owner={around.owner}
+          onPress={() => {
+            pressed.current = document.activeElement as HTMLElement | null;
+            setOpen(0);
+          }}
+          onAnswered={around.onAnswered}
+        />
+        {open !== null && (
+          <Behind
+            fact={{ text: block.label, question: block.question, pick: null, rows: true }}
+            shown={shown}
+            around={around}
+            onClose={() => {
+              setOpen(null);
+              pressed.current?.focus();
+            }}
+          />
+        )}
+      </div>
+    );
+  }
+  if (block.type !== "paragraph") return null;
+  const said = (
+    <>
+      {block.start && (
+        <>
+          <strong>{block.start}</strong>{" "}
+        </>
+      )}
+      {block.said.map((piece, index) =>
+        typeof piece === "string" ? (
+          piece
+        ) : piece.pick !== null || piece.rows ? (
+          <Pressable
+            key={index}
+            open={open === index}
+            onPress={(element) => {
+              pressed.current = element;
+              setOpen(open === index ? null : index);
+            }}
+          >
+            {piece.text}
+          </Pressable>
+        ) : (
+          <span key={index}>{piece.text}</span>
+        ),
+      )}
+    </>
+  );
+  const fact = open === null ? undefined : block.said[open];
+  const close = () => {
+    setOpen(null);
+    pressed.current?.focus();
+  };
+  return (
+    <>
+      {block.title ? <h1>{said}</h1> : <p>{said}</p>}
+      {fact !== undefined && typeof fact !== "string" && (
+        <Behind key={open} fact={fact} shown={shown} around={around} onClose={close} />
+      )}
+    </>
+  );
+}
+
+/** A button made of words in a sentence. A real one is a box, which can't break across two lines. */
+function Pressable({
+  open,
+  onPress,
+  children,
+}: {
+  open: boolean;
+  onPress: (element: HTMLElement) => void;
+  children: string;
+}) {
+  return (
+    <span
+      className="fact"
+      role="button"
+      tabIndex={0}
+      aria-expanded={open}
+      onClick={(event) => onPress(event.currentTarget)}
+      onKeyDown={(event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault(); // Space would scroll the page
+        onPress(event.currentTarget);
+      }}
+    >
+      {children}
+    </span>
+  );
+}
+
+/** What is behind a number: its parts, then theirs, and at the end the rows. */
+function Behind({
+  fact,
+  shown,
+  around,
+  onClose,
+}: {
+  fact: Fact;
+  shown: ScreenShown;
+  around: Around;
+  onClose: () => void;
+}) {
+  const [trail, setTrail] = useState<{ pick: string; shown: ScreenShown }[]>([]); // the last is seen
+  const [rows, setRows] = useState<string | null>(fact.pick === null ? fact.question : null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const newest = useRef(0);
+  const { busy, note, act } = useAction();
+  const here = trail[trail.length - 1];
+  const look = (pick: string) =>
+    act(async () => {
+      const mine = ++newest.current;
+      const found = await get<ScreenShown>(address(around.name, pick));
+      if (mine === newest.current) setTrail((before) => [...before, { pick, shown: found }]);
+    });
+  useEffect(() => {
+    if (fact.pick !== null) void look(fact.pick);
+    // Once: another fact makes another one of these.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (rows === null) heading.current?.focus();
+  }, [trail.length, rows]);
+
+  const source = here?.shown ?? shown; // whose question the rows are for
+  const question = source.questions.find((one) => one.id === rows);
+  const view = here?.shown.view ?? null;
+  const back = trail[trail.length - 2];
+  return (
+    <section
+      className="opened"
+      aria-label="Behind this number"
+      onKeyDown={(event) => {
+        if (event.key === "Escape") onClose();
+      }}
+    >
+      <Message note={note} />
+      <p role="status" className="quiet">
+        {busy ? "Adding it up…" : ""}
+      </p>
+      {question ? (
+        <Rows
+          key={`${here?.pick} ${question.id}`}
+          address={address(around.name, here?.pick ?? null, question.id)}
+          question={question}
+          owner={false}
+          asked={NONE}
+          onAsked={ignore}
+          onClose={() => (here ? setRows(null) : onClose())}
+          onReview={around.onReview}
+          onSteps={() => around.onSteps({ id: source.run_id })}
+        />
+      ) : (
+        here && (
+          <>
+            <h2 ref={heading} tabIndex={-1}>
+              {view?.headline ?? "No figures"}
+            </h2>
+            {here.shown.error && <NoFigures error={here.shown.error} />}
+            {view?.summary && <p>{view.summary}</p>}
+            {view?.blocks.map((block, index) =>
+              block.type === "listing" ? (
+                <Parts
+                  key={index}
+                  label={block.label === view.headline ? null : block.label}
+                  rows={block.rows}
+                  note={block.note}
+                  disabled={busy}
+                  onPick={(pick) => void look(pick)}
+                  onRows={setRows}
+                />
+              ) : null,
+            )}
+          </>
+        )
+      )}
+      <div className="ways">
+        {!question && back && (
+          <button className="link" onClick={() => setTrail((before) => before.slice(0, -1))}>
+            Back to {back.shown.view?.headline ?? "the last one"}
+          </button>
+        )}
+        {!question && (
+          <button className="link" onClick={onClose}>
+            Close
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function Parts({
+  label,
+  rows,
+  note,
+  disabled,
+  onPick,
+  onRows,
+}: {
+  label: string | null;
+  rows: ListedRow[];
+  note: string;
+  disabled: boolean;
+  onPick: (pick: string) => void;
+  onRows: (question: string) => void;
+}) {
+  const most = Math.max(0, ...rows.map((row) => row.size));
+  return (
+    <>
+      {label && <h3>{label}</h3>}
+      <ul>
+        {rows.map((row) => {
+          const { pick, question } = row;
+          const inside = (
+            <>
+              <span className="what">
+                {row.label}
+                {row.details.map((detail) => (
+                  <small key={detail}>{detail}</small>
+                ))}
+              </span>
+              <span className="bar" aria-hidden="true">
+                <span style={{ width: `${share(row.size, most)}%` }} />
+              </span>
+              <strong>{row.value}</strong>
+            </>
+          );
+          return (
+            <li key={row.label}>
+              {pick === null && question === null ? (
+                <div className="part">{inside}</div>
+              ) : (
+                <button
+                  className="part"
+                  disabled={disabled}
+                  onClick={() => (pick !== null ? onPick(pick) : question !== null && onRows(question))}
+                >
+                  {inside}
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <p className="quiet">{note}</p>
+    </>
+  );
+}

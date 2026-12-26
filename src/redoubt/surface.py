@@ -274,6 +274,7 @@ class Row:
     high: Decimal | None = None  # the most it could be, while that isn't settled
     question: str | None = None  # when this row has rows of its own to open
     details: Sequence[str] = ()  # what there is to know about it, a sentence each
+    pick: str | None = None  # or a closer look at it, which `Picks` gives
 
 
 @dataclass(frozen=True)
@@ -465,6 +466,27 @@ class Choice:
     note: str = ""
 
 
+@dataclass(frozen=True)
+class Fact:
+    """Words in a sentence that were worked out, and the question they came from. A number, a date
+    or a name from the data is always one of these."""
+
+    text: str
+    question: str
+    pick: str | None = None  # pressing it opens this closer look, which `Picks` gives
+    rows: bool = False  # or the rows behind the question. With neither, it can't be pressed
+
+
+@dataclass(frozen=True)
+class Paragraph:
+    """Sentences, for a page that is read and not scanned. Plain text holds the pack's own words
+    and no digit, so that no number on the page lacks a question (see `screen_json`)."""
+
+    said: Sequence[str | Fact]
+    start: str = ""  # the first words, which stand out
+    title: bool = False  # the one the page opens with
+
+
 Block = (
     Figure
     | Series
@@ -477,6 +499,7 @@ Block = (
     | Differences
     | Choice
     | QueueLink
+    | Paragraph
 )
 BLOCK_NAMES: dict[type[Any], str] = {
     Figure: "figure",
@@ -490,6 +513,7 @@ BLOCK_NAMES: dict[type[Any], str] = {
     Differences: "differences",
     Choice: "choice",
     QueueLink: "queue_link",
+    Paragraph: "paragraph",
 }
 
 
@@ -534,7 +558,8 @@ class Screen(Protocol):
 
 @runtime_checkable
 class Picks(Protocol):
-    """A screen with a `Choice` on it."""
+    """A screen with something on it to look at more closely: a `Choice`, or a `Fact` or `Row` with
+    a `pick`."""
 
     def picked(self, pick: str) -> Screen | None:
         """The closer look at one of its options, or None if there is no such option. `pick` comes
@@ -568,6 +593,11 @@ def screen_json(view: ScreenView, asked: Sequence[Question]) -> dict[str, Any]:
             named = {block.question, *(item.question for item in block.items)}
         elif isinstance(block, Listing):
             named = {block.question, *(row.question for row in block.rows if row.question)}
+        elif isinstance(block, Paragraph):
+            named = {piece.question for piece in block.said if isinstance(piece, Fact)}
+            plain = [block.start, *(piece for piece in block.said if isinstance(piece, str))]
+            if any(char.isdigit() for text in plain for char in text):
+                raise SurfaceError(f"a sentence holds a number that names no question: {block}")
         else:
             named = set[str]() if isinstance(block, QueueLink | Choice) else {block.question}
         if not named <= known:
@@ -665,6 +695,10 @@ class Wording:
 
 @dataclass(frozen=True)
 class PackSurface:
+    # A page of sentences that says what matters now, and which of the screens come with it, by
+    # name. Those are closed until the person opens one. See docs/adr/0048-a-page-of-sentences.md.
+    letter: Screen | None = None
+    enclosed: Sequence[str] = ()
     queue: ReviewQueue | None = None
     forms: Sequence[Form] = ()
     importer: FileImporter | None = None
@@ -672,3 +706,13 @@ class PackSurface:
     record: TrackRecord | None = None
     news: News | None = None
     wording: Wording = Wording()
+
+    def __post_init__(self) -> None:
+        names = [screen.name for screen in self.every_screen()]
+        if len(set(names)) != len(names):
+            raise ValueError("two screens of a pack have the same name")
+        if unknown := set(self.enclosed) - {screen.name for screen in self.screens}:
+            raise ValueError(f"the letter encloses screens the pack doesn't have: {unknown}")
+
+    def every_screen(self) -> Sequence[Screen]:
+        return self.screens if self.letter is None else (self.letter, *self.screens)

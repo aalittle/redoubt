@@ -18,10 +18,10 @@ import { asText, Heading, Info, Message, useAction, when } from "./shared";
 import { amount, before, place, said, type Moved, type Sliders } from "./sliders";
 import type { Target } from "./Talk";
 
-const OLD = 60_000; // ms. Coming back to the window sooner than this shows what is already here.
+export const OLD = 60_000; // ms. Coming back to the window sooner than this shows what is already here.
 
 /** Where a screen is, or the closer look at one of its options, or the rows behind a question. */
-const address = (screen: string, pick: string | null = null, question: string | null = null) =>
+export const address = (screen: string, pick: string | null = null, question: string | null = null) =>
   `/api/screens/${encodeURIComponent(screen)}` +
   (question === null ? "" : `/${encodeURIComponent(question)}`) +
   (pick === null ? "" : `?pick=${encodeURIComponent(pick)}`);
@@ -128,7 +128,7 @@ export function Figures({
   );
 }
 
-const NoFigures = ({ error }: { error: string }) => (
+export const NoFigures = ({ error }: { error: string }) => (
   <div className="stopped failed">
     <strong>No figures</strong>
     <p>{error}</p>
@@ -283,7 +283,7 @@ function Tile({ block, open, onPress }: { block: Of<"figure">; open: string | nu
 }
 
 /** How long a bar is, from 0 to 100. Money coming back can be more than money out: that is no bar. */
-const share = (size: number, most: number) => (most > 0 ? Math.max(0, (size / most) * 100) : 0);
+export const share = (size: number, most: number) => (most > 0 ? Math.max(0, (size / most) * 100) : 0);
 
 function Bars({ block, onPress }: { block: Of<"series">; onPress: (id: string) => void }) {
   const most = Math.max(0, ...block.points.map((point) => point.size));
@@ -776,7 +776,7 @@ function Looks({
 }
 
 /** Something only the person knows. The answers say all that they do, so pressing one approves it. */
-function OneQuestion({
+export function OneQuestion({
   block,
   owner,
   onPress,
@@ -899,7 +899,7 @@ function Decisions({
 const WHOLE = 16; // characters: a date, an amount or a short name stays on one line
 
 /** What a number was made from: the rows, how it was asked, and the query. */
-function Rows({
+export function Rows({
   address,
   question,
   owner,

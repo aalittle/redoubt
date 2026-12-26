@@ -104,7 +104,7 @@ def run(args: argparse.Namespace) -> int:
         spec = shown()
         if spec is None or spec.surface is None:
             return "", ()
-        return spec.name, spec.surface.screens
+        return spec.name, spec.surface.every_screen()
 
     def asked_for() -> PackSpec:
         spec = shown()
