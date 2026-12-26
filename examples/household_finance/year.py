@@ -268,7 +268,7 @@ class YearScreen:
         if out := self.reader.vocab.left_out:
             limits.append(f"Left out of everything, because you chose to: {', '.join(out)}.")
         if aside := self.reader.left_out(FinanceReading(months=self.months[1:])):
-            limits.append(f"No month and no line counts {aside}. Home lists them.")
+            limits.append(f"No month and no line counts {aside}. The letter lists them.")
         limits.append(
             "A change is named only when it is far bigger than the usual ups and downs. Smaller"
             " real ones are missed, and it doesn't say why anything changed."

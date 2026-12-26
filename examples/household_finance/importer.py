@@ -1160,7 +1160,9 @@ def print_summary(summary: ImportSummary, notes: list[str], out: TextIO) -> None
             write(f"  {normalize(line)}\n")
     write(f"{summary.transfers_paired} transfers paired\n")
     if summary.to_ask:
-        write(f"{summary.to_ask} deposits need an answer from you; `redoubt web` asks on Home\n")
+        write(
+            f"{summary.to_ask} deposits need an answer from you; `redoubt web` asks in the letter\n"
+        )
     if summary.ambiguous_transfers:
         write("Left unpaired: more than one pairing fits, or one side was paired earlier:\n")
         for line in summary.ambiguous_transfers:

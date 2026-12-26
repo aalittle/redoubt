@@ -20,6 +20,7 @@ from household_finance.explain import (
 )
 from household_finance.generator.household import DEFAULT_SEED, build_clean
 from household_finance.home import BY_MONTH
+from household_finance.letter import LetterScreen
 from household_finance.reading import FinanceReader, Vocabulary, months_back
 from household_finance.spend import build_pack
 from household_finance.year import YearScreen
@@ -247,8 +248,8 @@ def test_a_usual_month_is_the_one_home_shows(
     built_settings: DbSettings, screen: YearScreen, tmp_path: Path
 ) -> None:
     surface = build_pack(built_settings, today=lambda: TODAY).surface
-    assert surface is not None
-    home = open_screen(surface.screens[0], "household_finance", tmp_path, caller=CALLER)
+    assert surface is not None and isinstance(surface.letter, LetterScreen)
+    home = open_screen(surface.letter.home, "household_finance", tmp_path, caller=CALLER)
     figures = {b["label"]: b for b in home["view"]["blocks"] if b["type"] == "figure"}
     closer = screen.picked(NOVEMBER)
     assert closer is not None

@@ -10,6 +10,7 @@ import pytest
 from household_finance.flags import EXPECTED, MONTHLY, TWICE, Flags
 from household_finance.generator.household import build_clean
 from household_finance.home import HomeScreen
+from household_finance.letter import LetterScreen
 from household_finance.reading import FinanceReader, Vocabulary
 from household_finance.record import FinanceRecord
 from household_finance.screens import ExpectedForm
@@ -251,8 +252,8 @@ def test_one_marked_as_expected_stays_quiet_until_that_is_taken_back(
 
     def screen() -> HomeScreen:
         surface = build_pack(built_settings, today=lambda: TODAY).surface
-        assert surface is not None and isinstance(surface.screens[0], HomeScreen)
-        return surface.screens[0]
+        assert surface is not None and isinstance(surface.letter, LetterScreen)
+        return surface.letter.home
 
     caller = Caller(uuid4(), "owner", "web", uuid4())
 

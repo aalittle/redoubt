@@ -97,19 +97,6 @@ pre { margin: 0; padding: 16px 20px; border: 2px solid var(--line); border-radiu
 
 /* The page: a header, then one screen. */
 header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 40px; padding: 12px clamp(16px, 4vw, 48px); border-bottom: 3px solid var(--ink); }
-nav { display: flex; flex-wrap: wrap; align-items: center; flex: 1; }
-nav button { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 10px; border: 0; background: none; font-weight: 600; }
-nav button::before { content: ""; width: 22px; height: 22px; border: 5px solid var(--of); border-radius: 50%; background: #fff; }
-nav button[aria-current] { font-weight: 800; }
-nav button[aria-current]::before { background: var(--of); }
-nav button:disabled::before { opacity: 0.4; }
-nav .own { --of: var(--ink); }
-nav .ask { --of: var(--red); }
-nav .import { --of: var(--amber); }
-nav .review { --of: var(--blue); }
-nav .memory { --of: var(--green); }
-nav .agent { --of: var(--quiet); }
-nav button + button::after { content: ""; order: -1; width: 28px; height: 6px; margin-right: 0; border-radius: 3px; background: var(--of); }
 .who { display: flex; align-items: center; gap: 8px; }
 .who label { display: flex; align-items: center; gap: 8px; }
 .who label span { color: var(--quiet); font-size: 15px; }
@@ -365,12 +352,8 @@ h4, h5 { margin: 0; }
 
 @media (max-width: 700px) {
   header { gap: 4px 16px; padding: 10px 16px; }
-  nav { order: 3; flex-basis: 100%; }
-  nav button { padding: 0 14px 0 0; gap: 6px; font-size: 16px; }
-  nav button + button::after { display: none; }
   .who { margin-left: auto; }
   .who label span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .groups > li { grid-template-columns: 1fr; }
   .lines > li:has(.both) { flex-wrap: wrap; }
   .lines > li:has(.apart) { flex-wrap: wrap; }
   .lines .apart { flex-basis: 100%; }
@@ -395,11 +378,8 @@ h4, h5 { margin: 0; }
 
 /* Room for both panes. Each scrolls on its own, and the question box stays in reach. */
 @media (min-width: 900px) and (min-height: 480px) {
-  body:has(.screen:not([hidden])) { display: flex; flex-direction: column; height: 100vh; }
-  body:has(.screen:not([hidden])) > main { flex: 1; display: flex; flex-direction: column; min-height: 0; }
-  .screen { flex: 1; min-height: 0; }
   .pick { display: none; }
-  .panes { display: grid; grid-template-columns: minmax(0, 53fr) minmax(0, 47fr); height: 100%; }
+  .panes { display: grid; grid-template-columns: minmax(0, 53fr) minmax(0, 47fr); height: min(760px, 82vh); }
   .panes > .talk, .panes > .steps { display: flex !important; flex-direction: column; min-height: 0; }
   .panes > .steps { display: block !important; overflow-y: auto; border-left: 3px solid var(--ink); }
   .scroller { flex: 1; overflow-y: auto; }
@@ -418,9 +398,8 @@ h4, h5 { margin: 0; }
   }
 }
 .desk > header { max-width: 1200px; margin: 0 auto; border: 0; }
+.desk > header .who, .desk > header .link { margin-left: auto; }
 .desk > header h1 circle { fill: var(--stamp); }
-.desk nav { justify-content: flex-end; }
-.desk nav .link::before { content: none; }
 .letter { display: grid; gap: 22px; max-width: 860px; margin: 0 auto; padding: 0 clamp(10px, 3vw, 40px); }
 .sheet { min-width: 0; background: var(--paper); box-shadow: 0 1px 2px var(--drop), 0 18px 40px -18px var(--drop); }
 .edge { height: 12px; background: repeating-linear-gradient(120deg, var(--stamp) 0 22px, var(--paper) 22px 34px, var(--link) 34px 56px, var(--paper) 56px 68px); }
@@ -491,4 +470,14 @@ button.part .what { text-decoration: underline; text-decoration-color: var(--qui
 .papers button[aria-expanded="true"] { background: var(--ink); color: var(--paper); }
 .paper { margin-top: 14px; }
 .paper:focus { outline: none; }
+/* What was once a screen of its own, now on a sheet that is narrower than the window. */
+.paper .band { padding: 24px clamp(16px, 4vw, 48px); background: none; color: inherit; }
+.paper .band + .band { border-top: 1px solid var(--line); }
+.paper .band .card { max-width: none; border: 2px solid var(--line); }
+.paper .groups > li { grid-template-columns: minmax(0, 1fr); }
+.paper .groups .row { position: static; }
+.paper .lines > li:has(.both) { flex-wrap: wrap; }
+@media (min-width: 900px) {
+  .paper.wide { --wide: min(1180px, calc(100vw - 64px)); margin-inline: calc((100% - var(--wide)) / 2); }
+}
 .made { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; margin-top: 14px; color: var(--on-desk); font-size: 15px; }

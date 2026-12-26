@@ -474,7 +474,7 @@ class PaymentKindForm:
 
 
 class ExpectedForm:
-    """Only ever filled in by a flag on Home, or by what the Agent screen lists: a person has
+    """Only ever filled in by an odd charge in the letter, or by What you taught me: a person has
     nothing to type here."""
 
     name = "expect_charge"
@@ -519,8 +519,9 @@ def _generated_layout(data: bytes) -> CsvProfile | None:
 
 
 class MoneyInForm:
-    """Filled in by one of the answers under a question on Home, so there is nothing to type. The
-    page sends what the question showed, and an answer to figures that have changed is refused."""
+    """Filled in by one of the answers under a question in the letter, so there is nothing to type.
+    The page sends what the question showed, and an answer to figures that have changed is
+    refused."""
 
     name = "money_in"
     title = "Say what some money in is"
@@ -612,7 +613,7 @@ class CsvImporter:
             f"{summary.rows_superseded} pending rows replaced by their posted version",
             f"{summary.transfers_paired} transfers paired",
             *(
-                [f"{summary.to_ask} deposits need an answer from you. Home asks about them"]
+                [f"{summary.to_ask} deposits need an answer from you. The letter asks about them"]
                 if summary.to_ask
                 else []
             ),
