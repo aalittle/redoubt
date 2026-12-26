@@ -10,7 +10,7 @@ from uuid import uuid4
 import pytest
 from household_finance.demo import load_demo
 from household_finance.generator.household import DEFAULT_SEED, build_clean
-from household_finance.home import BY_DAY, BY_MONTH, THIS_MONTH
+from household_finance.home import BY_DAY, BY_MONTH, THIS_MONTH, UNFILED
 from household_finance.left_out import LEFT_OUT
 from household_finance.letter import BY_NOW, NO_CATEGORY_PICK, OVER, TOTAL, LetterScreen, StoresLook
 from household_finance.spend import build_pack
@@ -52,11 +52,13 @@ DAYS = table(
 CATEGORIES = table((None, "80"), ("Dining", "20"), ("Groceries", "800"))
 
 
+PENCIL = table((None, "30"), ("Dining", "45"), ("Income", "5"))
 BY_THEN = table((None, "80", "0"), ("Dining", "20", "300"), ("Groceries", "800", "900"))
 
 
 def answered(**changed: ToolResult | None) -> dict[str, ToolResult | None]:
-    answers = {BY_MONTH: MONTHS, BY_DAY: DAYS, THIS_MONTH: CATEGORIES, BY_NOW: BY_THEN, **NO_FLAGS}
+    answers = {BY_MONTH: MONTHS, BY_DAY: DAYS, THIS_MONTH: CATEGORIES, BY_NOW: BY_THEN}
+    answers = {**answers, UNFILED: PENCIL, **NO_FLAGS}
     return {**answers, **changed}
 
 
@@ -95,6 +97,25 @@ def test_it_says_where_the_month_stands_and_what_differs_the_most() -> None:
     )
     assert unfiled.startswith("I need you for one thing. $80.00 of December has no category yet.")
     assert isinstance(view.blocks[-1], QueueLink)
+
+
+def test_what_is_in_pencil_stands_beside_the_total_and_is_in_no_figure() -> None:
+    said = " ".join(words(written(letter(), answered())))
+    assert "December has come to $900.00" in said and "in pencil for $50.00 of it" in said
+    lost = " ".join(words(written(letter(), answered(**{UNFILED: None}))))
+    assert "pencil" not in lost and "I can't tell how much of it" in lost
+    closer = letter().picked(TOTAL)
+    assert closer is not None
+    (listing,) = written(closer, answered()).blocks
+    assert isinstance(listing, Listing)
+    rows = {row.label: row for row in listing.rows}
+    assert list(rows) == ["Groceries", "No category yet", "Dining"]  # and none for Income
+    dining = rows["Dining"]
+    assert (dining.value, dining.high) == ("$20.00", Decimal(65))
+    assert dining.details == ["and $45.00 in pencil, not saved yet"]
+    assert rows["Groceries"].high is None and not rows["Groceries"].details
+    assert sum(row.size for row in listing.rows) == 900
+    assert written(closer, answered(**{UNFILED: None})).summary.startswith("I can't tell")
 
 
 def test_with_nothing_left_to_file_it_asks_for_nothing() -> None:

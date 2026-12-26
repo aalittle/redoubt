@@ -29,10 +29,12 @@ from household_finance.home import (
     NO_CATEGORY,
     THIS_MONTH,
     UNEVEN,
+    UNFILED,
     HomeScreen,
     money,
     totals,
 )
+from household_finance.kinds import INCOME
 from household_finance.left_out import LEFT_OUT
 from household_finance.money_question import MONEY_IN
 from household_finance.reading import STORE_SQL, FinanceReader, FinanceReading, with_stores
@@ -209,12 +211,12 @@ class LetterScreen(_Base):
             Paragraph(title, title=True),
             Paragraph(self._usual(by_month, answers)),
             self._odd(answers),
-            self._unfiled(by_category),
+            self._unfiled(by_category, totals(answers[UNFILED])),
             self._aside(by_category, answers),
         ]
         said: list[Block] = [one for one in found if one is not None]
         if by_category is None or None in by_category:
-            said.append(QueueLink("Give them a category in Review"))
+            said.append(QueueLink("See them in Review"))
         if waiting is None:
             said.append(Paragraph(["I can't tell whether some money in still needs your answer."]))
         said += [money_in.block(one) for one in waiting or ()]
@@ -280,18 +282,26 @@ class LetterScreen(_Base):
             ]
         return Paragraph(said, start=f"{start} odd.")
 
-    def _unfiled(self, by_category: Mapping[str | None, Decimal] | None) -> Paragraph | None:
+    def _unfiled(
+        self,
+        by_category: Mapping[str | None, Decimal] | None,
+        suggested: Mapping[str | None, Decimal] | None,
+    ) -> Paragraph | None:
         if by_category is None:
             return Paragraph([f"I can't tell what still needs a category in {self.now}."])
         if None not in by_category:
             return None
-        return Paragraph(
-            [
-                Fact(money(by_category[None]), THIS_MONTH, pick=NO_CATEGORY_PICK),
-                f" of {self.now} has no category yet. It is in the total, and in no category's.",
-            ],
-            start="I need you for one thing.",
-        )
+        said: Said = [
+            Fact(money(by_category[None]), THIS_MONTH, pick=NO_CATEGORY_PICK),
+            f" of {self.now} has no category yet. It is in the total, and in no category's.",
+        ]
+        # Beside the total and never in place of it, so the total stays one number.
+        pencil = sum((v for name, v in (suggested or {}).items() if name is not None), Decimal(0))
+        if suggested is None:
+            said.append(" I can't tell how much of it I have an idea about.")
+        elif pencil:
+            said += [" I wrote a category in pencil for ", Fact(money(pencil), UNFILED), " of it."]
+        return Paragraph(said, start="I need you for one thing.")
 
     def _aside(
         self, by_category: Mapping[str | None, Decimal] | None, answers: Answers
@@ -344,21 +354,43 @@ class CategoriesLook(_Base):
             excluded_categories=self.home.uneven,
         )
         stated, rows = self.reader.stated(reading), self.reader.rows_sql(reading)
-        return [to_read(Question(THIS_MONTH, f"Spending in {self.now}, by category", stated, rows))]
+        filed = to_read(Question(THIS_MONTH, f"Spending in {self.now}, by category", stated, rows))
+        return [filed, *(to_read(q) for q in self.home.questions() if q.id == UNFILED)]
 
     def draw(self, answers: Answers) -> ScreenView:
         headline = f"{self.now} so far, by category"
         found = totals(answers[THIS_MONTH])
         if found is None:
             return ScreenView(f"{CANT_TELL} what {self.now} is made of", "Try again.", ())
-        ordered = sorted(found.items(), key=lambda pair: (-pair[1], pair[0] or ""))
+        suggested = totals(answers[UNFILED])
+        elsewhere = {None, INCOME, *self.home.uneven, *(self.reader.vocab.left_out or ())}
+        pencil = {n: v for n, v in (suggested or {}).items() if n not in elsewhere}
+        every = {**dict.fromkeys(sorted(filter(None, pencil)), Decimal(0)), **found}
+        ordered = sorted(
+            every.items(), key=lambda p: (-p[1], -pencil.get(p[0], Decimal(0)), p[0] or "")
+        )
         rows = [
-            Row(name or NO_CATEGORY, amount, money(amount), pick=category_pick(name))
+            self._row(name, amount, pencil.get(name), opens=name in found)
             for name, amount in ordered
         ]
         note = f"{money(sum(found.values(), Decimal(0)))} in all"
         note += f"{self.home.aside([self.month])}."
-        return ScreenView(headline, "", [Listing(headline, rows, THIS_MONTH, note)])
+        if pencil:
+            note += " What is in pencil is counted once, under what has no category yet."
+        summary = "" if suggested is not None else "I can't tell what is in pencil just now."
+        return ScreenView(headline, summary, [Listing(headline, rows, THIS_MONTH, note)])
+
+    @staticmethod
+    def _row(name: Category, filed: Decimal, pencil: Decimal | None, *, opens: bool) -> Row:
+        """What is filed, which the lines add up from, and the guess after it, dashed."""
+        return Row(
+            name or NO_CATEGORY,
+            filed,
+            money(filed),
+            high=None if pencil is None else filed + pencil,
+            details=[] if pencil is None else [f"and {money(pencil)} in pencil, not saved yet"],
+            pick=category_pick(name) if opens else None,
+        )
 
 
 class DifferenceLook(_Base):

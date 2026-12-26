@@ -189,6 +189,8 @@ export type QueueItem = {
   suggested: string | null;
   source: string;
   confidence: number | null;
+  /** A model suggested it, so a person has to confirm it. */
+  guess: boolean;
 };
 export type Queue = {
   items: QueueItem[];
